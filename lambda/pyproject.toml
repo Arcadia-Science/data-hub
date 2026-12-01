@@ -19,6 +19,7 @@ dependencies = [
     "tifffile>=2025.9.30",
     "scikit-image>=0.26.0",
     "openpyxl>=3.1.5",
+    "imagecodecs>=2026.11.11",
 ]
 
 [project.scripts]

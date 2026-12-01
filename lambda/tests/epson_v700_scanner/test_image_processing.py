@@ -7,6 +7,7 @@ import imageio.v3 as iio
 import numpy as np
 import pytest
 import tifffile
+from PIL import Image
 
 from data_hub_lambda.epson_v700_scanner.image_processing import (
     MAX_DIMENSION,
@@ -121,6 +122,24 @@ class TestParseMetadata:
         assert "ImageWidth" in metadata
         assert "ImageLength" in metadata
         assert "BitsPerSample" in metadata
+
+
+class TestCompressedTiff:
+    def test_lzw_scan_loads_exports_and_reads_metadata(self, tmp_path: Path) -> None:
+        # Pillow writes LZW on its own. `tifffile` needs `imagecodecs` to read it.
+        img = np.random.randint(0, 255, (100, 200, 3), dtype=np.uint8)
+        tif_path = tmp_path / "lzw.tif"
+        Image.fromarray(img).save(tif_path, compression="tiff_lzw", dpi=(300, 300))
+
+        converter = TiffProcessor(tif_path)
+        converter.load()
+        jpg_path = converter.export_jpg()
+        metadata = converter.parse_metadata()
+
+        np.testing.assert_array_equal(converter.intensities, img)
+        assert iio.imread(jpg_path).shape == (100, 200, 3)
+        assert metadata["Compression"] == 5  # LZW
+        assert metadata["dpi"] == 300
 
 
 class TestDeriveDpi:
