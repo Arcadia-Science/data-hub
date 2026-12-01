@@ -7,11 +7,13 @@ from typing import Any
 
 import nd2
 import numpy as np
+import pandas as pd
 import skimage as ski
 from arcadia_microscopy_tools.blending import overlay_channels
 from arcadia_microscopy_tools.channels import BRIGHTFIELD, Channel
 from arcadia_microscopy_tools.metadata_structures import DimensionFlags
 from arcadia_microscopy_tools.nikon import _NikonMetadataParser
+from arcadia_microscopy_tools.typing import Float64Array
 from numpy.typing import NDArray
 from PIL import Image
 
@@ -76,6 +78,43 @@ class TimelapseVideo:
     playback_fps: float
 
 
+class _HinaMetadataParser(_NikonMetadataParser):
+    """The Nikon metadata parser, with fallbacks for coordinates Data Hub never reads.
+
+    `arcadia-microscopy-tools` 0.4.1 raises for a file with more than one stage
+    position, and for a Z-stack whose events have no varying Z column. Data Hub keeps
+    only the sizes, channels, and dimension flags, so those files get placeholder
+    coordinates instead of failing.
+    """
+
+    def _extract_xy_coordinates(
+        self, events_dataframe: pd.DataFrame
+    ) -> tuple[Float64Array, Float64Array]:
+        """NaN for every stage position, because the positions are not read."""
+        positions = self.sizes.get("P", 1)
+        logger.info(
+            "Stage positions are not read from %s, so its %d positions have no coordinates.",
+            self.nd2_path.name,
+            positions,
+        )
+        return np.full(positions, np.nan), np.full(positions, np.nan)
+
+    def _extract_z_coordinates(self, events_dataframe: pd.DataFrame) -> Float64Array:
+        """The recorded Z positions, or evenly spaced offsets when the events have none to use."""
+        try:
+            return super()._extract_z_coordinates(events_dataframe)
+        except ValueError:
+            z_size = self.sizes["Z"]
+            z_step_um = self._nd2f.voxel_size().z
+            logger.warning(
+                "%s has no usable Z positions, so its %d Z planes use the nominal %s um step.",
+                self.nd2_path.name,
+                z_size,
+                z_step_um,
+            )
+            return (np.arange(z_size, dtype=np.float64) - (z_size - 1) / 2) * z_step_um
+
+
 class ND2Processor:
     """Convert a Nikon ND2 file into a JPG preview, plus an MP4 for a timelapse.
 
@@ -101,10 +140,12 @@ class ND2Processor:
             raise ValueError(f"Expected ND2 file (.nd2), got: {self.path.suffix}")
 
         # `from_nd2_path` decodes every pixel at once, so read the metadata and
-        # the preview frames from one handle. Move to `parse_nd2` deliberately
-        # with the 0.5.0 lock bump; it is a different parser.
+        # the preview frames from one handle. The subclass exists because Data Hub
+        # never reads the measured coordinates and 0.4.1 refuses files with several
+        # stage positions or no Z movement. The 0.5.0 upgrade has its own fallbacks
+        # and would replace it (with `parse_nd2`, a different parser).
         with nd2.ND2File(self.path) as nd2f:
-            metadata = _NikonMetadataParser(self.path).parse(nd2f)
+            metadata = _HinaMetadataParser(self.path).parse(nd2f)
             if read_peak_bytes(metadata.sizes, nd2f.dtype.itemsize) > MAX_PREVIEW_BYTES:
                 raise ValueError(PREVIEW_TOO_LARGE_MESSAGE)
             planes = _preview_planes(nd2f, metadata.sizes)

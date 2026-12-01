@@ -6,6 +6,7 @@ example files that ship with the locked `arcadia-microscopy-tools` package.
 
 from __future__ import annotations
 import importlib.resources
+import logging
 import re
 import shutil
 import subprocess
@@ -16,7 +17,9 @@ from typing import Any
 
 import nd2
 import numpy as np
+import pandas as pd
 import pytest
+from arcadia_microscopy_tools.metadata_structures import DimensionFlags
 from PIL import Image
 
 from data_hub_lambda.deadline import ProcessingDeadlineError, set_deadline_from_remaining_ms
@@ -24,6 +27,7 @@ from data_hub_lambda.hina_microscope import image_processing
 from data_hub_lambda.hina_microscope.image_processing import (
     PREVIEW_TOO_LARGE_MESSAGE,
     ND2Processor,
+    _HinaMetadataParser,
     _percentile_range,
     _rescale,
     frame_interval_ms,
@@ -329,3 +333,97 @@ class TestTimelapseVideo:
 
         with pytest.raises(ProcessingDeadlineError, match=r"encoding \(1 of 53 frames done\)"):
             processor.export_mp4(output_dir=tmp_path)
+
+
+_ZSTACK = _EXAMPLES / "example-zstack.nd2"
+_Z_COLUMNS = ["Z Coord [µm]", "Ti2 ZDrive [µm]", "NIDAQ Piezo Z (name: Piezo Z) [µm]"]
+
+
+def _parser(sizes: dict[str, int], z_step_um: float = 1.0) -> _HinaMetadataParser:
+    """A parser holding only what the two coordinate fallbacks read."""
+    parser = _HinaMetadataParser(Path("scan.nd2"))
+    parser.sizes = sizes
+    parser._nd2f = SimpleNamespace(voxel_size=lambda: SimpleNamespace(z=z_step_um))  # type: ignore[assignment]
+    return parser
+
+
+class TestFilesTheNikonParserRefuses:
+    """`arcadia-microscopy-tools` 0.4.1 raises for these files. Data Hub never reads the values."""
+
+    def test_several_stage_positions_load(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        baseline = ND2Processor(_TIMELAPSE)
+        baseline.load()
+        sizes = {"P": 2, **baseline.image.sizes}
+        monkeypatch.setattr(nd2.ND2File, "sizes", property(lambda _self: sizes))
+        processor = ND2Processor(_TIMELAPSE)
+
+        processor.load()
+
+        assert processor.image.sizes == sizes
+        assert processor.image.channels == baseline.image.channels
+        assert processor.image.dimensions == baseline.image.dimensions | DimensionFlags.MONTAGE
+
+    def test_a_z_stack_that_records_no_z_movement_loads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        baseline = ND2Processor(_ZSTACK)
+        baseline.load()
+        real_events = nd2.ND2File.events
+
+        def _no_z_movement(self: nd2.ND2File) -> list[dict[str, Any]]:
+            return [{**row, **dict.fromkeys(_Z_COLUMNS, 0.0)} for row in real_events(self)]
+
+        monkeypatch.setattr(nd2.ND2File, "events", _no_z_movement)
+        processor = ND2Processor(_ZSTACK)
+
+        processor.load()
+
+        assert processor.image == baseline.image
+
+
+class TestHinaMetadataParser:
+    def test_stage_coordinates_are_nan_for_every_position(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with caplog.at_level(logging.INFO, logger=image_processing.logger.name):
+            x_um, y_um = _parser({"P": 3})._extract_xy_coordinates(pd.DataFrame())
+
+        assert x_um.shape == y_um.shape == (3,)
+        assert np.isnan(x_um).all()
+        assert np.isnan(y_um).all()
+        assert "scan.nd2" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("z_size", "z_step_um", "expected"),
+        [
+            (11, 6.0, [-30, -24, -18, -12, -6, 0, 6, 12, 18, 24, 30]),
+            (4, 2.5, [-3.75, -1.25, 1.25, 3.75]),
+        ],
+        ids=["odd", "even"],
+    )
+    def test_z_without_movement_is_centered_on_the_middle_of_the_stack(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        z_size: int,
+        z_step_um: float,
+        expected: list[float],
+    ) -> None:
+        events = pd.DataFrame({column: [5.0] * z_size for column in _Z_COLUMNS})
+
+        with caplog.at_level(logging.INFO, logger=image_processing.logger.name):
+            z_um = _parser({"Z": z_size}, z_step_um)._extract_z_coordinates(events)
+
+        np.testing.assert_allclose(z_um, expected)
+        assert "scan.nd2" in caplog.text
+
+    def test_z_that_varies_keeps_the_measured_values(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # Uneven steps, so the nominal 1 um offsets (-1, 0, 1) would be different.
+        events = pd.DataFrame({_Z_COLUMNS[0]: [100.0, 101.0, 103.0], "Z-Series": [-1.0, 0.0, 2.0]})
+
+        with caplog.at_level(logging.INFO, logger=image_processing.logger.name):
+            z_um = _parser({"Z": 3})._extract_z_coordinates(events)
+
+        np.testing.assert_allclose(z_um, [-1, 0, 2])
+        assert caplog.text == ""
