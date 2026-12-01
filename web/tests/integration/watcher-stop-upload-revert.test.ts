@@ -146,11 +146,12 @@ describe("Heartbeat — revert upload queue on watcher stop", () => {
     );
     expect(revert).toBeTruthy();
     expect(revert?.eventType).toBe("watcher_stopped");
-    expect((revert?.details as { reason?: string }).reason).toBe(
+    expect((revert?.details as { reason?: string } | undefined)?.reason).toBe(
       "watcher_stopped"
     );
     expect(
-      (revert?.details as { cancelled_count?: number }).cancelled_count
+      (revert?.details as { cancelled_count?: number } | undefined)
+        ?.cancelled_count
     ).toBe(2);
   });
 
@@ -280,69 +281,69 @@ describe("Heartbeat — revert upload queue on watcher stop", () => {
   // The sweep is what cancels the kept files, so it follows each restart
   // reason. The watcher reads Unresponsive at the same 15 minutes (see
   // `watchers.test.ts`).
-  it.each([
-    "system_shutdown",
-    "auto_update",
-  ])("lets the sweep cancel the kept files if the watcher doesn't come back from a %s stop", async (reason) => {
-    const instrumentId = `stop-keep-then-sweep-${reason}-inst`;
-    const ids = await seedQueuedRun(instrumentId, "run-1", runToken);
-    const watcherId = await insertWatcher(instrumentId, "lab-pc");
-    const db = getTestDb();
+  it.each(["system_shutdown", "auto_update"])(
+    "lets the sweep cancel the kept files if the watcher doesn't come back from a %s stop",
+    async (reason) => {
+      const instrumentId = `stop-keep-then-sweep-${reason}-inst`;
+      const ids = await seedQueuedRun(instrumentId, "run-1", runToken);
+      const watcherId = await insertWatcher(instrumentId, "lab-pc");
+      const db = getTestDb();
 
-    const res = await api(`/api/v1/watchers/${watcherId}/heartbeat`, {
-      method: "POST",
-      token,
-      body: { status: "stopped", status_reason: reason },
-    });
-    expect(res.status).toBe(200);
+      const res = await api(`/api/v1/watchers/${watcherId}/heartbeat`, {
+        method: "POST",
+        token,
+        body: { status: "stopped", status_reason: reason },
+      });
+      expect(res.status).toBe(200);
 
-    // Just after the stop the sweep leaves the files alone, within its grace.
-    const early = await api("/api/cron/upload-queue-sweep", {
-      headers: { Authorization: `Bearer ${CRON_SECRET}` },
-    });
-    expect(early.status).toBe(200);
-    const queuedRows = await db
-      .select({ status: files.status })
-      .from(files)
-      .where(inArray(files.id, ids));
-    for (const r of queuedRows) {
-      expect(r.status).toBe("upload_requested");
+      // Just after the stop the sweep leaves the files alone, within its grace.
+      const early = await api("/api/cron/upload-queue-sweep", {
+        headers: { Authorization: `Bearer ${CRON_SECRET}` },
+      });
+      expect(early.status).toBe(200);
+      const queuedRows = await db
+        .select({ status: files.status })
+        .from(files)
+        .where(inArray(files.id, ids));
+      for (const r of queuedRows) {
+        expect(r.status).toBe("upload_requested");
+      }
+      const waiting = await api(`/api/v1/watchers/${watcherId}`, { token });
+      expect((await waiting.json()).status).toBe("stopped");
+
+      // 20 minutes later, with no heartbeat since, the sweep cancels them, and
+      // the watcher shows as Unresponsive (`stale`).
+      await db
+        .update(watchers)
+        .set({ lastHeartbeatAt: new Date(Date.now() - 20 * MINUTE_MS) })
+        .where(eq(watchers.id, watcherId));
+      const gone = await api(`/api/v1/watchers/${watcherId}`, { token });
+      expect((await gone.json()).status).toBe("stale");
+      const late = await api("/api/cron/upload-queue-sweep", {
+        headers: { Authorization: `Bearer ${CRON_SECRET}` },
+      });
+      expect(late.status).toBe(200);
+      const revertedRows = await db
+        .select({ status: files.status })
+        .from(files)
+        .where(inArray(files.id, ids));
+      for (const r of revertedRows) {
+        expect(r.status).toBe("detected");
+      }
+      const events = await db
+        .select()
+        .from(watcherEvents)
+        .where(eq(watcherEvents.watcherId, watcherId));
+      const revert = events.find(
+        (e) =>
+          (e.details as { kind?: string } | null)?.kind ===
+          "upload_requests_cancelled"
+      );
+      expect((revert?.details as { reason?: string } | undefined)?.reason).toBe(
+        "watcher_offline_sweep"
+      );
     }
-    const waiting = await api(`/api/v1/watchers/${watcherId}`, { token });
-    expect((await waiting.json()).status).toBe("stopped");
-
-    // 20 minutes later, with no heartbeat since, the sweep cancels them, and
-    // the watcher shows as Unresponsive (`stale`).
-    await db
-      .update(watchers)
-      .set({ lastHeartbeatAt: new Date(Date.now() - 20 * MINUTE_MS) })
-      .where(eq(watchers.id, watcherId));
-    const gone = await api(`/api/v1/watchers/${watcherId}`, { token });
-    expect((await gone.json()).status).toBe("stale");
-    const late = await api("/api/cron/upload-queue-sweep", {
-      headers: { Authorization: `Bearer ${CRON_SECRET}` },
-    });
-    expect(late.status).toBe(200);
-    const revertedRows = await db
-      .select({ status: files.status })
-      .from(files)
-      .where(inArray(files.id, ids));
-    for (const r of revertedRows) {
-      expect(r.status).toBe("detected");
-    }
-    const events = await db
-      .select()
-      .from(watcherEvents)
-      .where(eq(watcherEvents.watcherId, watcherId));
-    const revert = events.find(
-      (e) =>
-        (e.details as { kind?: string } | null)?.kind ===
-        "upload_requests_cancelled"
-    );
-    expect((revert?.details as { reason?: string }).reason).toBe(
-      "watcher_offline_sweep"
-    );
-  });
+  );
 
   it("records no event when the stopped watcher had nothing queued", async () => {
     const instrumentId = "stop-revert-empty-inst";
@@ -451,7 +452,7 @@ describe("Heartbeat — revert upload queue on watcher stop", () => {
         "upload_requests_cancelled"
     );
     expect(revert?.eventType).toBe("watcher_stopped");
-    expect((revert?.details as { reason?: string }).reason).toBe(
+    expect((revert?.details as { reason?: string } | undefined)?.reason).toBe(
       "watcher_deregistered"
     );
   });

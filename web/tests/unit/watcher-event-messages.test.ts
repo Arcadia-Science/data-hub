@@ -705,14 +705,15 @@ describe("describeEvent: never shows a raw name", () => {
     expect(event.text).not.toMatch(SNAKE_CASE);
   });
 
-  it.each(
-    EVENT_TYPE_OPTIONS.map((option) => option.value)
-  )("an event of type %s with no message or details", (type) => {
-    const event = describe_(type, "");
-    expect(event.label).not.toMatch(SNAKE_CASE);
-    expect(event.text).not.toMatch(SNAKE_CASE);
-    expect(event.text.length).toBeGreaterThan(0);
-  });
+  it.each(EVENT_TYPE_OPTIONS.map((option) => option.value))(
+    "an event of type %s with no message or details",
+    (type) => {
+      const event = describe_(type, "");
+      expect(event.label).not.toMatch(SNAKE_CASE);
+      expect(event.text).not.toMatch(SNAKE_CASE);
+      expect(event.text.length).toBeGreaterThan(0);
+    }
+  );
 });
 
 describe("eventTypeLabel", () => {

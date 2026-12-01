@@ -55,12 +55,13 @@ const FNMATCH_CASES: [string, string[]][] = [
 ];
 
 describe("compileFilePatternMatcher", () => {
-  it.each(
-    FNMATCH_CASES
-  )("matches %j like Python's fnmatch", (pattern, expected) => {
-    const matches = compileFilePatternMatcher([pattern]);
-    expect(NAMES.filter(matches)).toEqual(expected);
-  });
+  it.each(FNMATCH_CASES)(
+    "matches %j like Python's fnmatch",
+    (pattern, expected) => {
+      const matches = compileFilePatternMatcher([pattern]);
+      expect(NAMES.filter(matches)).toEqual(expected);
+    }
+  );
 
   it("is case-sensitive", () => {
     const matches = compileFilePatternMatcher(["*.csv"]);

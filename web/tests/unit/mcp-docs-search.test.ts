@@ -82,18 +82,18 @@ const UNCOVERED_QUESTIONS = [
 ];
 
 describe("docs search", () => {
-  it.each(GOLDEN_QUESTIONS)("finds $pages for “$question”", ({
-    question,
-    pages,
-  }) => {
-    const { hits, goodMatches } = searchDocs(question);
-    const top = hits.slice(0, 3).map((hit) => hit.entry.page);
-    expect(
-      pages.some((page) => top.includes(page)),
-      `expected one of ${pages.join(", ")} in the top three, got ${top.join(", ")}`
-    ).toBe(true);
-    expect(goodMatches).toBeGreaterThan(0);
-  });
+  it.each(GOLDEN_QUESTIONS)(
+    "finds $pages for “$question”",
+    ({ question, pages }) => {
+      const { hits, goodMatches } = searchDocs(question);
+      const top = hits.slice(0, 3).map((hit) => hit.entry.page);
+      expect(
+        pages.some((page) => top.includes(page)),
+        `expected one of ${pages.join(", ")} in the top three, got ${top.join(", ")}`
+      ).toBe(true);
+      expect(goodMatches).toBeGreaterThan(0);
+    }
+  );
 
   it.each(UNCOVERED_QUESTIONS)("counts no answer for “%s”", (question) => {
     expect(searchDocs(question).goodMatches).toBe(0);

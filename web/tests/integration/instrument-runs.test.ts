@@ -159,18 +159,21 @@ describe("Instrument Runs API", () => {
     "/etc/passwd",
     "C:\\Windows\\system32\\config\\SAM",
     "..\\..\\secret.csv",
-  ])("POST rejects detected_files with unsafe relative_path %s", async (bad) => {
-    const res = await api(`/api/v1/instruments/${instrumentId}/runs`, {
-      method: "POST",
-      token,
-      body: {
-        run_id: `traversal-${encodeURIComponent(bad)}`,
-        source: "watcher",
-        detected_files: [{ relative_path: bad, filename: "passwd" }],
-      },
-    });
-    expect(res.status).toBe(400);
-  });
+  ])(
+    "POST rejects detected_files with unsafe relative_path %s",
+    async (bad) => {
+      const res = await api(`/api/v1/instruments/${instrumentId}/runs`, {
+        method: "POST",
+        token,
+        body: {
+          run_id: `traversal-${encodeURIComponent(bad)}`,
+          source: "watcher",
+          detected_files: [{ relative_path: bad, filename: "passwd" }],
+        },
+      });
+      expect(res.status).toBe(400);
+    }
+  );
 
   it("POST rejects detected_files with unsafe filename", async () => {
     const res = await api(`/api/v1/instruments/${instrumentId}/runs`, {
@@ -259,26 +262,24 @@ describe("Instrument Runs API", () => {
 
   // Route handlers get the run ID already decoded, so a percent sign in the ID
   // must not be decoded a second time.
-  it.each([
-    "100% pure",
-    "a#b?c",
-    "with space",
-    "%41",
-  ])("GET finds a run whose ID is %j", async (specialRunId) => {
-    const created = await api(`/api/v1/instruments/${instrumentId}/runs`, {
-      method: "POST",
-      token,
-      body: { run_id: specialRunId, source: "lambda" },
-    });
-    expect(created.status).toBe(201);
+  it.each(["100% pure", "a#b?c", "with space", "%41"])(
+    "GET finds a run whose ID is %j",
+    async (specialRunId) => {
+      const created = await api(`/api/v1/instruments/${instrumentId}/runs`, {
+        method: "POST",
+        token,
+        body: { run_id: specialRunId, source: "lambda" },
+      });
+      expect(created.status).toBe(201);
 
-    const res = await api(
-      `/api/v1/instruments/${instrumentId}/runs/${encodeURIComponent(specialRunId)}`,
-      { token }
-    );
-    expect(res.status).toBe(200);
-    expect((await res.json()).run_id).toBe(specialRunId);
-  });
+      const res = await api(
+        `/api/v1/instruments/${instrumentId}/runs/${encodeURIComponent(specialRunId)}`,
+        { token }
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).run_id).toBe(specialRunId);
+    }
+  );
 
   it("GET returns 404 for nonexistent run", async () => {
     const res = await api(

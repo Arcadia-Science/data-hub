@@ -42,15 +42,12 @@ describe("safeCallbackPath", () => {
     expect(safeCallbackPath(value)).toBe("/");
   });
 
-  it.each([
-    undefined,
-    null,
-    5,
-    {},
-    ["/a"],
-  ])("falls back to / for non-string %j", (value) => {
-    expect(safeCallbackPath(value)).toBe("/");
-  });
+  it.each([undefined, null, 5, {}, ["/a"]])(
+    "falls back to / for non-string %j",
+    (value) => {
+      expect(safeCallbackPath(value)).toBe("/");
+    }
+  );
 
   it("removes _rsc and error but keeps the other parameters in order", () => {
     expect(safeCallbackPath("/runs?b=2&_rsc=abc&a=1&error=google")).toBe(
@@ -64,12 +61,12 @@ describe("safeCallbackPath", () => {
     ).toBe("/runs?tab=files");
   });
 
-  it.each([
-    "/runs?q=100%",
-    "/runs?q=a%0Ab",
-  ])("keeps the path and query of %s", (path) => {
-    expect(safeCallbackPath(path)).toBe(path);
-  });
+  it.each(["/runs?q=100%", "/runs?q=a%0Ab"])(
+    "keeps the path and query of %s",
+    (path) => {
+      expect(safeCallbackPath(path)).toBe(path);
+    }
+  );
 
   it.each([
     ["/?status=failed,stalled", "/?status=failed%2Cstalled"],
@@ -94,13 +91,16 @@ describe("safeCallbackPath", () => {
     "/runs/a?temp=20|30&tab=files",
     "/runs?q=a b&r=\"x\"&s=<y>&t='z'&u=a?b",
     "/runs?q=café",
-  ])("returns an address Better Auth accepts, with the same query, for %j", (path) => {
-    const safe = safeCallbackPath(path);
-    expect(safe).toMatch(betterAuthRelativePath);
-    expect([...new URL(safe, "http://x.test").searchParams]).toEqual([
-      ...new URL(path, "http://x.test").searchParams,
-    ]);
-  });
+  ])(
+    "returns an address Better Auth accepts, with the same query, for %j",
+    (path) => {
+      const safe = safeCallbackPath(path);
+      expect(safe).toMatch(betterAuthRelativePath);
+      expect([...new URL(safe, "http://x.test").searchParams]).toEqual([
+        ...new URL(path, "http://x.test").searchParams,
+      ]);
+    }
+  );
 });
 
 describe("loginPageCallbackPath", () => {

@@ -438,26 +438,25 @@ describe("Deleting and restoring files", () => {
   });
 
   describe("a file that is in S3", () => {
-    it.each([
-      "uploaded",
-      "completed",
-      "failed",
-    ] as const)("can be deleted when it is %s", async (status) => {
-      const run = await seedRun();
-      const file = await seedRaw(run, "a.tif", {
-        status,
-        errorMessage: status === "failed" ? "boom" : null,
-      });
+    it.each(["uploaded", "completed", "failed"] as const)(
+      "can be deleted when it is %s",
+      async (status) => {
+        const run = await seedRun();
+        const file = await seedRaw(run, "a.tif", {
+          status,
+          errorMessage: status === "failed" ? "boom" : null,
+        });
 
-      const result = await deleteOne(file.id);
+        const result = await deleteOne(file.id);
 
-      expect(result).toMatchObject({ ok: true, alreadyApplied: false });
-      const row = await readFile(file.id);
-      expect(row.deletedAt).not.toBeNull();
-      // The row and its S3 location stay as they were.
-      expect(row.status).toBe(status);
-      expect(row.s3Key).toBe(file.s3Key);
-    });
+        expect(result).toMatchObject({ ok: true, alreadyApplied: false });
+        const row = await readFile(file.id);
+        expect(row.deletedAt).not.toBeNull();
+        // The row and its S3 location stay as they were.
+        expect(row.status).toBe(status);
+        expect(row.s3Key).toBe(file.s3Key);
+      }
+    );
 
     it("can be deleted when it is stalled", async () => {
       const run = await seedRun();
