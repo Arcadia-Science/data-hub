@@ -179,7 +179,7 @@ import subprocess
 import sys
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from pathlib import Path
@@ -966,7 +966,7 @@ class WatcherDriver(ABC):
         )
 
     @contextlib.contextmanager
-    def lock_state_db(self) -> Iterator[None]:
+    def lock_state_db(self) -> Generator[None, None, None]:
         """Hold a write lock on the watcher's state database for the length of a ``with`` block.
 
         A watcher that wants to write waits 5 seconds for the lock and then fails with
@@ -1010,7 +1010,7 @@ class WatcherDriver(ABC):
                 conn.execute(drop)
 
     @contextlib.contextmanager
-    def stall_writes(self, table: str) -> Iterator[None]:
+    def stall_writes(self, table: str) -> Generator[None, None, None]:
         """Make the watcher's next insert into ``table`` of its state database take minutes.
 
         It adds a trigger that joins ``sqlite_master`` with itself nine times (about 2e10
@@ -1032,7 +1032,7 @@ class WatcherDriver(ABC):
             self._drop_trigger(name, kill_if_stuck=True)
 
     @contextlib.contextmanager
-    def fail_writes(self, table: str, message: str = "injected") -> Iterator[None]:
+    def fail_writes(self, table: str, message: str = "injected") -> Generator[None, None, None]:
         """Make every insert into ``table`` of the watcher's state database fail, for the
         length of a ``with`` block: the statement fails with ``message`` (the watcher sees an
         ``sqlite3.IntegrityError``) and its transaction is rolled back, as a write that fails

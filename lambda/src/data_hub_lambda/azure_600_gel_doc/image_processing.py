@@ -1,7 +1,7 @@
 from __future__ import annotations
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import FunctionType
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -14,12 +14,12 @@ from numpy.typing import NDArray
 class ImageOperation:
     """A callable wrapper for image processing functions."""
 
-    def __init__(self, method: Callable, *args, **kwargs):  # type: ignore[type-arg]
+    def __init__(self, method: FunctionType, *args, **kwargs):
         self.method = method
         self.args = args
         self.kwargs = kwargs
 
-    def __call__(self, intensities: NDArray) -> NDArray:  # type: ignore[type-arg]
+    def __call__(self, intensities: NDArray) -> NDArray:
         return self.method(intensities, *self.args, **self.kwargs)
 
     def __repr__(self) -> str:
@@ -35,7 +35,7 @@ class Pipeline:
 
     operations: list[ImageOperation]
 
-    def __call__(self, intensities: NDArray) -> NDArray:  # type: ignore[type-arg]
+    def __call__(self, intensities: NDArray) -> NDArray:
         out = intensities.copy()
         for operation in self.operations:
             out = operation(out)
@@ -43,10 +43,10 @@ class Pipeline:
 
 
 def rescale_grayscale_intensities(
-    intensities: NDArray,  # type: ignore[type-arg]
+    intensities: NDArray,
     percentile_range: tuple[float, float] = (0, 100),
     out_range: tuple[float, float] = (0, 1),
-) -> NDArray:  # type: ignore[type-arg]
+) -> NDArray:
     """Rescale image intensities using percentile-based contrast stretching."""
     if not (0 <= percentile_range[0] < percentile_range[1] <= 100):
         raise ValueError(
@@ -61,16 +61,16 @@ def rescale_grayscale_intensities(
     p1, p2 = np.percentile(intensities, percentile_range)
     return ski.exposure.rescale_intensity(
         intensities,
-        in_range=(p1, p2),  # type: ignore[arg-type]
-        out_range=out_range,  # type: ignore[arg-type]
+        in_range=(p1, p2),
+        out_range=out_range,
     )
 
 
 def rescale_rgb_intensities(
-    intensities: NDArray,  # type: ignore[type-arg]
+    intensities: NDArray,
     percentile_range: tuple[float, float] = (0, 100),
     out_range: tuple[float, float] = (0, 1),
-) -> NDArray:  # type: ignore[type-arg]
+) -> NDArray:
     """Rescale RGB image intensities channel-wise."""
     if intensities.ndim < 3 or not (3 <= intensities.shape[-1] <= 4):
         raise ValueError(
@@ -88,7 +88,7 @@ def rescale_rgb_intensities(
 class TIFFProcessor:
     def __init__(self, path: Path):
         self.path = path
-        self._intensities: NDArray | None = None  # type: ignore[type-arg]
+        self._intensities: NDArray | None = None
         self._is_rgb: bool | None = None
         self._num_pages: int | None = None
         self.is_multi_page: bool | None = None
@@ -105,7 +105,7 @@ class TIFFProcessor:
         self.is_multi_page = self._num_pages > 1
 
     @property
-    def intensities(self) -> NDArray:  # type: ignore[type-arg]
+    def intensities(self) -> NDArray:
         if self._intensities is None:
             raise RuntimeError("Call load() first.")
         return self._intensities
@@ -170,7 +170,7 @@ class TIFFProcessor:
         return png_path
 
     @staticmethod
-    def _infer_rgb(intensities: NDArray) -> bool:  # type: ignore[type-arg]
+    def _infer_rgb(intensities: NDArray) -> bool:
         return intensities.ndim >= 3 and intensities.shape[-1] == 3
 
     @staticmethod

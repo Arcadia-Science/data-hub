@@ -74,7 +74,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from pathlib import Path
 from typing import ClassVar, Literal
 
@@ -449,7 +449,7 @@ class WindowsServiceDriver(WatcherDriver):
             )
 
     @contextlib.contextmanager
-    def _installable_config(self) -> Iterator[None]:
+    def _installable_config(self) -> Generator[None, None, None]:
         """Make sure the config at ``config_path`` loads while ``service install`` reads it.
 
         ``service install`` loads the config, so it can't register a service for one that is
@@ -671,7 +671,9 @@ class WindowsServiceDriver(WatcherDriver):
         return result
 
     @contextlib.contextmanager
-    def _recovery_off_once_set(self, enabled: bool, poll_seconds: float) -> Iterator[None]:
+    def _recovery_off_once_set(
+        self, enabled: bool, poll_seconds: float
+    ) -> Generator[None, None, None]:
         """While the block runs, take the recovery actions away as soon as a service has them
         (the install of a ``service reinstall`` sets them, and the start follows). Best effort."""
         if not enabled:

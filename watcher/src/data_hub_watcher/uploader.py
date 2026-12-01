@@ -14,7 +14,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -1858,7 +1858,9 @@ class Uploader:
         return True
 
     @contextmanager
-    def _slot(self, cancel: threading.Event | None, transfer: _Transfer) -> Iterator[bool]:
+    def _slot(
+        self, cancel: threading.Event | None, transfer: _Transfer
+    ) -> Generator[bool, None, None]:
         """Hold an upload slot for the body. Yields whether one was taken.
 
         The first slot a file takes starts its *transfer* clock.
@@ -2364,7 +2366,7 @@ class Uploader:
             raise last_exc
 
     @contextmanager
-    def _exclusive(self, path: Path) -> Iterator[bool]:
+    def _exclusive(self, path: Path) -> Generator[bool, None, None]:
         """Hold *path* for one upload. Yields whether another thread held it first."""
         key = path.resolve()
         waited = False

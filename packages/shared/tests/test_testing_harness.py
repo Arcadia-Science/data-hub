@@ -732,7 +732,7 @@ def test_integration_env_is_frozen(tmp_path: Path) -> None:
         processed_bucket="data-hub-test-processed",
     )
     with pytest.raises(dataclasses.FrozenInstanceError):
-        env.base_url = "other"  # pyright: ignore[reportAttributeAccessIssue]
+        env.base_url = "other"  # ty: ignore[invalid-assignment] the frozen dataclass must reject this write
 
 
 # ---------------------------------------------------------------------------

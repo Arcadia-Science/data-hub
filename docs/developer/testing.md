@@ -377,7 +377,7 @@ the rest of the suite with `--ignore` for the files of the other two.
 
 Test modules can't import their siblings (pytest runs with `--import-mode=importlib`), so the
 shared code is the package `watcher/e2e/e2e_support/`, which pytest finds through the
-`pythonpath` setting in the root `pyproject.toml`. Pyright and Ruff know about it too.
+`pythonpath` setting in the root `pyproject.toml`. ty and Ruff know about it too.
 
 | Module | What it is for |
 | --- | --- |

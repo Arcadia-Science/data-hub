@@ -48,7 +48,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 
 import pytest
@@ -143,7 +143,7 @@ def pytest_runtest_protocol(item: Item, nextitem: Item | None) -> Iterator[None]
     # Only a test that finished leaves the slot. An interrupt that ends the run passes through
     # here as an exception, and `pytest_keyboard_interrupt` then still knows what was running.
     _Running.item = None
-    return result  # type: ignore[return-value]
+    return result
 
 
 def pytest_keyboard_interrupt(excinfo: pytest.ExceptionInfo[BaseException]) -> None:
@@ -177,15 +177,17 @@ def pytest_keyboard_interrupt(excinfo: pytest.ExceptionInfo[BaseException]) -> N
 
 
 @pytest.hookimpl(wrapper=True)
-def pytest_runtest_makereport(item: Item, call: pytest.CallInfo[None]) -> Iterator[None]:
+def pytest_runtest_makereport(
+    item: Item, call: pytest.CallInfo[None]
+) -> Generator[None, TestReport, TestReport]:
     """Remember each phase's outcome on the test, so a fixture can see whether it failed."""
-    report: TestReport = yield  # type: ignore[assignment]
+    report: TestReport = yield
     setattr(item, f"report_{report.when}", report)
     if report.failed and report.when in ("setup", "call"):
         context = getattr(item, "funcargs", {}).get("e2e_context")
         if isinstance(context, E2EContext):
             context.snapshot_server_views()
-    return report  # type: ignore[return-value]
+    return report
 
 
 # ---------------------------------------------------------------------------

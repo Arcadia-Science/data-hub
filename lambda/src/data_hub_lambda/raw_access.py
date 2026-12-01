@@ -6,7 +6,7 @@ import logging
 import shutil
 import stat
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -137,7 +137,7 @@ def _too_large_message(size: int, available: int, *, tried_mount: bool) -> str:
 @contextmanager
 def local_raw_file(
     bucket: str, key: str, dest_dir: Path, *, streams: bool = False
-) -> Iterator[Path]:
+) -> Generator[Path, None, None]:
     """Yield a path to the raw object and delete it afterwards only if we downloaded it.
 
     With *streams*, files of `MOUNT_READ_MIN_BYTES` or more, and files that will

@@ -381,7 +381,7 @@ def build_run_archive(
         # mode="w" returns a writable handle we can stream into. Both rely
         # on the parent ZipFile having a writable, non-seekable stream.
         with zipfile.ZipFile(
-            stream,  # type: ignore[arg-type]
+            stream,
             mode="w",
             compression=zipfile.ZIP_STORED,
             allowZip64=True,

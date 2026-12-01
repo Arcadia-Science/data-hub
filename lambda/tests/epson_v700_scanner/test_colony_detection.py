@@ -21,7 +21,7 @@ from data_hub_lambda.epson_v700_scanner.colony_detection import (
 )
 
 
-def _uniform_plate(h: int = 1000, w: int = 1000, value: int = 120) -> np.ndarray:  # type: ignore[type-arg]
+def _uniform_plate(h: int = 1000, w: int = 1000, value: int = 120) -> np.ndarray:
     """Create a uniform-colour plate image (no colonies)."""
     return np.full((h, w, 3), value, dtype=np.uint8)
 
@@ -33,7 +33,7 @@ def _plate_with_colonies(
     colony_color: tuple[int, int, int] = (255, 255, 255),
     n_colonies: int = 3,
     colony_radius: int = 15,
-) -> np.ndarray:  # type: ignore[type-arg]
+) -> np.ndarray:
     """Create a synthetic plate with circular colonies inside the margin."""
     img = np.full((h, w, 3), bg, dtype=np.uint8)
     rng = np.random.RandomState(42)
@@ -46,7 +46,7 @@ def _plate_with_colonies(
     return img
 
 
-def _disk(cy: int, cx: int, radius: int, h: int, w: int) -> tuple[np.ndarray, np.ndarray]:  # type: ignore[type-arg]
+def _disk(cy: int, cx: int, radius: int, h: int, w: int) -> tuple[np.ndarray, np.ndarray]:
     """Return row, col arrays for a filled circle clipped to (h, w)."""
     Y, X = np.ogrid[:h, :w]
     mask = (Y - cy) ** 2 + (X - cx) ** 2 <= radius**2

@@ -165,7 +165,7 @@ class WatcherFactory:
             client = DataHubClient(f"{self._env.base_url}/api/v1", api_key=api_key)
             # The server is on this machine, and a proxy in the developer's environment
             # would send the request somewhere else.
-            client._session.trust_env = False  # type: ignore[attr-defined]  # noqa: SLF001
+            client._session.trust_env = False  # noqa: SLF001
             registered = client.register_watcher(
                 instrument, hostname=f"e2e-pc-{number}", os_info="E2E test machine"
             )
@@ -175,7 +175,7 @@ class WatcherFactory:
         driver.write_config(
             WatcherConfig(
                 version=1,
-                environment=environment,  # type: ignore[arg-type]
+                environment=environment,  # ty: ignore[invalid-argument-type]  # str, not a Literal
                 api_base_urls={environment: base_url},
                 watcher_ids=watcher_ids,
                 initial_scan=initial_scan,

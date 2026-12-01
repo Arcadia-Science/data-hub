@@ -19,7 +19,7 @@ import struct
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal, cast, get_args
@@ -429,7 +429,7 @@ class FaultProxy:
         status: int = 503,
         delay_seconds: float = 0.0,
         count: int | None = None,
-    ) -> Iterator[FaultRule]:
+    ) -> Generator[FaultRule, None, None]:
         """Add a fault for the length of a ``with`` block. Takes the same arguments as
         :meth:`add_fault` and yields the rule."""
         rule = self.add_fault(

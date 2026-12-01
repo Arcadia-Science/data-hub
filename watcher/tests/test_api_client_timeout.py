@@ -23,7 +23,7 @@ def _client_answering(body: dict[str, object]) -> tuple[DataHubClient, MagicMock
     response.ok = True
     response.json.return_value = body
     request = MagicMock(return_value=response)
-    client._session.request = request  # type: ignore[method-assign]
+    client._session.request = request
     return client, request
 
 
@@ -89,7 +89,7 @@ class TestReadTimeoutIsMarked:
     @staticmethod
     def _client_failing_with(error: Exception) -> DataHubClient:
         client = DataHubClient("http://example.test/api/v1", api_key="dhub_test")
-        client._session.request = MagicMock(side_effect=error)  # type: ignore[method-assign]
+        client._session.request = MagicMock(side_effect=error)
         return client
 
     def test_a_read_timeout_is_marked(self) -> None:

@@ -349,8 +349,8 @@ def _reset_config_singletons() -> None:
     import data_hub_shared.config as _scfg_mod
 
     _api_mod._client = None
-    _scfg_mod.config.__init__()  # type: ignore[misc]
-    _lcfg_mod.lambda_config.__init__()  # type: ignore[misc]
+    _scfg_mod.config.__init__()
+    _lcfg_mod.lambda_config.__init__()
 
 
 @cli.command("handler")
@@ -461,7 +461,7 @@ def handler(
 
     click.echo(f"Invoking lambda_handler for s3://{raw_bucket}/{s3_key}")
     with patched_s3(mirror_root):
-        lambda_handler(event, make_mock_context())  # type: ignore[arg-type]
+        lambda_handler(event, make_mock_context())
 
     click.echo("")
     click.echo("Done. Inspect the result in the dev UI:")

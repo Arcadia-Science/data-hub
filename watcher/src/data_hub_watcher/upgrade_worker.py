@@ -319,18 +319,18 @@ def detect_installed_extras() -> list[str]:
 
     advertised: list[str] = []
     metadata = dist.metadata
-    for key, value in metadata.items():
-        if key == "Provides-Extra" and isinstance(value, str):
+    for value in metadata.get_all("Provides-Extra") or []:
+        if isinstance(value, str):
             advertised.append(value.strip())
 
     if WINDOWS_SERVICE_EXTRA in advertised:
         try:
-            import pywin32  # type: ignore[import-not-found]  # noqa: F401
+            import pywin32  # ty: ignore[import-not-found]  # noqa: F401
 
             extras.append(WINDOWS_SERVICE_EXTRA)
         except Exception:
             try:
-                import win32service  # type: ignore[import-not-found]  # noqa: F401
+                import win32service  # noqa: F401
 
                 extras.append(WINDOWS_SERVICE_EXTRA)
             except Exception:

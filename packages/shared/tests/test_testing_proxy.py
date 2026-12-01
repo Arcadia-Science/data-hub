@@ -610,7 +610,7 @@ def test_add_fault_accepts_every_mode_in_the_fault_mode_type(proxy: FaultProxy) 
 
 def test_add_fault_names_the_valid_modes_when_given_a_bad_one(proxy: FaultProxy) -> None:
     with pytest.raises(ValueError, match="drop_response"):
-        proxy.add_fault("bogus")  # pyright: ignore[reportArgumentType]
+        proxy.add_fault("bogus")  # ty: ignore[invalid-argument-type] deliberately invalid mode
 
 
 def test_add_fault_rejects_an_invalid_regex(proxy: FaultProxy) -> None:
