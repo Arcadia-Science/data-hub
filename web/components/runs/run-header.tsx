@@ -85,7 +85,7 @@ export function RunHeader({
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-1.5">
-          <h1 className="font-mono font-semibold text-2xl tracking-tight">
+          <h1 className="wrap-anywhere min-w-0 font-mono font-semibold text-2xl tracking-tight">
             {run.runId}
           </h1>
           <CopyButton
@@ -97,7 +97,7 @@ export function RunHeader({
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {runNavSlot}
           {children}
         </div>
