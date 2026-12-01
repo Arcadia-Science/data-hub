@@ -306,7 +306,7 @@ class TestPatternMismatchThrottling:
 
 
 class TestRunReportFailures:
-    def _run_state_with_one_file(self, tmp_path: Path):  # type: ignore[no-untyped-def]
+    def _run_state_with_one_file(self, tmp_path: Path):
         from data_hub_watcher.run_detector import FileInfo, RunState
 
         f = tmp_path / "RUN-A.csv"

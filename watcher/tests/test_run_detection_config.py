@@ -72,7 +72,7 @@ def _make_instrument(
         kwargs["stability_period_seconds"] = stability_period_seconds
     if max_stability_wait_seconds is not None:
         kwargs["max_stability_wait_seconds"] = max_stability_wait_seconds
-    return InstrumentConfig(**kwargs)  # type: ignore[arg-type]
+    return InstrumentConfig(**kwargs)  # ty: ignore[invalid-argument-type]
 
 
 class TestUploadParallelism:

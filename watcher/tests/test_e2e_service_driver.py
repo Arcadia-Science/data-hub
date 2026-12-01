@@ -1393,8 +1393,9 @@ class TestClosing:
         driver = make_driver(tmp_path, machine, monkeypatch)
         driver.start()
         machine.stopping_queries = 4
-        machine.service["state"] = ServiceState.STOP_PENDING  # type: ignore[index]
-        machine.service["pending"] = 4  # type: ignore[index]
+        assert machine.service is not None
+        machine.service["state"] = ServiceState.STOP_PENDING
+        machine.service["pending"] = 4
         machine.calls.clear()
 
         driver.close()  # `sc stop` would answer 1061, which is no reason to fail.

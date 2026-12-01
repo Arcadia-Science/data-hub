@@ -87,7 +87,7 @@ def _read_xp_comment(file_path: Path) -> bytes:
         page = tif.pages.first
         if _XP_COMMENT_TAG not in page.tags:
             raise ValueError(f"TIFF file has no XPComment metadata tag: {file_path}")
-        return page.tags[_XP_COMMENT_TAG].value  # type: ignore[no-any-return]
+        return page.tags[_XP_COMMENT_TAG].value
 
 
 def _read_leb128(data: bytes, offset: int) -> tuple[int, int]:

@@ -42,10 +42,9 @@ LOG_FILENAME = "watcher.log"
 # us over the limit when we forward a long traceback.
 _EVENT_LOG_MAX_BYTES = 30 * 1024
 
-# Map a string level (case-insensitive) to a stdlib level. ``logging``
-# already provides ``getLevelName`` for this but it returns a string for
-# unknown inputs, which is not what we want — fall back to INFO instead
-# so a typo in a lab PC's ``.env`` file doesn't silence everything.
+# Map a string level (case-insensitive) to a stdlib level with
+# ``logging.getLevelNamesMapping()``. An unknown name falls back to INFO so a
+# typo in a lab PC's ``.env`` file doesn't silence everything.
 _LEVEL_ENV_VAR = "DATA_HUB_WATCHER_LOG_LEVEL"
 
 _URLLIB3_LOGGER = "urllib3"
@@ -63,7 +62,7 @@ def _resolve_root_level(default: int = logging.INFO) -> int:
     raw = os.environ.get(_LEVEL_ENV_VAR)
     if not raw:
         return default
-    level = logging.getLevelName(raw.upper())
+    level = logging.getLevelNamesMapping().get(raw.upper())
     if isinstance(level, int):
         return level
     return default

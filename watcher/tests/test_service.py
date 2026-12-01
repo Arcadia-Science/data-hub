@@ -1027,7 +1027,7 @@ def _make_config(
     )
     return WatcherConfig(
         version=1,
-        environment=environment,  # type: ignore[arg-type]
+        environment=environment,  # ty: ignore[invalid-argument-type]
         api_base_urls={environment: f"https://{environment}.example.test/api/v1"},
         watcher_ids={environment: watcher_id} if watcher_id else {},
         instrument=instrument,
@@ -1038,7 +1038,7 @@ def _make_instrument_detail(status: str = "active") -> InstrumentDetailResponse:
     return InstrumentDetailResponse(
         id="test-instrument",
         display_name="Test Instrument",
-        status=status,  # type: ignore[arg-type]
+        status=status,  # ty: ignore[invalid-argument-type]
         run_count=0,
         watcher_count=1,
     )
@@ -2159,16 +2159,16 @@ class _FakeServiceFramework:
     def ServiceCtrlHandlerEx(self, control: int, event_type: int, data: Any) -> None:
         ws = sys.modules["win32service"]
         if control == ws.SERVICE_CONTROL_STOP:
-            return self.SvcStop()  # type: ignore[attr-defined]
+            return self.SvcStop()  # ty: ignore[missing-attribute]
         if control == ws.SERVICE_CONTROL_SHUTDOWN:
-            return self.SvcShutdown()  # type: ignore[attr-defined]
+            return self.SvcShutdown()  # ty: ignore[missing-attribute]
         return self.SvcOtherEx(control, event_type, data)
 
 
 @pytest.fixture
 def service_class(service_module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> type:
     """The ``DataHubWatcherService`` class, built as on Windows over the framework fake."""
-    sys.modules["win32serviceutil"].ServiceFramework = _FakeServiceFramework  # type: ignore[attr-defined]
+    sys.modules["win32serviceutil"].ServiceFramework = _FakeServiceFramework  # ty: ignore[missing-attribute]
     with monkeypatch.context() as patch:
         patch.setattr(sys, "platform", "win32")
         built = service_module._create_service_class()

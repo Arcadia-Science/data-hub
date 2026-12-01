@@ -276,7 +276,7 @@ class TestThreadDeathReclamation:
 
         def worker() -> None:
             _ = state_db._conn
-            holder = state_db._local.holder  # type: ignore[attr-defined]
+            holder = state_db._local.holder
             with holder_refs_lock:
                 holder_refs.append(weakref.ref(holder))
 

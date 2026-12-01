@@ -5,9 +5,10 @@ members = ["lambda", "watcher", "packages/shared"]
 dev = [
     "pre-commit>=4.2.0",
     "psycopg2-binary>=2.9.10",
-    "pyright>=1.1.414",
     "pytest>=9.0.3",
     "ruff>=0.11.11",
+    "ty>=1.0.0",
+    "types-requests>=2.32.0",
 ]
 
 [tool.ruff]
@@ -67,20 +68,37 @@ markers = [
 ]
 filterwarnings = ["ignore::DeprecationWarning:matplotlib"]
 
-[tool.pyright]
-include = ["lambda", "watcher", "packages/shared"]
+[tool.ty.environment]
+# Lab PCs and the Lambda image run Python 3.12, so check against 3.12 even though local
+# development uses 3.13.
+python-version = "3.12"
+# Check every platform's code paths, so the Windows-only service code is checked on macOS
+# and Linux and every machine reports the same results.
+python-platform = "all"
 # The end-to-end tests import `e2e_support` from `watcher/e2e`, which pytest puts on the
 # path through its `pythonpath` setting.
-extraPaths = ["watcher/e2e"]
+extra-paths = ["watcher/e2e"]
+
+[tool.ty.src]
+include = ["lambda", "watcher", "packages/shared"]
 # `build` folders hold the stale copy of a package's source that an old in-place wheel
 # build (`pip wheel`, `uv build`, or an older version of the wheel tests in
 # packages/shared) leaves in the package folder, such as `watcher/build/lib`. Nothing in
 # this repo writes them any more. These entries keep one a developer still has locally
-# out of the type check, without hiding a folder named `build` anywhere else.
+# out of the type check. ty also skips everything `.gitignore` lists, which already covers
+# every `build` folder and `.venv`.
 exclude = [
     "legacy",
-    ".venv",
     "lambda/build",
     "packages/shared/build",
     "watcher/build",
 ]
+
+[tool.ty.analysis]
+# pywin32 comes with the watcher's `windows-service` extra, which only Windows installs use,
+# so it is missing on macOS, Linux and CI.
+allowed-unresolved-imports = ["pywintypes", "servicemanager", "win32service", "win32serviceutil"]
+
+[tool.ty.terminal]
+# Fail on warnings too, so they don't pile up.
+error-on-warning = true

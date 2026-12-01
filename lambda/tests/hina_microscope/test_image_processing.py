@@ -343,7 +343,7 @@ def _parser(sizes: dict[str, int], z_step_um: float = 1.0) -> _HinaMetadataParse
     """A parser holding only what the two coordinate fallbacks read."""
     parser = _HinaMetadataParser(Path("scan.nd2"))
     parser.sizes = sizes
-    parser._nd2f = SimpleNamespace(voxel_size=lambda: SimpleNamespace(z=z_step_um))  # type: ignore[assignment]
+    parser._nd2f = SimpleNamespace(voxel_size=lambda: SimpleNamespace(z=z_step_um))  # ty: ignore[invalid-assignment] test stand-in for ND2File
     return parser
 
 

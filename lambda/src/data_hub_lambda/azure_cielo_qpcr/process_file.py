@@ -1,7 +1,7 @@
 from __future__ import annotations
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -164,7 +164,7 @@ def _open_raw(
     s3_key: str,
     instrument_id: str,
     run_id: str,
-) -> Iterator[Path]:
+) -> Generator[Path, None, None]:
     raw_data_dir = config.LOCAL_RAW_DATA_DIRPATH / instrument_id / run_id
     with local_raw_file(s3_bucket or "", s3_key, raw_data_dir) as local_file_path:
         yield local_file_path

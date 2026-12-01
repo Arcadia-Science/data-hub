@@ -802,12 +802,14 @@ class TestWaitingState:
         assert waiting is not None
 
         # Still missing: a tick changes nothing.
-        waiting.heartbeat._on_tick()  # type: ignore[misc]
+        assert waiting.heartbeat._on_tick is not None
+        waiting.heartbeat._on_tick()
         sup.poll(timeout=0)
         assert sup.rt is None
 
         (env.tmp_path / "later").mkdir()
-        waiting.heartbeat._on_tick()  # type: ignore[misc]
+        assert waiting.heartbeat._on_tick is not None
+        waiting.heartbeat._on_tick()
         sup.poll(timeout=0)
 
         assert sup.waiting_reason is None
@@ -851,7 +853,8 @@ class TestWaitingState:
         def tick() -> None:
             waiting = sup._waiting
             assert waiting is not None
-            waiting.heartbeat._on_tick()  # type: ignore[misc]
+            assert waiting.heartbeat._on_tick is not None
+            waiting.heartbeat._on_tick()
             sup.poll(timeout=0)
 
         def heartbeat_reason() -> str | None:
@@ -962,7 +965,8 @@ class TestWaitingState:
         def tick() -> None:
             waiting = sup._waiting
             assert waiting is not None
-            waiting.heartbeat._on_tick()  # type: ignore[misc]
+            assert waiting.heartbeat._on_tick is not None
+            waiting.heartbeat._on_tick()
             sup.poll(timeout=0)
 
         def seconds_until_next_attempt() -> float:
@@ -1056,7 +1060,8 @@ class TestWatchFolderVanishesWhileWatching:
         """One heartbeat tick of the running runtime, then the supervisor's poll."""
         assert sup.rt is not None
         sup._folder_check_due.clear()
-        sup.rt.heartbeat._on_tick()  # type: ignore[misc]
+        assert sup.rt.heartbeat._on_tick is not None
+        sup.rt.heartbeat._on_tick()
         assert sup._folder_check_due.is_set()
         sup.poll(timeout=0)
 
@@ -1064,7 +1069,8 @@ class TestWatchFolderVanishesWhileWatching:
     def _waiting_tick(sup: WatcherSupervisor) -> None:
         waiting = sup._waiting
         assert waiting is not None
-        waiting.heartbeat._on_tick()  # type: ignore[misc]
+        assert waiting.heartbeat._on_tick is not None
+        waiting.heartbeat._on_tick()
         sup.poll(timeout=0)
 
     @staticmethod
@@ -2706,7 +2712,8 @@ def _record_handlers(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
     handlers: list[Any] = []
 
-    class RecordingObserver(monitor_module.Observer):  # type: ignore[misc]
+    # watchdog types `Observer` as a factory protocol, so ty cannot use it as a base.
+    class RecordingObserver(monitor_module.Observer):  # ty: ignore[invalid-base]
         def schedule(self, event_handler: Any, path: Any, **kwargs: Any) -> Any:
             handlers.append(event_handler)
             return super().schedule(event_handler, path, **kwargs)
@@ -3171,7 +3178,7 @@ class TestOldServer:
         resp.status_code = status
         resp.json.return_value = body
         resp.text = "Not Found"
-        client._session.request = MagicMock(return_value=resp)  # type: ignore[method-assign]
+        client._session.request = MagicMock(return_value=resp)
         return client
 
     def test_404_on_new_endpoints_returns_nothing_and_logs_once(
@@ -3425,12 +3432,20 @@ class TestHandOffToTheWorker:
     @staticmethod
     def _tick(sup: WatcherSupervisor) -> None:
         """One heartbeat tick of whatever runs: the updater's `on_tick` runs from it."""
-        heartbeat = sup.rt.heartbeat if sup.rt is not None else sup._waiting.heartbeat  # type: ignore[union-attr]
-        heartbeat._on_tick()  # type: ignore[misc]
+        if sup.rt is not None:
+            heartbeat = sup.rt.heartbeat
+        else:
+            assert sup._waiting is not None
+            heartbeat = sup._waiting.heartbeat
+        assert heartbeat._on_tick is not None
+        heartbeat._on_tick()
 
     @staticmethod
     def _updater(sup: WatcherSupervisor) -> Any:
-        return sup.rt.updater if sup.rt is not None else sup._waiting.updater  # type: ignore[union-attr]
+        if sup.rt is not None:
+            return sup.rt.updater
+        assert sup._waiting is not None
+        return sup._waiting.updater
 
     @staticmethod
     def _final_status_reason(env: _Env) -> str | None:
@@ -3763,7 +3778,8 @@ class TestCountsAcrossRebuilds:
         sup.counters.add_errors(2)
 
         (env.tmp_path / "later").mkdir()
-        waiting.heartbeat._on_tick()  # type: ignore[misc]
+        assert waiting.heartbeat._on_tick is not None
+        waiting.heartbeat._on_tick()
         sup.poll(timeout=0)
 
         assert sup.rt is not None

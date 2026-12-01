@@ -727,7 +727,7 @@ def _switch_environment(
 
     new_cfg = WatcherConfig(
         version=cfg.version,
-        environment=target,  # type: ignore[arg-type]  # validated by click.Choice
+        environment=target,  # ty: ignore[invalid-argument-type]  # validated by click.Choice
         api_base_urls=api_base_urls,
         watcher_ids=watcher_ids,
         initial_scan=cfg.initial_scan,

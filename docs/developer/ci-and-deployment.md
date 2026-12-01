@@ -10,7 +10,7 @@ Runs when a change touches `lambda/`, `packages/`, `watcher/` (which includes th
 
 1. Install dependencies with `uv sync --all-packages`.
 2. `make py-lint` — Ruff linter and format check.
-3. `make py-typecheck` — Pyright.
+3. `make py-typecheck` — ty.
 
 ### Python tests (`python-test.yml`)
 

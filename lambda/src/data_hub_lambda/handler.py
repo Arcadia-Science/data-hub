@@ -4,7 +4,7 @@ import re
 import shutil
 import warnings
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import unquote_plus
 
 from aws_lambda_typing.context import Context
@@ -50,8 +50,8 @@ def parse_s3_event(event: S3Event) -> S3EventInfo:
     if not record:
         raise ValueError("No records found in event payload.")
 
-    s3_bucket: str = record["s3"]["bucket"]["name"]  # type: ignore[index]
-    s3_key: str = unquote_plus(record["s3"]["object"]["key"])  # type: ignore[index]
+    s3_bucket: str = record["s3"]["bucket"]["name"]
+    s3_key: str = unquote_plus(record["s3"]["object"]["key"])
 
     # S3 key layout: {instrument_id}/{run_id}/{filename}
     pattern = r"^/?([^/]+)/([^/]+)/([^/]+)$"
@@ -125,7 +125,7 @@ def _parse_function_url_body(event: dict[str, Any]) -> dict[str, Any] | None:
         body = base64.b64decode(body).decode()
 
     try:
-        return json.loads(body)  # type: ignore[no-any-return]
+        return json.loads(body)
     except (json.JSONDecodeError, TypeError):
         logger.error("Function URL body is not valid JSON")
         return None
@@ -383,7 +383,7 @@ def lambda_handler(event: dict[str, Any], context: Context) -> dict[str, Any] | 
     )
 
     try:
-        event_info = parse_s3_event(event)  # type: ignore[arg-type]
+        event_info = parse_s3_event(cast(S3Event, event))
     except Exception:
         logger.exception("Error handling event.")
         return None

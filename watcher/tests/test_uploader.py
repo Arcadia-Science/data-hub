@@ -4130,7 +4130,7 @@ class _Concurrency:
         self.peak = 0
 
     @contextmanager
-    def track(self) -> Iterator[None]:
+    def track(self) -> Generator[None, None, None]:
         with self._lock:
             self.running += 1
             self.peak = max(self.peak, self.running)

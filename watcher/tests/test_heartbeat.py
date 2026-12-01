@@ -31,6 +31,7 @@ import itertools
 import sys
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -347,7 +348,7 @@ class TestTickDuringAStop:
         return HeartbeatLoop(
             client=client,
             watcher_id="w-test",
-            interval_seconds=0.02,  # type: ignore[arg-type]
+            interval_seconds=0.02,  # ty: ignore[invalid-argument-type]  # keeps the test fast
             event_reporter=reporter,
             instrument_id="inst-1",
             watch_directory="/tmp/watch",
@@ -606,7 +607,7 @@ class TestDeregistered:
             watch_directory="/tmp/watch",
             upload_mode="auto",
             on_deregistered=on_deregistered,
-            **kwargs,  # type: ignore[arg-type]
+            **kwargs,  # ty: ignore[invalid-argument-type]  # loose overrides on purpose
         )
         return loop, on_deregistered, reporter
 
@@ -658,9 +659,9 @@ class TestDeregistered:
         [_plain_not_found, _html_404, _other_error_code_404, _server_error, _network_error],
         ids=["plain-not-found", "html-404", "other-code-404", "5xx", "network"],
     )
-    def test_another_failure_starts_the_count_again(self, other: object) -> None:
+    def test_another_failure_starts_the_count_again(self, other: Callable[[], object]) -> None:
         loop, on_deregistered, _reporter = self._loop(
-            [_deregistered(), _deregistered(), other(), _deregistered(), _deregistered()]  # type: ignore[operator]
+            [_deregistered(), _deregistered(), other(), _deregistered(), _deregistered()]
         )
 
         for _ in range(5):
@@ -675,9 +676,9 @@ class TestDeregistered:
         ids=["plain-not-found", "html-404", "other-code-404", "5xx", "network"],
     )
     def test_failures_that_are_not_the_deregistered_reply_never_stop_it(
-        self, other: object
+        self, other: Callable[[], object]
     ) -> None:
-        loop, on_deregistered, _reporter = self._loop([other() for _ in range(10)])  # type: ignore[operator]
+        loop, on_deregistered, _reporter = self._loop([other() for _ in range(10)])
 
         for _ in range(10):
             loop._send_heartbeat()
@@ -807,7 +808,7 @@ class TestDeregistered:
             assert loop._thread is not None and loop._thread.is_alive()
         finally:
             loop._stop_event.set()
-            loop._thread.join(5)  # type: ignore[union-attr]
+            loop._thread.join(5)
 
     def test_the_final_heartbeat_does_not_count_and_does_not_reset(self) -> None:
         loop, on_deregistered, _reporter = self._loop(
@@ -892,7 +893,7 @@ class TestDeregistered:
         loop = HeartbeatLoop(
             client=client,
             watcher_id="w-test",
-            interval_seconds=0.01,  # type: ignore[arg-type]
+            interval_seconds=0.01,  # ty: ignore[invalid-argument-type]  # keeps the test fast
             event_reporter=reporter,
             instrument_id="inst-1",
             watch_directory="/tmp/watch",

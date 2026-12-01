@@ -68,8 +68,8 @@ def _reset_singletons() -> None:
     import data_hub_shared.config as _scfg_mod
 
     _api_mod._client = None
-    _scfg_mod.config.__init__()  # type: ignore[misc]
-    _lcfg_mod.lambda_config.__init__()  # type: ignore[misc]
+    _scfg_mod.config.__init__()
+    _lcfg_mod.lambda_config.__init__()
 
 
 # ---------------------------------------------------------------------------

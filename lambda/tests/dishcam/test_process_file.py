@@ -6,7 +6,7 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -164,7 +164,7 @@ def _patched_process(
     list_objects: list[str] | None = None,
     encode: Any = None,
     download: Any = _write_download,
-) -> Iterator[Any]:
+) -> Generator[Any, None, None]:
     encode_mock = encode if encode is not None else MagicMock(side_effect=_write_encode)
     # Tests that pair by folder set get_run themselves. The rest describe a
     # flat run via the old S3 listing arguments.
