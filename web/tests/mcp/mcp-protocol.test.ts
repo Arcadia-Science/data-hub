@@ -2746,17 +2746,17 @@ describe("MCP Protocol (in-memory)", () => {
     expect(byName("reprocess_run")?.description).toContain("'queued'");
 
     const fileStatuses = (
-      byName("list_run_files")?.inputSchema.properties?.status as {
-        items: { enum: string[] };
-      }
-    ).items.enum;
+      byName("list_run_files")?.inputSchema.properties?.status as
+        | { items: { enum: string[] } }
+        | undefined
+    )?.items.enum;
     expect(fileStatuses).toContain("queued");
 
     const runStatuses = (
-      byName("search_runs")?.inputSchema.properties?.status as {
-        items: { enum: string[] };
-      }
-    ).items.enum;
+      byName("search_runs")?.inputSchema.properties?.status as
+        | { items: { enum: string[] } }
+        | undefined
+    )?.items.enum;
     expect(runStatuses).toContain("queued");
   });
 

@@ -393,11 +393,12 @@ describe("a watcher's token writes only to its own instrument", () => {
     await closeTestDb();
   });
 
-  it.each(
-    ROUTES
-  )("refuses another instrument's watcher token: $name", async (route) => {
-    await expectOwnershipRefusal(await send(route, fixture, tokenB));
-  });
+  it.each(ROUTES)(
+    "refuses another instrument's watcher token: $name",
+    async (route) => {
+      await expectOwnershipRefusal(await send(route, fixture, tokenB));
+    }
+  );
 
   it("left instrument A as it was after every refusal", async () => {
     expect(await snapshotInstrumentA()).toEqual(before);
@@ -574,17 +575,19 @@ describe("a watcher's token writes only to its own instrument", () => {
     expect(res.status).toBe(201);
   });
 
-  it.each(
-    ROUTES
-  )("lets a token that registered no watcher through: $name", async (route) => {
-    await expectNotOwnershipRefusal(await send(route, fixture, unboundToken));
-  });
+  it.each(ROUTES)(
+    "lets a token that registered no watcher through: $name",
+    async (route) => {
+      await expectNotOwnershipRefusal(await send(route, fixture, unboundToken));
+    }
+  );
 
-  it.each(
-    ROUTES
-  )("lets the instrument's own watcher token through: $name", async (route) => {
-    await expectNotOwnershipRefusal(await send(route, fixture, tokenA));
-  });
+  it.each(ROUTES)(
+    "lets the instrument's own watcher token through: $name",
+    async (route) => {
+      await expectNotOwnershipRefusal(await send(route, fixture, tokenA));
+    }
+  );
 
   it("refuses a watcher's token once its watcher is deregistered", async () => {
     await getTestDb()

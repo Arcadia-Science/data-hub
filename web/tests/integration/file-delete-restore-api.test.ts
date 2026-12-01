@@ -268,21 +268,22 @@ describe("Deleting and restoring files over REST and MCP", () => {
         linkedFor(run, String(id), { as }),
     };
 
-    it.each(
-      Object.entries(calls)
-    )("refuses a token without files:delete: %s", async (_name, call) => {
-      const run = await seedRun();
-      const file = await seedRaw(run, "a.tif");
+    it.each(Object.entries(calls))(
+      "refuses a token without files:delete: %s",
+      async (_name, call) => {
+        const run = await seedRun();
+        const file = await seedRaw(run, "a.tif");
 
-      for (const limited of [readOnlyToken, runsOnlyToken]) {
-        const res = await call(run, file.id, limited);
-        expect(res.status).toBe(403);
-        expect((await res.json()).error.message).toMatch(
-          /missing required scope: files:delete/
-        );
+        for (const limited of [readOnlyToken, runsOnlyToken]) {
+          const res = await call(run, file.id, limited);
+          expect(res.status).toBe(403);
+          expect((await res.json()).error.message).toMatch(
+            /missing required scope: files:delete/
+          );
+        }
+        expect(await isDeleted(file.id)).toBe(false);
       }
-      expect(await isDeleted(file.id)).toBe(false);
-    });
+    );
 
     it("refuses a request with no credentials", async () => {
       const run = await seedRun();

@@ -134,7 +134,7 @@ describe("Cron — upload queue staleness sweep", () => {
         "upload_requests_cancelled"
     );
     expect(revert?.eventType).toBe("error");
-    expect((revert?.details as { reason?: string }).reason).toBe(
+    expect((revert?.details as { reason?: string } | undefined)?.reason).toBe(
       "watcher_offline_sweep"
     );
   });

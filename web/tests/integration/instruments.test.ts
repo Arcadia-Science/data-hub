@@ -460,19 +460,18 @@ describe("Instruments API: watcher and connection", () => {
     },
   ];
 
-  it.each(CONNECTION_CASES)("connection: $name", async ({
-    id,
-    watcher,
-    expected,
-  }) => {
-    await seed(id, [watcher]);
-    const data = await restDetail(id);
-    expect(data.connection).toEqual(expected);
-    // The deprecated counts follow the connection: only online counts.
-    const detail = await getInstrumentById(id);
-    expect(detail?.watchersOnline).toBe(expected.state === "online" ? 1 : 0);
-    expect(detail?.watchersOffline).toBe(expected.state === "online" ? 0 : 1);
-  });
+  it.each(CONNECTION_CASES)(
+    "connection: $name",
+    async ({ id, watcher, expected }) => {
+      await seed(id, [watcher]);
+      const data = await restDetail(id);
+      expect(data.connection).toEqual(expected);
+      // The deprecated counts follow the connection: only online counts.
+      const detail = await getInstrumentById(id);
+      expect(detail?.watchersOnline).toBe(expected.state === "online" ? 1 : 0);
+      expect(detail?.watchersOffline).toBe(expected.state === "online" ? 0 : 1);
+    }
+  );
 
   it("reports the connection of a pending instrument, and leaves its badge to the status", async () => {
     // Its watcher registered 30 days ago, but can't start until the

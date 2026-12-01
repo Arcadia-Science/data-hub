@@ -356,17 +356,14 @@ describe("instrument badge table", () => {
     },
   ];
 
-  it.each(rows)("row $row: $name", ({
-    instrumentStatus,
-    watcher,
-    past,
-    badge,
-    reason,
-  }) => {
-    const result = evaluate(instrumentStatus, watcher, past);
-    expect(result.badge).toBe(badge);
-    expect(result.connection.reason).toBe(reason);
-  });
+  it.each(rows)(
+    "row $row: $name",
+    ({ instrumentStatus, watcher, past, badge, reason }) => {
+      const result = evaluate(instrumentStatus, watcher, past);
+      expect(result.badge).toBe(badge);
+      expect(result.connection.reason).toBe(reason);
+    }
+  );
 
   it("covers all seven rows", () => {
     expect(new Set(rows.map((r) => r.row))).toEqual(

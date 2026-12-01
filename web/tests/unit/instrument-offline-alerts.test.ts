@@ -48,11 +48,12 @@ const alerted = (sinceMs: number): OfflineAlertState => ({
 });
 
 describe("stepOfflineAlert from Quiet", () => {
-  it.each(
-    OFFLINE_BADGES
-  )("starts the clock when the badge is Offline ($reason)", (observation) => {
-    expect(stepOfflineAlert(null, observation, NOW, false)).toBe("start");
-  });
+  it.each(OFFLINE_BADGES)(
+    "starts the clock when the badge is Offline ($reason)",
+    (observation) => {
+      expect(stepOfflineAlert(null, observation, NOW, false)).toBe("start");
+    }
+  );
 
   it.each(NOT_OFFLINE)("does nothing while the badge is %s", (badge) => {
     expect(stepOfflineAlert(null, { badge, reason: null }, NOW, false)).toBe(
@@ -71,13 +72,14 @@ describe("stepOfflineAlert from Quiet", () => {
     ).toBe("none");
   });
 
-  it.each(
-    CONNECTION_REASONS.filter((reason) => reason !== "unresponsive")
-  )("still starts a %s clock while paused", (reason) => {
-    expect(
-      stepOfflineAlert(null, { badge: "offline", reason }, NOW, true)
-    ).toBe("start");
-  });
+  it.each(CONNECTION_REASONS.filter((reason) => reason !== "unresponsive"))(
+    "still starts a %s clock while paused",
+    (reason) => {
+      expect(
+        stepOfflineAlert(null, { badge: "offline", reason }, NOW, true)
+      ).toBe("start");
+    }
+  );
 });
 
 describe("stepOfflineAlert from Waiting", () => {
@@ -128,18 +130,19 @@ describe("stepOfflineAlert from Waiting", () => {
     ).toBe("alert");
   });
 
-  it.each(
-    NOT_OFFLINE
-  )("clears the clock when the badge turns %s before the alert", (badge) => {
-    expect(
-      stepOfflineAlert(
-        waiting(20 * MINUTE),
-        { badge, reason: null },
-        NOW,
-        false
-      )
-    ).toBe("clear");
-  });
+  it.each(NOT_OFFLINE)(
+    "clears the clock when the badge turns %s before the alert",
+    (badge) => {
+      expect(
+        stepOfflineAlert(
+          waiting(20 * MINUTE),
+          { badge, reason: null },
+          NOW,
+          false
+        )
+      ).toBe("clear");
+    }
+  );
 
   it("clears an unresponsive clock while paused, even one that's due", () => {
     expect(
@@ -189,34 +192,35 @@ describe("stepOfflineAlert from Alerted", () => {
     ).toBe("recover");
   });
 
-  it.each([
-    "pending",
-    "retired",
-  ] as const)("ends silently when the instrument is %s", (badge) => {
-    expect(
-      stepOfflineAlert(alerted(HOUR), { badge, reason: null }, NOW, false)
-    ).toBe("clear");
-  });
+  it.each(["pending", "retired"] as const)(
+    "ends silently when the instrument is %s",
+    (badge) => {
+      expect(
+        stepOfflineAlert(alerted(HOUR), { badge, reason: null }, NOW, false)
+      ).toBe("clear");
+    }
+  );
 
-  it.each([
-    "restarting",
-    "connecting",
-  ] as const)("keeps waiting for Online while the badge is %s", (badge) => {
-    expect(
-      stepOfflineAlert(alerted(HOUR), { badge, reason: null }, NOW, false)
-    ).toBe("none");
-  });
+  it.each(["restarting", "connecting"] as const)(
+    "keeps waiting for Online while the badge is %s",
+    (badge) => {
+      expect(
+        stepOfflineAlert(alerted(HOUR), { badge, reason: null }, NOW, false)
+      ).toBe("none");
+    }
+  );
 
-  it.each(
-    OFFLINE_BADGES
-  )("sends no second alert while Offline ($reason)", (observation) => {
-    expect(stepOfflineAlert(alerted(HOUR), observation, NOW, false)).toBe(
-      "none"
-    );
-    expect(stepOfflineAlert(alerted(HOUR), observation, NOW, true)).toBe(
-      "none"
-    );
-  });
+  it.each(OFFLINE_BADGES)(
+    "sends no second alert while Offline ($reason)",
+    (observation) => {
+      expect(stepOfflineAlert(alerted(HOUR), observation, NOW, false)).toBe(
+        "none"
+      );
+      expect(stepOfflineAlert(alerted(HOUR), observation, NOW, true)).toBe(
+        "none"
+      );
+    }
+  );
 });
 
 describe("isOfflineAlertPaused", () => {

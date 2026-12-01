@@ -106,24 +106,19 @@ describe("watcherConfigSettingsSchema", () => {
     expect(issuesFor({})).toEqual([]);
   });
 
-  it.each([
-    "C:\\data",
-    "c:/data",
-    "\\\\server\\share\\plate",
-    "/mnt/plate",
-  ])("accepts the absolute path %j", (watch_directory) => {
-    expect(issuesFor({ watch_directory })).toEqual([]);
-  });
+  it.each(["C:\\data", "c:/data", "\\\\server\\share\\plate", "/mnt/plate"])(
+    "accepts the absolute path %j",
+    (watch_directory) => {
+      expect(issuesFor({ watch_directory })).toEqual([]);
+    }
+  );
 
-  it.each([
-    "data",
-    "./data",
-    "C:data",
-    "~/data",
-    "",
-  ])("rejects the non-absolute path %j", (watch_directory) => {
-    expect(issuesFor({ watch_directory })[0]?.path).toBe("watch_directory");
-  });
+  it.each(["data", "./data", "C:data", "~/data", ""])(
+    "rejects the non-absolute path %j",
+    (watch_directory) => {
+      expect(issuesFor({ watch_directory })[0]?.path).toBe("watch_directory");
+    }
+  );
 
   it("caps the folder at 1024 characters", () => {
     expect(issuesFor({ watch_directory: `/${"a".repeat(1023)}` })).toEqual([]);

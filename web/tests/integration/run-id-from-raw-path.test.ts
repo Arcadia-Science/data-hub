@@ -62,30 +62,26 @@ describe("Run ID from the raw path", () => {
     expect((await res.json()).run_id).toBe("header-run-a");
   });
 
-  it.each([
-    "%41",
-    "50%",
-    "50%25",
-    "Plate#3",
-    "a?b",
-    "two words",
-  ])("the run page opens the run whose ID is %j", async (runId) => {
-    await createRun(runId);
+  it.each(["%41", "50%", "50%25", "Plate#3", "a?b", "two words"])(
+    "the run page opens the run whose ID is %j",
+    async (runId) => {
+      await createRun(runId);
 
-    const res = await api(
-      `/instruments/${instrumentId}/runs/${encodeURIComponent(runId)}`,
-      {
-        headers: {
-          Accept: "text/html",
-          Cookie: await seedSessionCookie(userId),
-        },
-      }
-    );
-    const html = await res.text();
-    expect(res.status).toBe(200);
-    // The page title is the run's own ID, so it names the run that was found.
-    expect(html).toContain(`<title>${runId} | Raw Path Instrument`);
-  });
+      const res = await api(
+        `/instruments/${instrumentId}/runs/${encodeURIComponent(runId)}`,
+        {
+          headers: {
+            Accept: "text/html",
+            Cookie: await seedSessionCookie(userId),
+          },
+        }
+      );
+      const html = await res.text();
+      expect(res.status).toBe(200);
+      // The page title is the run's own ID, so it names the run that was found.
+      expect(html).toContain(`<title>${runId} | Raw Path Instrument`);
+    }
+  );
 
   it("the run page doesn't find a run that a second decoding would reach", async () => {
     await createRun("QA");

@@ -44,18 +44,18 @@ const UNCOVERED_QUESTIONS = [
 const LIMIT = 50;
 
 describe("changelog search", () => {
-  it.each(GOLDEN_QUESTIONS)("finds $entries for “$question”", ({
-    question,
-    entries,
-  }) => {
-    const outcome = searchChangelog({ query: question, limit: LIMIT });
-    const top = outcome.entries.slice(0, 3).map((entry) => entry.id);
-    expect(
-      entries.some((id) => top.includes(id)),
-      `expected one of ${entries.join(", ")} in the top three, got ${top.join(", ")}`
-    ).toBe(true);
-    expect(outcome.goodMatches).toBeGreaterThan(0);
-  });
+  it.each(GOLDEN_QUESTIONS)(
+    "finds $entries for “$question”",
+    ({ question, entries }) => {
+      const outcome = searchChangelog({ query: question, limit: LIMIT });
+      const top = outcome.entries.slice(0, 3).map((entry) => entry.id);
+      expect(
+        entries.some((id) => top.includes(id)),
+        `expected one of ${entries.join(", ")} in the top three, got ${top.join(", ")}`
+      ).toBe(true);
+      expect(outcome.goodMatches).toBeGreaterThan(0);
+    }
+  );
 
   it.each(UNCOVERED_QUESTIONS)("counts no answer for “%s”", (question) => {
     expect(searchChangelog({ query: question, limit: LIMIT }).goodMatches).toBe(
@@ -80,18 +80,17 @@ describe("changelog search", () => {
     );
   });
 
-  it.each([
-    "what changed recently",
-    "what's new",
-    "latest changes",
-  ])("lists by date when the question is only filler: “%s”", (query) => {
-    const listed = searchChangelog({ limit: 5 });
-    const outcome = searchChangelog({ query, limit: 5 });
-    expect(outcome.entries.map((entry) => entry.id)).toEqual(
-      listed.entries.map((entry) => entry.id)
-    );
-    expect(outcome.goodMatches).toBeNull();
-  });
+  it.each(["what changed recently", "what's new", "latest changes"])(
+    "lists by date when the question is only filler: “%s”",
+    (query) => {
+      const listed = searchChangelog({ limit: 5 });
+      const outcome = searchChangelog({ query, limit: 5 });
+      expect(outcome.entries.map((entry) => entry.id)).toEqual(
+        listed.entries.map((entry) => entry.id)
+      );
+      expect(outcome.goodMatches).toBeNull();
+    }
+  );
 
   it("still searches for a real word inside a filler question", () => {
     const outcome = searchChangelog({

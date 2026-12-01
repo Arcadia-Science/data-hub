@@ -64,12 +64,13 @@ describe("write routes a token can reach", () => {
     }
   });
 
-  it.each(
-    TOKEN_WRITE_ROUTES.filter((file) => !(file in EXEMPT))
-  )("%s limits a watcher's token", (file) => {
-    const source = readFileSync(path.join(API_DIR, file), "utf8");
-    expect(source).toMatch(OWNERSHIP_CHECK);
-  });
+  it.each(TOKEN_WRITE_ROUTES.filter((file) => !(file in EXEMPT)))(
+    "%s limits a watcher's token",
+    (file) => {
+      const source = readFileSync(path.join(API_DIR, file), "utf8");
+      expect(source).toMatch(OWNERSHIP_CHECK);
+    }
+  );
 
   // Listing a run's linked files changes nothing, so it is not a write route.
   // It needs `files:delete` and shows only what a delete would take, so it

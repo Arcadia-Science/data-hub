@@ -227,15 +227,14 @@ describe("computeEffectiveStatus", () => {
         confirmedMsAgo: 30 * DAY,
         expected: "stale",
       },
-    ])("$name reads $expected", ({
-      registeredMsAgo,
-      confirmedMsAgo,
-      expected,
-    }) => {
-      expect(registeredStatusOf(registeredMsAgo, { confirmedMsAgo })).toBe(
-        expected
-      );
-    });
+    ])(
+      "$name reads $expected",
+      ({ registeredMsAgo, confirmedMsAgo, expected }) => {
+        expect(registeredStatusOf(registeredMsAgo, { confirmedMsAgo })).toBe(
+          expected
+        );
+      }
+    );
 
     // The watcher won't start until its instrument is confirmed.
     it("stays registered however long its instrument is pending", () => {

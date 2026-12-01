@@ -202,53 +202,53 @@ describe("Run updated_at", () => {
       headers: watcherHeaders,
       instrumentId: "updated-at-detected-current",
     },
-  ])("bumps updated_at for a new file and not for a repeat report from $label", async ({
-    headers,
-    instrumentId,
-  }) => {
-    const runId = "detect-run";
-    await createInstrument(instrumentId);
-    await createRun(
-      instrumentId,
-      runId,
-      [{ filename: "a.csv", file_created_at: fileCreatedAt }],
-      headers
-    );
+  ])(
+    "bumps updated_at for a new file and not for a repeat report from $label",
+    async ({ headers, instrumentId }) => {
+      const runId = "detect-run";
+      await createInstrument(instrumentId);
+      await createRun(
+        instrumentId,
+        runId,
+        [{ filename: "a.csv", file_created_at: fileCreatedAt }],
+        headers
+      );
 
-    const past = new Date("2020-02-01T00:00:00.000Z");
-    await pinUpdatedAt(instrumentId, runId, past);
+      const past = new Date("2020-02-01T00:00:00.000Z");
+      await pinUpdatedAt(instrumentId, runId, past);
 
-    const added = await api(
-      `/api/v1/instruments/${instrumentId}/runs/${runId}`,
-      {
-        method: "PATCH",
-        token,
-        headers,
-        body: {
-          detected_files: [reportedFile("a.csv"), reportedFile("b.csv")],
-        },
-      }
-    );
-    expect(added.status).toBe(200);
-    const afterAdd = await readUpdatedAt(instrumentId, runId);
-    expect(afterAdd.getTime()).toBeGreaterThan(past.getTime());
+      const added = await api(
+        `/api/v1/instruments/${instrumentId}/runs/${runId}`,
+        {
+          method: "PATCH",
+          token,
+          headers,
+          body: {
+            detected_files: [reportedFile("a.csv"), reportedFile("b.csv")],
+          },
+        }
+      );
+      expect(added.status).toBe(200);
+      const afterAdd = await readUpdatedAt(instrumentId, runId);
+      expect(afterAdd.getTime()).toBeGreaterThan(past.getTime());
 
-    await pinUpdatedAt(instrumentId, runId, past);
-    const repeated = await api(
-      `/api/v1/instruments/${instrumentId}/runs/${runId}`,
-      {
-        method: "PATCH",
-        token,
-        headers,
-        body: {
-          detected_files: [reportedFile("a.csv"), reportedFile("b.csv")],
-        },
-      }
-    );
-    expect(repeated.status).toBe(200);
-    const afterRepeat = await readUpdatedAt(instrumentId, runId);
-    expect(afterRepeat.toISOString()).toBe(past.toISOString());
-  });
+      await pinUpdatedAt(instrumentId, runId, past);
+      const repeated = await api(
+        `/api/v1/instruments/${instrumentId}/runs/${runId}`,
+        {
+          method: "PATCH",
+          token,
+          headers,
+          body: {
+            detected_files: [reportedFile("a.csv"), reportedFile("b.csv")],
+          },
+        }
+      );
+      expect(repeated.status).toBe(200);
+      const afterRepeat = await readUpdatedAt(instrumentId, runId);
+      expect(afterRepeat.toISOString()).toBe(past.toISOString());
+    }
+  );
 
   it("moves acquired_at and updated_at when a repeat report has an earlier file time", async () => {
     const instrumentId = "updated-at-earlier";
