@@ -234,16 +234,18 @@ export function RunSwitcher({ run }: { run: RunDetail }) {
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <BreadcrumbItem>
+      {/* A long run ID is cut short here on a narrow screen. The page title
+          below shows it in full. */}
+      <BreadcrumbItem className="min-w-0">
         <PopoverTrigger asChild>
           <button
             aria-expanded={open}
             aria-label="Switch run"
-            className="inline-flex cursor-pointer items-center gap-1 font-mono font-normal text-foreground transition-colors hover:text-foreground/80"
+            className="inline-flex min-w-0 cursor-pointer items-center gap-1 font-mono font-normal text-foreground transition-colors hover:text-foreground/80"
             role="combobox"
             type="button"
           >
-            <span aria-current="page" className="font-mono">
+            <span aria-current="page" className="truncate font-mono">
               {run.runId}
             </span>
             <ChevronDown className="size-3.5 shrink-0 opacity-50" />
