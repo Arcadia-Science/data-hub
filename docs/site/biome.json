@@ -26,7 +26,16 @@
     "enabled": true,
     "rules": {
       "complexity": {
-        "noImportantStyles": "off"
+        "noImportantStyles": "off",
+        "noUselessReturn": "off"
+      },
+      "style": {
+        "useDestructuring": "off"
+      },
+      "suspicious": {
+        "noEqualsToNull": "off",
+        "noShadow": "off",
+        "noUnnecessaryConditions": "off"
       }
     },
     "domains": {
@@ -37,7 +46,9 @@
   "assist": {
     "actions": {
       "source": {
-        "organizeImports": "on"
+        "organizeImports": "on",
+        "useSortedKeys": "off",
+        "useSortedPackageJson": "off"
       }
     }
   },
