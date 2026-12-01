@@ -137,7 +137,9 @@ export function DeleteRunsDialog({
               {singleRun ? (
                 <p>
                   This will soft-delete the run{" "}
-                  <strong className="font-mono">{singleRun.runId}</strong>
+                  <strong className="wrap-anywhere font-mono">
+                    {singleRun.runId}
+                  </strong>
                   {singleRun.fileCount > 0 && (
                     <> and its {singleRun.fileCount} file(s)</>
                   )}
@@ -153,10 +155,17 @@ export function DeleteRunsDialog({
               )}
               {requiresTypeConfirm && singleRun && (
                 <div className="space-y-1.5 pt-2">
-                  <Label className="text-xs" htmlFor="confirm-run-id">
+                  {/* Block, not the label's default flex row, so a long run
+                      ID wraps inside the sentence. */}
+                  <Label
+                    className="block text-xs leading-normal"
+                    htmlFor="confirm-run-id"
+                  >
                     Type{" "}
-                    <strong className="font-mono">{singleRun.runId}</strong> to
-                    confirm
+                    <strong className="wrap-anywhere font-mono">
+                      {singleRun.runId}
+                    </strong>{" "}
+                    to confirm
                   </Label>
                   <Input
                     autoComplete="off"
