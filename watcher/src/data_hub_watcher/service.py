@@ -3,9 +3,10 @@
 This module is only imported on Windows and requires the `pywin32` optional
 dependency (`pip install data-hub-watcher[windows-service]`).
 
-All win32 imports are done lazily inside each function so that:
-  1. The module can be imported on any platform for type-checking.
-  2. Pyright does not flag undefined variables on non-Windows hosts.
+All win32 imports are done lazily inside each function, so the module can be
+imported on any platform. ty checks the Windows code paths on every host
+(`python-platform = "all"` in the root `pyproject.toml`), so an undefined name
+there is reported on Linux and macOS too.
 
 When run as ``python -m data_hub_watcher.service`` by the Windows Service
 Control Manager, the ``__main__`` block at the bottom of this file starts
@@ -72,8 +73,8 @@ def install_service(config_path: Path, env_path: Path) -> None:
     boot the service before any NIC has DHCP-leased an address, the
     initial API call fails, and the service exits.
     """
-    import win32service as ws  # type: ignore[import-untyped]
-    import win32serviceutil  # type: ignore[import-untyped]
+    import win32service as ws
+    import win32serviceutil
 
     class_path = f"{__name__}.DataHubWatcherService"
 
@@ -185,19 +186,19 @@ def _install_upgrade_worker(config_dir: Path) -> None:
 
 def _store_paths_in_registry(config_path: Path, env_path: Path) -> None:
     """Write *config_path* and *env_path* into the service's registry key."""
-    import winreg  # type: ignore[import-untyped]
+    import winreg
 
-    key = winreg.OpenKey(  # type: ignore[attr-defined]
-        winreg.HKEY_LOCAL_MACHINE,  # type: ignore[attr-defined]
+    key = winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE,
         _REG_KEY,
         0,
-        winreg.KEY_SET_VALUE,  # type: ignore[attr-defined]
+        winreg.KEY_SET_VALUE,
     )
     try:
-        winreg.SetValueEx(key, _REG_CONFIG_PATH, 0, winreg.REG_SZ, str(config_path))  # type: ignore[attr-defined]
-        winreg.SetValueEx(key, _REG_ENV_PATH, 0, winreg.REG_SZ, str(env_path))  # type: ignore[attr-defined]
+        winreg.SetValueEx(key, _REG_CONFIG_PATH, 0, winreg.REG_SZ, str(config_path))
+        winreg.SetValueEx(key, _REG_ENV_PATH, 0, winreg.REG_SZ, str(env_path))
     finally:
-        winreg.CloseKey(key)  # type: ignore[attr-defined]
+        winreg.CloseKey(key)
 
 
 def _rewrite_service_env_path(env_path: Path) -> None:
@@ -216,19 +217,19 @@ def _rewrite_service_env_path(env_path: Path) -> None:
 
 def _read_paths_from_registry() -> tuple[Path, Path]:
     """Read config & env paths previously stored by ``install_service``."""
-    import winreg  # type: ignore[import-untyped]
+    import winreg
 
-    key = winreg.OpenKey(  # type: ignore[attr-defined]
-        winreg.HKEY_LOCAL_MACHINE,  # type: ignore[attr-defined]
+    key = winreg.OpenKey(
+        winreg.HKEY_LOCAL_MACHINE,
         _REG_KEY,
         0,
-        winreg.KEY_QUERY_VALUE,  # type: ignore[attr-defined]
+        winreg.KEY_QUERY_VALUE,
     )
     try:
-        config_str, _ = winreg.QueryValueEx(key, _REG_CONFIG_PATH)  # type: ignore[attr-defined]
-        env_str, _ = winreg.QueryValueEx(key, _REG_ENV_PATH)  # type: ignore[attr-defined]
+        config_str, _ = winreg.QueryValueEx(key, _REG_CONFIG_PATH)
+        env_str, _ = winreg.QueryValueEx(key, _REG_ENV_PATH)
     finally:
-        winreg.CloseKey(key)  # type: ignore[attr-defined]
+        winreg.CloseKey(key)
     return Path(config_str), Path(env_str)
 
 
@@ -238,14 +239,14 @@ def _delete_paths_from_registry() -> None:
     Silently ignored if the key or values don't exist (e.g. the service
     was installed before registry storage was added).
     """
-    import winreg  # type: ignore[import-untyped]
+    import winreg
 
     try:
-        key = winreg.OpenKey(  # type: ignore[attr-defined]
-            winreg.HKEY_LOCAL_MACHINE,  # type: ignore[attr-defined]
+        key = winreg.OpenKey(
+            winreg.HKEY_LOCAL_MACHINE,
             _REG_KEY,
             0,
-            winreg.KEY_SET_VALUE,  # type: ignore[attr-defined]
+            winreg.KEY_SET_VALUE,
         )
     except OSError:
         return
@@ -253,11 +254,11 @@ def _delete_paths_from_registry() -> None:
     try:
         for name in (_REG_CONFIG_PATH, _REG_ENV_PATH):
             try:
-                winreg.DeleteValue(key, name)  # type: ignore[attr-defined]
+                winreg.DeleteValue(key, name)
             except OSError:
                 pass
     finally:
-        winreg.CloseKey(key)  # type: ignore[attr-defined]
+        winreg.CloseKey(key)
 
 
 def _configure_recovery() -> None:
@@ -274,7 +275,7 @@ def _configure_recovery() -> None:
     so without this flag the SCM would treat them as graceful stops and
     never restart the service.
     """
-    import win32service as ws  # type: ignore[import-untyped]
+    import win32service as ws
 
     hscm = ws.OpenSCManager(None, None, ws.SC_MANAGER_ALL_ACCESS)
     try:
@@ -316,7 +317,7 @@ def uninstall_service() -> None:
     so stale values are removed even if ``RemoveService`` only marks the
     key for deferred deletion.
     """
-    import win32serviceutil  # type: ignore[import-untyped]
+    import win32serviceutil
 
     try:
         win32serviceutil.StopService(SERVICE_NAME)
@@ -392,8 +393,8 @@ def wait_for_service_removed(
     latter as actionable (close ``services.msc`` and retry) rather than
     a fatal SCM error.
     """
-    import pywintypes  # type: ignore[import-untyped]
-    import win32service as ws  # type: ignore[import-untyped]
+    import pywintypes
+    import win32service as ws
 
     deadline = time.monotonic() + timeout_seconds
     hscm = ws.OpenSCManager(None, None, ws.SC_MANAGER_CONNECT)
@@ -423,14 +424,14 @@ def wait_for_service_removed(
 
 
 def start_service() -> None:
-    import win32serviceutil  # type: ignore[import-untyped]
+    import win32serviceutil
 
     win32serviceutil.StartService(SERVICE_NAME)
     logger.info("Service '%s' started", SERVICE_NAME)
 
 
 def stop_service() -> None:
-    import win32serviceutil  # type: ignore[import-untyped]
+    import win32serviceutil
 
     win32serviceutil.StopService(SERVICE_NAME)
     logger.info("Service '%s' stopped", SERVICE_NAME)
@@ -438,7 +439,7 @@ def stop_service() -> None:
 
 def query_service_status() -> dict[str, Any]:
     """Return a dict with service status info for display."""
-    import win32service as ws  # type: ignore[import-untyped]
+    import win32service as ws
 
     state_map = {
         ws.SERVICE_STOPPED: "stopped",
@@ -460,7 +461,7 @@ def query_service_status() -> dict[str, Any]:
         try:
             # QueryServiceStatusEx returns a SERVICE_STATUS_PROCESS dict with
             # keys like CurrentState, ProcessId, etc.
-            status_ex: dict[str, Any] = ws.QueryServiceStatusEx(hs)  # type: ignore[assignment]
+            status_ex: dict[str, Any] = ws.QueryServiceStatusEx(hs)
             svc_state: int = status_ex["CurrentState"]
             pid: int = status_ex.get("ProcessId", 0)
             return {
@@ -915,10 +916,10 @@ def _create_service_class() -> type | None:
     if sys.platform != "win32":
         return None
 
-    import win32service as ws  # type: ignore[import-untyped]
-    import win32serviceutil  # type: ignore[import-untyped]
+    import win32service as ws
+    import win32serviceutil
 
-    class DataHubWatcherService(win32serviceutil.ServiceFramework):  # type: ignore[misc]
+    class DataHubWatcherService(win32serviceutil.ServiceFramework):
         _svc_name_ = SERVICE_NAME
         _svc_display_name_ = SERVICE_DISPLAY_NAME
 
@@ -929,7 +930,7 @@ def _create_service_class() -> type | None:
             self._system_shutdown = threading.Event()
 
         def SvcDoRun(self) -> None:
-            import servicemanager  # type: ignore[import-untyped]
+            import servicemanager
 
             _run_service_loop(self._stop_event, servicemanager, self._system_shutdown)
 
@@ -1065,12 +1066,12 @@ def _start_service_dispatcher() -> None:
     Ctrl-C in interactive debug mode) are re-raised untouched so
     they don't pollute the dedicated pre-dispatcher channel.
     """
-    import servicemanager  # type: ignore[import-untyped]
+    import servicemanager
 
     try:
-        servicemanager.Initialize(SERVICE_NAME)  # type: ignore[attr-defined]
-        servicemanager.PrepareToHostSingle(_svc_cls)  # type: ignore[attr-defined]
-        servicemanager.StartServiceCtrlDispatcher()  # type: ignore[attr-defined]
+        servicemanager.Initialize(SERVICE_NAME)
+        servicemanager.PrepareToHostSingle(_svc_cls)
+        servicemanager.StartServiceCtrlDispatcher()
     except (SystemExit, KeyboardInterrupt):
         raise
     except BaseException as exc:

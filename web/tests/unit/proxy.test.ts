@@ -188,15 +188,14 @@ describe("proxy", () => {
     });
   });
 
-  it.each([
-    "/login",
-    "/api/v1/runs",
-    "/mcp",
-  ])("does not redirect %s", (path) => {
-    const response = proxy(request(path));
-    expect(response.status).toBe(200);
-    expect(response.headers.get("location")).toBeNull();
-  });
+  it.each(["/login", "/api/v1/runs", "/mcp"])(
+    "does not redirect %s",
+    (path) => {
+      const response = proxy(request(path));
+      expect(response.status).toBe(200);
+      expect(response.headers.get("location")).toBeNull();
+    }
+  );
 
   it("never redirects /login back to itself", () => {
     const response = proxy(request("/login?callbackURL=%2Fcomments"));

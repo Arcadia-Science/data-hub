@@ -288,7 +288,7 @@ class ND2Processor:
 
 
 def _percentile_range(
-    intensities: NDArray,  # type: ignore[type-arg]
+    intensities: NDArray,
     percentiles: tuple[float, float] = CONTRAST_PERCENTILES,
 ) -> ContrastRange:
     """The intensities at *percentiles*, or `None` when the plane is empty or flat."""
@@ -301,7 +301,7 @@ def _percentile_range(
 
 
 def _rescale(
-    intensities: NDArray,  # type: ignore[type-arg]
+    intensities: NDArray,
     contrast: ContrastRange,
 ) -> NDArray[np.float64]:
     """Stretch *contrast* to [0, 1], clipping values outside it. `None` gives zeros."""
@@ -309,8 +309,8 @@ def _rescale(
         return np.zeros_like(intensities, dtype=np.float64)
     rescaled = ski.exposure.rescale_intensity(
         intensities,
-        in_range=contrast,  # type: ignore[arg-type]
-        out_range=(0.0, 1.0),  # type: ignore[arg-type]
+        in_range=contrast,
+        out_range=(0.0, 1.0),
     )
     return rescaled.astype(np.float64)
 

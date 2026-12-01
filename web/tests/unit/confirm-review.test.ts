@@ -62,13 +62,14 @@ describe("buildConfirmInstrumentBody", () => {
     });
   });
 
-  it.each(
-    VALID_INSTRUMENT_TYPES
-  )("is a body the PATCH route accepts for the %s type", (type) => {
-    expect(patchInstrumentBody.parse(buildConfirmInstrumentBody(type))).toEqual(
-      { status: "active", instrument_type: type }
-    );
-  });
+  it.each(VALID_INSTRUMENT_TYPES)(
+    "is a body the PATCH route accepts for the %s type",
+    (type) => {
+      expect(
+        patchInstrumentBody.parse(buildConfirmInstrumentBody(type))
+      ).toEqual({ status: "active", instrument_type: type });
+    }
+  );
 });
 
 describe("presetRunDetectionName", () => {
@@ -124,13 +125,14 @@ describe("runIdForPathGuarded", () => {
 });
 
 describe("workedRunExample", () => {
-  it.each(
-    PRESET_CASES
-  )("uses the %s preset's sample when there is no recent file", (key, _name, sample, runId) => {
-    expect(
-      workedRunExample(presetPattern(key), null, runIdForPathGuarded)
-    ).toEqual({ path: sample, runId });
-  });
+  it.each(PRESET_CASES)(
+    "uses the %s preset's sample when there is no recent file",
+    (key, _name, sample, runId) => {
+      expect(
+        workedRunExample(presetPattern(key), null, runIdForPathGuarded)
+      ).toEqual({ path: sample, runId });
+    }
+  );
 
   it("uses the most recent file when the pattern matches it", () => {
     expect(

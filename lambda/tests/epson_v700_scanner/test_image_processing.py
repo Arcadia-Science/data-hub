@@ -19,7 +19,7 @@ from data_hub_lambda.epson_v700_scanner.image_processing import (
 _GOLD_RGB = np.array([200, 170, 40], dtype=np.uint8)
 
 
-def _write_tiff(path: Path, img: np.ndarray) -> Path:  # type: ignore[type-arg]
+def _write_tiff(path: Path, img: np.ndarray) -> Path:
     tifffile.imwrite(str(path), img)
     return path
 
@@ -234,7 +234,7 @@ def _make_gold_frame(
     bottom: int,
     right: int,
     thickness: int = 20,
-) -> np.ndarray:  # type: ignore[type-arg]
+) -> np.ndarray:
     """Paint a gold rectangular frame on a black canvas and return it."""
     img = np.zeros((canvas_h, canvas_w, 3), dtype=np.uint8)
     img[top : top + thickness, left:right] = _GOLD_RGB

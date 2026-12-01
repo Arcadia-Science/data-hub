@@ -55,7 +55,7 @@ Environment-specific configuration is managed through environment variables, nev
 ### Python
 
 - Formatter and linter: [Ruff](https://docs.astral.sh/ruff/)
-- Type checker: [Pyright](https://github.com/microsoft/pyright)
+- Type checker: [ty](https://docs.astral.sh/ty/). It checks against Python 3.12 on every platform, so Windows-only code is checked too. To silence one error, add `# ty: ignore[<rule>]` with the rule name ty prints. ty ignores `# type: ignore[...]` comments that use mypy error codes.
 - Line length: 100
 - Quote style: double quotes
 - Import sorting: isort-compatible via Ruff, ordered by type

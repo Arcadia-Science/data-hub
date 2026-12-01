@@ -86,7 +86,7 @@ def _make_config(
     )
     return WatcherConfig(
         version=1,
-        environment=environment,  # type: ignore[arg-type]
+        environment=environment,  # ty: ignore[invalid-argument-type]
         api_base_urls={environment: "https://example.test/api/v1"}
         if environment == "preview"
         else {},
@@ -101,7 +101,7 @@ class _UpdaterHarness:
 
     Returning a dataclass (rather than a tuple) keeps the call sites
     readable when a test only cares about a subset of the collaborators
-    and lets pyright see each field as `MagicMock` so `return_value` /
+    and lets the type checker see each field as `MagicMock` so `return_value` /
     `side_effect` assignments type-check cleanly.
     """
 

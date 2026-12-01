@@ -96,23 +96,20 @@ if (!noindexRoute) {
 const matchesNoindexRoute = getPathMatch(noindexRoute.source);
 
 describe("X-Robots-Tag header", () => {
-  it.each([
-    "/",
-    "/instruments/gel-doc-1",
-    "/api/v1/runs",
-    "/robots.txt",
-  ])("keeps %s out of search indexes", (path) => {
-    expect(matchesNoindexRoute(path)).not.toBe(false);
-  });
+  it.each(["/", "/instruments/gel-doc-1", "/api/v1/runs", "/robots.txt"])(
+    "keeps %s out of search indexes",
+    (path) => {
+      expect(matchesNoindexRoute(path)).not.toBe(false);
+    }
+  );
 
   // These three become the favicon Google shows, so they must stay indexable.
-  it.each([
-    "/favicon.ico",
-    "/icon.svg",
-    "/apple-icon.png",
-  ])("exempts the %s metadata route", (path) => {
-    expect(matchesNoindexRoute(path)).toBe(false);
-  });
+  it.each(["/favicon.ico", "/icon.svg", "/apple-icon.png"])(
+    "exempts the %s metadata route",
+    (path) => {
+      expect(matchesNoindexRoute(path)).toBe(false);
+    }
+  );
 
   it("only exempts the icon files themselves", () => {
     expect(matchesNoindexRoute("/iconography")).not.toBe(false);

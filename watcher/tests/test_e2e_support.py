@@ -20,7 +20,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -1267,7 +1267,7 @@ class TestWaitForStateDbBusy:
 
 class TestSilenceHeartbeats:
     @contextlib.contextmanager
-    def upstream_and_proxy(self) -> Iterator[tuple[FaultProxy, list[str]]]:
+    def upstream_and_proxy(self) -> Generator[tuple[FaultProxy, list[str]], None, None]:
         """A server that records the paths it gets, and a fault proxy in front of it."""
         reached: list[str] = []
 
@@ -1356,7 +1356,9 @@ class TestSilenceHeartbeats:
 
 class TestWaitForAnswer:
     @contextlib.contextmanager
-    def proxy_to_upstream_that_answers_after(self, seconds: float) -> Iterator[FaultProxy]:
+    def proxy_to_upstream_that_answers_after(
+        self, seconds: float
+    ) -> Generator[FaultProxy, None, None]:
         class Handler(BaseHTTPRequestHandler):
             def do_PATCH(self) -> None:
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
@@ -1590,7 +1592,7 @@ class TestWaitForUploaded:
     def view(self, *answers: bytes | None) -> ServerView:
         """A view whose stand-in answers each read in turn: bytes, or ``None`` for "no such
         object yet"."""
-        view = ServerView(env=SimpleNamespace())  # type: ignore[arg-type]
+        view = ServerView(env=SimpleNamespace())  # ty: ignore[invalid-argument-type]
         replies = iter(answers)
 
         def read_object(instrument_id: str, run_id: str, filename: str) -> bytes:
@@ -1599,9 +1601,9 @@ class TestWaitForUploaded:
                 raise FileNotFoundError(filename)
             return reply
 
-        view.wait_for_file = lambda *a, **k: uploaded_row("empty.csv")  # type: ignore[method-assign]
-        view.read_object = read_object  # type: ignore[method-assign]
-        view.mirror_listing = lambda: []  # type: ignore[method-assign]
+        view.wait_for_file = lambda *a, **k: uploaded_row("empty.csv")
+        view.read_object = read_object
+        view.mirror_listing = lambda: []
         return view
 
     def test_an_empty_file_is_done_when_the_stand_in_holds_it(self) -> None:
@@ -1631,13 +1633,13 @@ class TestWaitForUploaded:
 
 class TestListWatchers:
     def view(self, paths: list[str]) -> ServerView:
-        view = ServerView(env=SimpleNamespace())  # type: ignore[arg-type]
+        view = ServerView(env=SimpleNamespace())  # ty: ignore[invalid-argument-type]
 
         def get(path: str, *, token: str | None = None) -> SimpleNamespace:
             paths.append(path)
             return SimpleNamespace(raise_for_status=lambda: None, body={"data": [{"id": "w1"}]})
 
-        view.get = get  # type: ignore[method-assign]
+        view.get = get  # ty: ignore[invalid-assignment]
         return view
 
     def test_the_filters_become_the_query_of_the_list_route(self) -> None:

@@ -21,7 +21,7 @@ from data_hub_lambda.video import (
 logger = logging.getLogger(__name__)
 
 
-def _as_rgb24(frame: NDArray) -> NDArray:  # type: ignore[type-arg]
+def _as_rgb24(frame: NDArray) -> NDArray:
     """Return a C-contiguous uint8 RGB frame for rawvideo stdin.
 
     DishCam writes uint8. A later camera with a wider type needs an
@@ -38,7 +38,7 @@ def _as_rgb24(frame: NDArray) -> NDArray:  # type: ignore[type-arg]
     return np.ascontiguousarray(frame)
 
 
-def _write_jpeg(ffmpeg: str, frame: NDArray, dest: Path) -> None:  # type: ignore[type-arg]
+def _write_jpeg(ffmpeg: str, frame: NDArray, dest: Path) -> None:
     height, width = frame.shape[:2]
     dest.parent.mkdir(parents=True, exist_ok=True)
     cmd = [

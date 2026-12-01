@@ -1,6 +1,6 @@
 from __future__ import annotations
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -107,7 +107,7 @@ def test_plate_json_thins_both_series() -> None:
 
     block = ChannelBlock(channel="Channel2", wells={"A1": list(zip(temps, fluor, strict=True))})
     plate = build_plate_json([block])
-    channels: list[dict[str, Any]] = plate["channels"]  # type: ignore[assignment]
+    channels: list[dict[str, Any]] = cast(list[dict[str, Any]], plate["channels"])
     series: dict[str, list[list[float]]] = channels[0]["wells"][0]["series"]
     assert sorted(series) == ["derivative", "fluorescence"]
     for points in series.values():

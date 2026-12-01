@@ -411,7 +411,7 @@ class TiffProcessor:
         if img.ndim == 2:
             img = ski.color.gray2rgb(img)
 
-        return img  # type: ignore[return-value]
+        return img
 
     @staticmethod
     def _resize(img: NDArray[np.uint8]) -> NDArray[np.uint8]:

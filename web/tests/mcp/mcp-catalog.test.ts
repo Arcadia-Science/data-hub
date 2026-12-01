@@ -101,8 +101,8 @@ describe("MCP catalog document", () => {
     const doc = buildMcpCatalogDocument();
     const list = doc.tools.find((t) => t.name === "list_instruments");
     const instruments = (
-      list?.outputSchema.properties as Record<string, SchemaNode>
-    ).instruments.items as SchemaNode;
+      list?.outputSchema.properties as Record<string, SchemaNode> | undefined
+    )?.instruments.items as SchemaNode;
     const status = (instruments.properties as Record<string, SchemaNode>)
       .status;
     expect(status).toEqual({

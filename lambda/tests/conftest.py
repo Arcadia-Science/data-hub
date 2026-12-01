@@ -12,8 +12,8 @@ from data_hub_shared.config import config
 
 def _reset() -> None:
     clear_deadline()
-    config.__init__()  # type: ignore[misc]
-    lambda_config.__init__()  # type: ignore[misc]
+    config.__init__()
+    lambda_config.__init__()
 
 
 @pytest.fixture(autouse=True)

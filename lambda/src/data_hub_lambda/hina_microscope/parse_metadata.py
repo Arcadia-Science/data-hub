@@ -50,4 +50,4 @@ def _channel_to_dict(channel: Channel) -> dict[str, Any]:
 
 def _dimension_names(dimensions: DimensionFlags) -> list[str]:
     """Serialize a `DimensionFlags` IntFlag as a list of member names."""
-    return [flag.name for flag in DimensionFlags if flag in dimensions and flag.name]
+    return [flag.name for flag in DimensionFlags if flag in dimensions]

@@ -166,17 +166,17 @@ describe("Watcher pages", () => {
       expect(html).toContain('aria-label="Watcher actions"');
     });
 
-    it.each(TABS)("$path loads for a member, without the admin menu", async ({
-      path,
-      loaded,
-    }) => {
-      const res = await page(path, memberCookie);
-      const html = await res.text();
-      expect(res.status).toBe(200);
-      expectTabLoaded(html, loaded);
-      expect(textOf(html)).toContain("Watcher for Watcher Page Instrument A");
-      expect(html).not.toContain('aria-label="Watcher actions"');
-    });
+    it.each(TABS)(
+      "$path loads for a member, without the admin menu",
+      async ({ path, loaded }) => {
+        const res = await page(path, memberCookie);
+        const html = await res.text();
+        expect(res.status).toBe(200);
+        expectTabLoaded(html, loaded);
+        expect(textOf(html)).toContain("Watcher for Watcher Page Instrument A");
+        expect(html).not.toContain('aria-label="Watcher actions"');
+      }
+    );
 
     it("marks the open sub-tab as the current page", async () => {
       const res = await page(
@@ -279,14 +279,20 @@ describe("Watcher pages", () => {
       "/instruments/watcher-page-a/watcher",
       "/instruments/watcher-page-a/watcher/health?since=2026-11-01",
       "/instruments/watcher-page-a/watcher/settings?focus=watch_directory",
-    ])("sends a visitor from %s to sign-in, to return to the same URL", async (path) => {
-      const res = await page(path);
-      expect(res.status).toBe(307);
-      // Next makes same-host proxy redirects relative, so parse against the app.
-      const location = new URL(res.headers.get("location") ?? "", getBaseUrl());
-      expect(location.pathname).toBe("/login");
-      expect(location.searchParams.get("callbackURL")).toBe(path);
-    });
+    ])(
+      "sends a visitor from %s to sign-in, to return to the same URL",
+      async (path) => {
+        const res = await page(path);
+        expect(res.status).toBe(307);
+        // Next makes same-host proxy redirects relative, so parse against the app.
+        const location = new URL(
+          res.headers.get("location") ?? "",
+          getBaseUrl()
+        );
+        expect(location.pathname).toBe("/login");
+        expect(location.searchParams.get("callbackURL")).toBe(path);
+      }
+    );
 
     it("keeps the instrument page itself public for link previews", async () => {
       const res = await page("/instruments/watcher-page-a");

@@ -470,23 +470,21 @@ describe("effectiveStatusCondition and computeEffectiveStatus at their limits", 
       instrumentStatus: "inactive",
       expected: "stale",
     },
-  ])("$name, no heartbeat", ({
-    registeredAgeMs,
-    confirmedAgeMs,
-    instrumentStatus,
-    expected,
-  }) => {
-    it(`reads ${expected} in SQL and in JavaScript`, () => {
-      const key = keyOf({
-        status: "registered",
-        reason: null,
-        ageMs: null,
-        registeredAgeMs,
-        confirmedAgeMs,
-        instrumentStatus,
+  ])(
+    "$name, no heartbeat",
+    ({ registeredAgeMs, confirmedAgeMs, instrumentStatus, expected }) => {
+      it(`reads ${expected} in SQL and in JavaScript`, () => {
+        const key = keyOf({
+          status: "registered",
+          reason: null,
+          ageMs: null,
+          registeredAgeMs,
+          confirmedAgeMs,
+          instrumentStatus,
+        });
+        expect(sqlStatuses.get(key)).toEqual([expected]);
+        expect(jsStatus.get(key)).toBe(expected);
       });
-      expect(sqlStatuses.get(key)).toEqual([expected]);
-      expect(jsStatus.get(key)).toBe(expected);
-    });
-  });
+    }
+  );
 });

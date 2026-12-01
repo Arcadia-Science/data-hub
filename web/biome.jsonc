@@ -15,6 +15,17 @@
       "!lib/mcp/docs/docs-bundle.snapshot.json"
     ]
   },
+  // ultracite 7.12 turned on the rules marked "ultracite 7.12" below and the
+  // `useSortedKeys` and `useSortedPackageJson` assists. The code doesn't follow
+  // them yet, so they stay off until a cleanup turns each one on.
+  "assist": {
+    "actions": {
+      "source": {
+        "useSortedKeys": "off",
+        "useSortedPackageJson": "off"
+      }
+    }
+  },
   "linter": {
     "rules": {
       "a11y": {
@@ -26,19 +37,35 @@
       },
       "complexity": {
         "noExcessiveCognitiveComplexity": "off",
+        "noRedundantDefaultExport": "off", // ultracite 7.12
+        "noUselessReturn": "off", // ultracite 7.12
         "noVoid": "off"
       },
+      "correctness": {
+        "noUnusedInstantiation": "off" // ultracite 7.12
+      },
       "performance": {
+        "noAwaitInLoops": "off", // ultracite 7.12
+        "noJsxPropsBind": "off", // ultracite 7.12
         "useTopLevelRegex": "off"
       },
       "style": {
-        "noNestedTernary": "off"
+        "noIncrementDecrement": "off", // ultracite 7.12
+        "noNestedTernary": "off",
+        "useConsistentMethodSignatures": "off", // ultracite 7.12
+        "useDestructuring": "off", // ultracite 7.12
+        "useErrorCause": "off" // ultracite 7.12
       },
-      // TODO: replace index-based React keys in skeleton rows, pagination, and
-      // static lists with stable identifiers, then re-enable this rule.
       "suspicious": {
+        // TODO: replace index-based React keys in skeleton rows, pagination,
+        // and static lists with stable identifiers, then re-enable this rule.
         "noArrayIndexKey": "off",
-        "noControlCharactersInRegex": "off"
+        "noControlCharactersInRegex": "off",
+        "noEqualsToNull": "off", // ultracite 7.12
+        "noLeakedRender": "off", // ultracite 7.12
+        "noNestedPromises": "off", // ultracite 7.12
+        "noShadow": "off", // ultracite 7.12
+        "noUnnecessaryConditions": "off" // ultracite 7.12
       }
     }
   },

@@ -292,38 +292,38 @@ describe("Request Upload — watcher offline guard", () => {
   // Restarting watcher — a request queues until the watcher is back
   // -------------------------------------------------------------------------
 
-  it.each([
-    "auto_update",
-    "system_shutdown",
-  ])("allows request-upload for a watcher stopped for %s 10 minutes ago", async (reason) => {
-    const instrumentId = `restarting-${reason.replaceAll("_", "-")}-inst`;
-    const runId = "run-1";
-    const fileIds = await seedRun(instrumentId, runId, token);
+  it.each(["auto_update", "system_shutdown"])(
+    "allows request-upload for a watcher stopped for %s 10 minutes ago",
+    async (reason) => {
+      const instrumentId = `restarting-${reason.replaceAll("_", "-")}-inst`;
+      const runId = "run-1";
+      const fileIds = await seedRun(instrumentId, runId, token);
 
-    const db = getTestDb();
-    await db.insert(watchers).values({
-      instrumentId,
-      hostname: "restarting-pc",
-      status: "stopped",
-      statusReason: reason,
-      // Inside the 15-minute window, and outside the 5-minute one that an
-      // online watcher has.
-      lastHeartbeatAt: new Date(Date.now() - 10 * MINUTE),
-    });
+      const db = getTestDb();
+      await db.insert(watchers).values({
+        instrumentId,
+        hostname: "restarting-pc",
+        status: "stopped",
+        statusReason: reason,
+        // Inside the 15-minute window, and outside the 5-minute one that an
+        // online watcher has.
+        lastHeartbeatAt: new Date(Date.now() - 10 * MINUTE),
+      });
 
-    const res = await api(
-      `/api/v1/instruments/${instrumentId}/runs/${runId}/request-upload`,
-      { method: "POST", token, body: { file_ids: fileIds } }
-    );
+      const res = await api(
+        `/api/v1/instruments/${instrumentId}/runs/${runId}/request-upload`,
+        { method: "POST", token, body: { file_ids: fileIds } }
+      );
 
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.files_queued).toBe(fileIds.length);
-    expect(await statusesOf(fileIds)).toEqual([
-      "upload_requested",
-      "upload_requested",
-    ]);
-  });
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      expect(data.files_queued).toBe(fileIds.length);
+      expect(await statusesOf(fileIds)).toEqual([
+        "upload_requested",
+        "upload_requested",
+      ]);
+    }
+  );
 
   it("allows request-upload-all for a watcher stopped for an update 10 minutes ago", async () => {
     const instrumentId = "restarting-inst-all";

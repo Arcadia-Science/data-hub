@@ -22,7 +22,8 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, Literal
+from types import MethodType
+from typing import Any, Literal, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -152,8 +153,8 @@ class TestBuildRuntimeAutoMode:
             # compare the underlying function and bound instance instead.
             cb = rt.detector._upload_cb
             assert cb is not None
-            assert cb.__func__ is Uploader.upload_files  # type: ignore[union-attr]
-            assert cb.__self__ is rt.uploader  # type: ignore[union-attr]
+            assert cast(MethodType, cb).__func__ is Uploader.upload_files
+            assert cast(MethodType, cb).__self__ is rt.uploader
         finally:
             rt.state_db.close()
 
@@ -168,8 +169,8 @@ class TestBuildRuntimeAutoMode:
             # heartbeats. So the hook is non-None and ticking it must not
             # call `poll_upload_queue`.
             assert rt.heartbeat._on_tick is not None
-            rt.uploader.poll_upload_queue = MagicMock()  # type: ignore[method-assign]
-            rt.updater.on_tick = MagicMock(return_value=None)  # type: ignore[method-assign]
+            rt.uploader.poll_upload_queue = MagicMock()
+            rt.updater.on_tick = MagicMock(return_value=None)
             rt.heartbeat._on_tick()
             rt.uploader.poll_upload_queue.assert_not_called()
             rt.updater.on_tick.assert_called_once_with()
@@ -219,8 +220,8 @@ class TestBuildRuntimeManualMode:
             # tick must only feed the updater — a slow upload can no longer
             # delay a heartbeat and make a busy watcher look offline.
             assert rt.heartbeat._on_tick is not None
-            rt.uploader.poll_upload_queue = MagicMock()  # type: ignore[method-assign]
-            rt.updater.on_tick = MagicMock(return_value=None)  # type: ignore[method-assign]
+            rt.uploader.poll_upload_queue = MagicMock()
+            rt.updater.on_tick = MagicMock(return_value=None)
             rt.heartbeat._on_tick()
             rt.uploader.poll_upload_queue.assert_not_called()
             rt.updater.on_tick.assert_called_once_with()
@@ -251,9 +252,7 @@ class TestBuildRuntimeManualMode:
         rt = build_runtime(client=MagicMock(), cfg=cfg, db_path=db_path)
 
         try:
-            rt.updater.on_tick = MagicMock(  # type: ignore[method-assign]
-                side_effect=RuntimeError("update broke")
-            )
+            rt.updater.on_tick = MagicMock(side_effect=RuntimeError("update broke"))
             assert rt.heartbeat._on_tick is not None
             rt.heartbeat._on_tick()
             rt.updater.on_tick.assert_called_once_with()
@@ -423,7 +422,7 @@ class TestStopRuntimeOrder:
         loop = HeartbeatLoop(
             client=client,
             watcher_id="w-test",
-            interval_seconds=0.02,  # type: ignore[arg-type]
+            interval_seconds=0.02,  # ty: ignore[invalid-argument-type]
             event_reporter=MagicMock(),
             instrument_id="inst-1",
             watch_directory="/tmp/watch",
@@ -561,9 +560,9 @@ class TestStopRuntimeAgainstAServerThatStopsAnswering:
         monkeypatch.setattr(runtime_module, "STOP_RESERVE_SECONDS", reserve)
         monkeypatch.setattr(runtime_module, "STOP_FINAL_HEARTBEAT_SECONDS", final_share)
         server = _HungServer()
-        reporter = EventReporter(server, "w-test")  # type: ignore[arg-type]
+        reporter = EventReporter(server, "w-test")  # ty: ignore[invalid-argument-type]
         loop = HeartbeatLoop(
-            client=server,  # type: ignore[arg-type]
+            client=server,  # ty: ignore[invalid-argument-type]
             watcher_id="w-test",
             interval_seconds=0,
             event_reporter=reporter,
@@ -1356,7 +1355,7 @@ class TestBuildRuntimeBaselineSeeding:
         (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
         return WatcherConfig(
             version=1,
-            environment=environment,  # type: ignore[arg-type]
+            environment=environment,  # ty: ignore[invalid-argument-type]
             api_base_urls={environment: "https://x.example/api/v1"}
             if environment == "preview"
             else {},

@@ -929,18 +929,19 @@ describe("Watchers API: the status a watcher shows", () => {
     await closeTestDb();
   });
 
-  it.each(
-    ACTIVE_CASES
-  )("GET /api/v1/watchers/:id shows $expected for $name", async (testCase) => {
-    const res = await api(`/api/v1/watchers/${idOf(testCase.name)}`, {
-      token,
-    });
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    watcherDetail.parse(data);
-    expect(data.status).toBe(testCase.expected);
-    expect(data.status_reason).toBe(testCase.storedReason);
-  });
+  it.each(ACTIVE_CASES)(
+    "GET /api/v1/watchers/:id shows $expected for $name",
+    async (testCase) => {
+      const res = await api(`/api/v1/watchers/${idOf(testCase.name)}`, {
+        token,
+      });
+      expect(res.status).toBe(200);
+      const data = await res.json();
+      watcherDetail.parse(data);
+      expect(data.status).toBe(testCase.expected);
+      expect(data.status_reason).toBe(testCase.storedReason);
+    }
+  );
 
   it("GET /api/v1/watchers prints the same status for each watcher", async () => {
     const shown = await listed();
@@ -964,29 +965,30 @@ describe("Watchers API: the status a watcher shows", () => {
     }
   });
 
-  it.each(
-    ALL_STATUSES
-  )("GET /api/v1/watchers?status=%s returns exactly the watchers that show it", async (status) => {
-    // With and without the deregistered watchers.
-    for (const includeDeleted of [false, true]) {
-      const cases = includeDeleted ? ALL_CASES : ACTIVE_CASES;
-      const expectedNames = cases
-        .filter((testCase) => testCase.expected === status)
-        .map((testCase) => testCase.name);
-      // A status with no case would pass trivially.
-      expect(expectedNames.length).toBeGreaterThan(0);
+  it.each(ALL_STATUSES)(
+    "GET /api/v1/watchers?status=%s returns exactly the watchers that show it",
+    async (status) => {
+      // With and without the deregistered watchers.
+      for (const includeDeleted of [false, true]) {
+        const cases = includeDeleted ? ALL_CASES : ACTIVE_CASES;
+        const expectedNames = cases
+          .filter((testCase) => testCase.expected === status)
+          .map((testCase) => testCase.name);
+        // A status with no case would pass trivially.
+        expect(expectedNames.length).toBeGreaterThan(0);
 
-      const shown = await listed(status, includeDeleted);
-      const shownNames = cases
-        .filter((testCase) => shown.has(idOf(testCase.name)))
-        .map((testCase) => testCase.name);
-      expect(shownNames.sort()).toEqual(expectedNames.sort());
-      expect(shown.size).toBe(expectedNames.length);
-      for (const printed of shown.values()) {
-        expect(printed).toBe(status);
+        const shown = await listed(status, includeDeleted);
+        const shownNames = cases
+          .filter((testCase) => shown.has(idOf(testCase.name)))
+          .map((testCase) => testCase.name);
+        expect(shownNames.sort()).toEqual(expectedNames.sort());
+        expect(shown.size).toBe(expectedNames.length);
+        for (const printed of shown.values()) {
+          expect(printed).toBe(status);
+        }
       }
     }
-  });
+  );
 
   it("lists every watcher under exactly one status filter", async () => {
     for (const includeDeleted of [false, true]) {

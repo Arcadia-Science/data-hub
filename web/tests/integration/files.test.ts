@@ -517,27 +517,28 @@ describe("Files API", () => {
       ],
     ];
 
-    it.each(
-      BAD_LOCATIONS
-    )("rejects %s and stores nothing", async (_label, body, message) => {
-      const sent = body();
-      const res = await postFile(locRunId, sent);
-      expect(res.status).toBe(400);
-      const data = await res.json();
-      expect(data.error.code).toBe("VALIDATION_ERROR");
-      expect(data.error.message).toMatch(message);
+    it.each(BAD_LOCATIONS)(
+      "rejects %s and stores nothing",
+      async (_label, body, message) => {
+        const sent = body();
+        const res = await postFile(locRunId, sent);
+        expect(res.status).toBe(400);
+        const data = await res.json();
+        expect(data.error.code).toBe("VALIDATION_ERROR");
+        expect(data.error.message).toMatch(message);
 
-      const rows = await getTestDb()
-        .select({ id: schemaFiles.id })
-        .from(schemaFiles)
-        .where(
-          and(
-            eq(schemaFiles.instrumentRunId, await runUuid(locRunId)),
-            eq(schemaFiles.filename, String(sent.filename))
-          )
-        );
-      expect(rows).toHaveLength(0);
-    });
+        const rows = await getTestDb()
+          .select({ id: schemaFiles.id })
+          .from(schemaFiles)
+          .where(
+            and(
+              eq(schemaFiles.instrumentRunId, await runUuid(locRunId)),
+              eq(schemaFiles.filename, String(sent.filename))
+            )
+          );
+        expect(rows).toHaveLength(0);
+      }
+    );
 
     it("leaves a pre-upload row with that filename alone", async () => {
       const filename = "waiting.csv";
@@ -1032,36 +1033,36 @@ describe("Files API", () => {
       expect(row.status).toBe("uploaded");
     });
 
-    it.each([
-      "queued",
-      "processing",
-    ] as const)("returns 409 for a file that is %s", async (status) => {
-      const { file } = await seedUploadedFile(status, "data.csv");
-      await getTestDb()
-        .update(schemaFiles)
-        .set({
-          status,
-          processingStartedAt: status === "processing" ? new Date() : null,
-          queuedAt: status === "queued" ? new Date() : null,
-        })
-        .where(eq(schemaFiles.id, file.id));
+    it.each(["queued", "processing"] as const)(
+      "returns 409 for a file that is %s",
+      async (status) => {
+        const { file } = await seedUploadedFile(status, "data.csv");
+        await getTestDb()
+          .update(schemaFiles)
+          .set({
+            status,
+            processingStartedAt: status === "processing" ? new Date() : null,
+            queuedAt: status === "queued" ? new Date() : null,
+          })
+          .where(eq(schemaFiles.id, file.id));
 
-      const res = await api(`/api/v1/files/${file.id}`, {
-        method: "DELETE",
-        token,
-      });
-      expect(res.status).toBe(409);
-      const data = await res.json();
-      expect(data.error.code).toBe("CONFLICT");
-      expect(data.error.message).toContain("Wait for processing to finish");
-      expect(data.error.details.reason).toBe("file_processing");
+        const res = await api(`/api/v1/files/${file.id}`, {
+          method: "DELETE",
+          token,
+        });
+        expect(res.status).toBe(409);
+        const data = await res.json();
+        expect(data.error.code).toBe("CONFLICT");
+        expect(data.error.message).toContain("Wait for processing to finish");
+        expect(data.error.details.reason).toBe("file_processing");
 
-      const [row] = await getTestDb()
-        .select({ deletedAt: schemaFiles.deletedAt })
-        .from(schemaFiles)
-        .where(eq(schemaFiles.id, file.id));
-      expect(row.deletedAt).toBeNull();
-    });
+        const [row] = await getTestDb()
+          .select({ deletedAt: schemaFiles.deletedAt })
+          .from(schemaFiles)
+          .where(eq(schemaFiles.id, file.id));
+        expect(row.deletedAt).toBeNull();
+      }
+    );
 
     it("returns 409 with run_deleted for a file of a deleted run", async () => {
       const { runId: goneRunId, file } = await seedUploadedFile(

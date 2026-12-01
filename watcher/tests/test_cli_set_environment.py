@@ -46,7 +46,7 @@ def _write_config(
         }
     cfg = WatcherConfig(
         version=1,
-        environment=environment,  # type: ignore[arg-type]
+        environment=environment,  # ty: ignore[invalid-argument-type]
         api_base_urls=api_base_urls,
         watcher_ids=watcher_ids,
         instrument=InstrumentConfig(

@@ -39,7 +39,7 @@ class _Clock:
 def _no_mount_from_the_shell(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("RAW_DATA_MOUNT_PATH", raising=False)
     monkeypatch.delenv("DATA_HUB_ENVIRONMENT", raising=False)
-    lambda_config.__init__()  # type: ignore[misc]
+    lambda_config.__init__()
 
 
 def _patch_disk(monkeypatch: pytest.MonkeyPatch, free: int) -> None:
@@ -52,7 +52,7 @@ def _patch_size(monkeypatch: pytest.MonkeyPatch, size: int) -> None:
 
 def _mount_at(monkeypatch: pytest.MonkeyPatch, mount: Path) -> None:
     monkeypatch.setenv("RAW_DATA_MOUNT_PATH", str(mount))
-    lambda_config.__init__()  # type: ignore[misc]
+    lambda_config.__init__()
 
 
 def _sparse_file(path: Path, size: int) -> Path:

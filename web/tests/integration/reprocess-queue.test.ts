@@ -574,35 +574,36 @@ describe("Reprocess queue", () => {
     const keyOf = (runId: string, index: number) =>
       `${instrumentId}/${runId}/file-${String(index).padStart(3, "0")}.csv`;
 
-    it.each([
-      502, 403,
-    ])("marks the file failed when the Lambda answers HTTP %i, and starts the next queued file", async (httpStatus) => {
-      const runId = `answers-${httpStatus}`;
-      const { fileIds } = await seedRun(runId, LIMIT + 2);
-      await setLambdaResponse(keyOf(runId, 0), { status: httpStatus });
+    it.each([502, 403])(
+      "marks the file failed when the Lambda answers HTTP %i, and starts the next queued file",
+      async (httpStatus) => {
+        const runId = `answers-${httpStatus}`;
+        const { fileIds } = await seedRun(runId, LIMIT + 2);
+        await setLambdaResponse(keyOf(runId, 0), { status: httpStatus });
 
-      await reprocessRunRequest(runId);
+        await reprocessRunRequest(runId);
 
-      // Ten files start, the first one fails, and its slot goes to the
-      // eleventh file, which makes eleven invocations.
-      await waitForLambdaInvocations(LIMIT + 1);
-      expect(await settleLambdaInvocations()).toHaveLength(LIMIT + 1);
+        // Ten files start, the first one fails, and its slot goes to the
+        // eleventh file, which makes eleven invocations.
+        await waitForLambdaInvocations(LIMIT + 1);
+        expect(await settleLambdaInvocations()).toHaveLength(LIMIT + 1);
 
-      const [failed] = await fileRows(fileIds);
-      expect(failed.status).toBe("failed");
-      expect(failed.errorMessage).toBe(
-        `Processing ended without a result: the Lambda returned HTTP ${httpStatus}. Reprocess the file to try again.`
-      );
-      expect(failed.processedAt).not.toBeNull();
-      expect(failed.queuedAt).toBeNull();
-      expect(failed.dispatchId).toBeNull();
-      expect(await idsWithStatus(fileIds, "processing")).toEqual(
-        fileIds.slice(1, LIMIT + 1)
-      );
-      expect(await idsWithStatus(fileIds, "queued")).toEqual([
-        fileIds[LIMIT + 1],
-      ]);
-    });
+        const [failed] = await fileRows(fileIds);
+        expect(failed.status).toBe("failed");
+        expect(failed.errorMessage).toBe(
+          `Processing ended without a result: the Lambda returned HTTP ${httpStatus}. Reprocess the file to try again.`
+        );
+        expect(failed.processedAt).not.toBeNull();
+        expect(failed.queuedAt).toBeNull();
+        expect(failed.dispatchId).toBeNull();
+        expect(await idsWithStatus(fileIds, "processing")).toEqual(
+          fileIds.slice(1, LIMIT + 1)
+        );
+        expect(await idsWithStatus(fileIds, "queued")).toEqual([
+          fileIds[LIMIT + 1],
+        ]);
+      }
+    );
 
     it("puts a file back in the queue when the Lambda is throttled, and leaves the next start to the cron", async () => {
       const runId = "throttled";
@@ -743,65 +744,70 @@ describe("Reprocess queue", () => {
       expect(await idsWithStatus(fileIds, "queued")).toEqual([]);
     });
 
-    it.each([
-      "queued",
-      "completed",
-    ] as const)("does not fail an S3-style start of a %s file when an older dispatch's 502 arrives", async (before) => {
-      const runId = `s3-start-${before}`;
-      const { fileIds } = await seedRun(runId, 1);
-      await setLambdaResponse(keyOf(runId, 0), { status: 502, delayMs: 1000 });
+    it.each(["queued", "completed"] as const)(
+      "does not fail an S3-style start of a %s file when an older dispatch's 502 arrives",
+      async (before) => {
+        const runId = `s3-start-${before}`;
+        const { fileIds } = await seedRun(runId, 1);
+        await setLambdaResponse(keyOf(runId, 0), {
+          status: 502,
+          delayMs: 1000,
+        });
 
-      await reprocessRunRequest(runId);
-      await waitForLambdaInvocations(1);
-      // Put the file where an S3 upload would find it, with the dispatch ID
-      // still on the row. The PATCH below must clear that ID.
-      await getTestDb()
-        .update(files)
-        .set({
-          status: before,
-          queuedAt: before === "queued" ? new Date() : null,
-          processedAt: before === "completed" ? new Date() : null,
-          processingStartedAt: null,
-        })
-        .where(eq(files.id, fileIds[0]));
-      expect((await fileRows(fileIds))[0].dispatchId).not.toBeNull();
+        await reprocessRunRequest(runId);
+        await waitForLambdaInvocations(1);
+        // Put the file where an S3 upload would find it, with the dispatch ID
+        // still on the row. The PATCH below must clear that ID.
+        await getTestDb()
+          .update(files)
+          .set({
+            status: before,
+            queuedAt: before === "queued" ? new Date() : null,
+            processedAt: before === "completed" ? new Date() : null,
+            processingStartedAt: null,
+          })
+          .where(eq(files.id, fileIds[0]));
+        expect((await fileRows(fileIds))[0].dispatchId).not.toBeNull();
 
-      // The Lambda that an S3 upload started reports processing.
-      expect((await patchFileRequest(fileIds[0], "processing")).status).toBe(
-        200
-      );
-      expect((await fileRows(fileIds))[0].dispatchId).toBeNull();
-      await settleLambdaInvocations(1500);
+        // The Lambda that an S3 upload started reports processing.
+        expect((await patchFileRequest(fileIds[0], "processing")).status).toBe(
+          200
+        );
+        expect((await fileRows(fileIds))[0].dispatchId).toBeNull();
+        await settleLambdaInvocations(1500);
 
-      const [row] = await fileRows(fileIds);
-      expect(row.status).toBe("processing");
-      expect(row.errorMessage).toBeNull();
-    });
+        const [row] = await fileRows(fileIds);
+        expect(row.status).toBe("processing");
+        expect(row.errorMessage).toBeNull();
+      }
+    );
 
-    it.each([
-      "completed",
-      "failed",
-    ] as const)("keeps the dispatch ID until the Lambda saves %s, and then clears it", async (finalStatus) => {
-      const runId = `final-${finalStatus}`;
-      const { fileIds } = await seedRun(runId, 1);
+    it.each(["completed", "failed"] as const)(
+      "keeps the dispatch ID until the Lambda saves %s, and then clears it",
+      async (finalStatus) => {
+        const runId = `final-${finalStatus}`;
+        const { fileIds } = await seedRun(runId, 1);
 
-      await reprocessRunRequest(runId);
-      await waitForLambdaInvocations(1);
-      const [claimed] = await fileRows(fileIds);
-      expect(claimed.dispatchId).not.toBeNull();
+        await reprocessRunRequest(runId);
+        await waitForLambdaInvocations(1);
+        const [claimed] = await fileRows(fileIds);
+        expect(claimed.dispatchId).not.toBeNull();
 
-      expect((await patchFileRequest(fileIds[0], "processing")).status).toBe(
-        200
-      );
-      expect((await fileRows(fileIds))[0].dispatchId).toBe(claimed.dispatchId);
+        expect((await patchFileRequest(fileIds[0], "processing")).status).toBe(
+          200
+        );
+        expect((await fileRows(fileIds))[0].dispatchId).toBe(
+          claimed.dispatchId
+        );
 
-      expect((await patchFileRequest(fileIds[0], finalStatus)).status).toBe(
-        200
-      );
-      const [done] = await fileRows(fileIds);
-      expect(done.status).toBe(finalStatus);
-      expect(done.dispatchId).toBeNull();
-    });
+        expect((await patchFileRequest(fileIds[0], finalStatus)).status).toBe(
+          200
+        );
+        const [done] = await fileRows(fileIds);
+        expect(done.status).toBe(finalStatus);
+        expect(done.dispatchId).toBeNull();
+      }
+    );
 
     it("ends the earlier start when a reprocess request queues the file again", async () => {
       // Ten files are in flight, so the stalled one has to wait in the queue.

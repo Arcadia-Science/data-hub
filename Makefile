@@ -16,7 +16,7 @@ py-format:
 
 .PHONY: py-typecheck
 py-typecheck:
-	uv run pyright --project pyproject.toml
+	uv run ty check
 
 .PHONY: py-test-unit
 py-test-unit:

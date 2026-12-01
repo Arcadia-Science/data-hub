@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from collections.abc import Generator
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -618,15 +619,15 @@ class TestInitialScanBulkLoad:
         original_has_stat = state_db.has_stat_match
         original_has_detected = state_db.has_detected_stat_match
 
-        def counting_has_stat(*args: object, **kwargs: object) -> bool:
+        def counting_has_stat(*args: Any, **kwargs: Any) -> bool:
             nonlocal has_stat_calls
             has_stat_calls += 1
-            return original_has_stat(*args, **kwargs)  # type: ignore[arg-type]
+            return original_has_stat(*args, **kwargs)
 
-        def counting_has_detected(*args: object, **kwargs: object) -> bool:
+        def counting_has_detected(*args: Any, **kwargs: Any) -> bool:
             nonlocal has_detected_calls
             has_detected_calls += 1
-            return original_has_detected(*args, **kwargs)  # type: ignore[arg-type]
+            return original_has_detected(*args, **kwargs)
 
         monkeypatch.setattr(state_db, "has_stat_match", counting_has_stat)
         monkeypatch.setattr(state_db, "has_detected_stat_match", counting_has_detected)
@@ -670,10 +671,10 @@ class TestIterDirEntriesErrorLogging:
         # (which also call scandir) keep working.
         real_scandir = os.scandir
 
-        def failing_scandir(path: object) -> object:
+        def failing_scandir(path: str | os.PathLike[str]) -> object:
             if str(path) == str(watch_dir):
                 raise PermissionError(13, "Permission denied", str(watch_dir))
-            return real_scandir(path)  # type: ignore[arg-type]
+            return real_scandir(path)
 
         monkeypatch.setattr(os, "scandir", failing_scandir)
 
@@ -729,7 +730,7 @@ class TestIterDirEntriesErrorLogging:
                 return self
 
             def __exit__(self, *exc: object) -> None:
-                self._it.__exit__(*exc)  # type: ignore[arg-type]
+                self._it.__exit__(*exc)
 
             def __iter__(self) -> object:
                 return self

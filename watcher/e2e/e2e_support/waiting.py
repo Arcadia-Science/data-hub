@@ -12,7 +12,7 @@ marked ``xfail(strict=True, raises=KnownBugStillPresent)``.
 from __future__ import annotations
 import contextlib
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from typing import Literal, TypeVar
 
 __all__ = ["KnownBugStillPresent", "WaitTimeout", "known_bug", "stays_true", "wait_until"]
@@ -40,7 +40,7 @@ class KnownBugStillPresent(AssertionError):
 
 
 @contextlib.contextmanager
-def known_bug() -> Iterator[None]:
+def known_bug() -> Generator[None, None, None]:
     """Mark the one assertion (or wait) of a known-bug test that shows the bug.
 
     Everything before the ``with`` block is the test's precondition: the watcher is running,
