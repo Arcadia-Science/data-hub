@@ -19,6 +19,10 @@ const config = {
   // `docs/site/AGENTS.md` carries its own Next.js guidance. Without this,
   // every `next dev` writes its managed block back into that file.
   agentRules: false,
+  // Same for the upgrade-reminders block that `next dev` would add.
+  experimental: {
+    agentUpgrade: false,
+  },
 };
 
 export default withMicrofrontends(withMDX(config));

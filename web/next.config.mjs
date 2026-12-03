@@ -56,6 +56,9 @@ const nextConfig = {
   // Remove once a release fixes that and an idle production tab stays quiet.
   experimental: {
     optimisticRouting: false,
+    // Like `agentRules` above: without this, every `next dev` writes an
+    // upgrade-reminders block into `web/AGENTS.md`.
+    agentUpgrade: false,
   },
 };
 
