@@ -45,7 +45,7 @@ vercel env pull
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string |
+| `DATABASE_URL` | Yes | PostgreSQL connection string. Local development uses plain Postgres on port 5432. On Render, staging and production use the external pool URL; see [Connection pooling](first-time-deployment.md#connection-pooling) |
 | `AUTH_GOOGLE_ID` | Yes | Google OAuth client ID. See [Create a Google OAuth client](first-time-deployment.md#create-a-google-oauth-client) for where it comes from and who it lets sign in |
 | `AUTH_GOOGLE_SECRET` | Yes | Google OAuth client secret, from the same client |
 | `AUTH_SECRET` | Yes | Better Auth session encryption key (any 32+ character random string; also accepted as `BETTER_AUTH_SECRET`) |
