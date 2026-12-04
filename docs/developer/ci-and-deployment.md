@@ -55,7 +55,7 @@ Runs when `infra/**`, `deploy-lambda.yml`, `.github/scripts/check_sam_deploy_ove
 
 Triggered on pushes to `staging`/`production` (i.e. PR merges) that change files under `web/drizzle/`. The single job sets `environment: ${{ github.ref_name }}` so GitHub selects that environment's secrets and protection rules, then runs `npm run db:migrate` (Drizzle) against the environment's PostgreSQL database using the environment's `DATABASE_URL` secret. A per-branch `concurrency` group prevents overlapping migration runs.
 
-Production is gated by a required-reviewer protection rule on the `production` GitHub environment, so production migrations pause for manual approval before applying. Each environment needs a `DATABASE_URL` secret pointing at its PostgreSQL connection string, and that database must accept connections from GitHub-hosted runners.
+Production is gated by a required-reviewer protection rule on the `production` GitHub environment, so production migrations pause for manual approval before applying. Each environment needs a `DATABASE_URL` secret pointing at its PostgreSQL database, and that database must accept connections from GitHub-hosted runners. On Render, the secret holds the external **direct** URL (port 5432), not the pool URL, so migrations skip the pool and its limits. The `DATABASE_URL` env var in Vercel is a different value: the external pool URL. See [Connection pooling](first-time-deployment.md#connection-pooling).
 
 ### Watcher end-to-end tests (`watcher-e2e.yml`)
 

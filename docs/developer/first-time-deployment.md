@@ -46,6 +46,37 @@ Beyond the [general prerequisites](getting-started.md#prerequisites), you need:
 
 Create a PostgreSQL database for the environment on any host you like — [Render](https://render.com), [Supabase](https://supabase.com), [Neon](https://neon.tech), or self-managed. Keep its connection string handy for the next step, and make sure the host accepts connections from Vercel and from GitHub-hosted runners (the [`apply-migrations.yml`](ci-and-deployment.md#apply-database-migrations-apply-migrationsyml) workflow connects from CI).
 
+On Render, also turn on the connection pool. It needs a paid plan. On the database's **Info** page, under **General**, switch on **Connection Pool** and confirm. This restarts the database, and it is down for a few minutes (a few seconds if high availability is on), so pick a quiet moment. Render then adds an internal and an external pool URL. They match the internal and external direct URLs except for the port: 6432 instead of 5432. Vercel and GitHub-hosted runners are outside Render, so they use the external URLs: the web app gets the **external pool URL**, and migrations get the **external direct URL**. See [Connection pooling](#connection-pooling).
+
+### Connection pooling
+
+Render's connection pool is PgBouncer in transaction mode. A connection belongs to your code only while a transaction runs. Two statements outside a transaction can run on different database connections.
+
+That rules out anything Postgres keeps on the connection between statements:
+
+- A session-level `SET`. The next statement can run on a connection without the setting, and another request can get a connection that has it.
+- `LISTEN` and `NOTIFY`.
+- Session-level advisory locks (`pg_advisory_lock`).
+- Temporary tables.
+- Named prepared statements. Drizzle's `.prepare()` makes one, and so does a `pg` query with a `name`. Render doesn't say whether its PgBouncer supports them, so don't rely on them.
+
+These are fine, because they end with the transaction:
+
+- `pg_advisory_xact_lock`.
+- `SET LOCAL`.
+- Ordinary transactions, such as `db.transaction(...)` in Drizzle.
+
+Local development and the integration tests use plain Postgres on port 5432 with no pool, so they can't catch a session-level feature that the pool breaks. Test a change like that on staging, which is pooled, before it reaches production.
+
+Each URL has one job:
+
+| URL | Port | Where it goes |
+| --- | --- | --- |
+| External pool URL | 6432 | The `DATABASE_URL` env var in Vercel. |
+| External direct URL | 5432 | The `DATABASE_URL` secret in each GitHub environment, which [`apply-migrations.yml`](ci-and-deployment.md#apply-database-migrations-apply-migrationsyml) uses, and any manual `npm run db:migrate`. Migrations skip the pool, so a migration can use any Postgres feature, including the ones listed above. |
+
+When the database restarts, the connections the web app holds can die. For an idle connection, the web app logs one `[db] idle pool client error` line and opens a new connection on the next query. A connection in use at that moment fails its queries, so that request gets an error, but the rest of the app keeps running.
+
 ## 2. Deploy the web app to Vercel
 
 The Next.js app (which also serves the REST API and MCP server) deploys on [Vercel](https://vercel.com). Every branch and commit generates a preview deployment; merges to `staging` and `production` deploy to those environments automatically.
@@ -69,7 +100,7 @@ In the Vercel dashboard, scoped to the environment, set at least the following. 
 
 | Vercel env var | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Connection string from [step 1](#1-provision-a-postgresql-database). |
+| `DATABASE_URL` | Connection string from [step 1](#1-provision-a-postgresql-database). On Render, use the **external pool URL** (port 6432), not a direct URL. See [Connection pooling](#connection-pooling). |
 | `AUTH_SECRET` | Session encryption key (generate a 32+ character random string). |
 | `BETTER_AUTH_URL` | Public origin of this deployment and OAuth issuer base (issuer `{origin}/api/auth`; e.g. `https://your-staging-deployment.vercel.app`). |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Client ID and secret from the [OAuth client](#create-a-google-oauth-client) above. |
@@ -95,9 +126,11 @@ Point Drizzle at the environment's database and apply the schema. After the firs
 ```sh
 cd web
 
-# Apply committed migrations against DATABASE_URL.
-npm run db:migrate
+# Apply committed migrations. On Render, use the external direct URL (port 5432).
+DATABASE_URL='<direct-url>' npm run db:migrate
 ```
+
+Don't use the `DATABASE_URL` you set in Vercel here: on Render that is the pool URL. See [Connection pooling](#connection-pooling).
 
 ### Create an API key for the Lambda
 

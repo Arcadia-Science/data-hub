@@ -25,6 +25,10 @@ function requiresSsl(url: string): boolean {
 
 const globalForDb = globalThis as unknown as { dbPool?: Pool };
 if (!globalForDb.dbPool) {
+  // Staging and production connect through Render's PgBouncer pooler in
+  // transaction mode, so no session SET, LISTEN/NOTIFY, session advisory locks,
+  // temp tables, or named prepared statements (xact locks and SET LOCAL are
+  // fine). See docs/developer/first-time-deployment.md#connection-pooling.
   const pool = new Pool({
     connectionString,
     // Keep idle connections short-lived: on Fluid the idle timer is frozen
@@ -34,6 +38,28 @@ if (!globalForDb.dbPool) {
     idleTimeoutMillis: 5000,
     connectionTimeoutMillis: 5000,
     ssl: requiresSsl(connectionString) ? { rejectUnauthorized: false } : false,
+  });
+  // An idle client's socket can die (a database restart, a pooler reload, a
+  // network drop). pg-pool has already removed that client by the time it emits
+  // "error"; with no listener Node treats the event as an uncaught exception
+  // and the instance crashes along with every request it is serving. Log one
+  // line and carry on, since the next query opens a fresh connection. Log only
+  // the message and code, never the connection string or the client.
+  pool.on("error", (error) => {
+    const code =
+      "code" in error && typeof error.code === "string" ? error.code : null;
+    console.error(
+      `[db] idle pool client error: ${error.message}${code ? ` (${code})` : ""}`
+    );
+  });
+  // pg-pool takes its own listener off a client while the client is checked
+  // out, and `db.transaction` holds one for the whole transaction without adding
+  // a listener. A socket that dies then would crash the instance the same way.
+  // This listener only stops the crash: every query on that client fails, so
+  // the request's own error handling reports it, and an idle client's error is
+  // logged by the pool listener above.
+  pool.on("connect", (client) => {
+    client.on("error", () => undefined);
   });
   // Fluid lifecycle hook: keeps the instance alive via `waitUntil` long enough
   // to drain idle connections before suspension, so we never resume onto a
