@@ -9,6 +9,7 @@ import {
 } from "@/lib/api/errors";
 import { restoreFiles } from "@/lib/api/file-deletion";
 import { linkedRestoreToWire, restoredFileToWire } from "@/lib/api/file-wire";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { enforceWatcherTokenFile } from "@/lib/api/watchers";
 
 interface RouteContext {
@@ -33,41 +34,43 @@ interface RouteContext {
 // instrument's files.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "files:delete");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
-
-  const { fileId } = await params;
-  const numericId = Number.parseInt(fileId, 10);
-  if (Number.isNaN(numericId)) {
-    return apiError(400, VALIDATION_ERROR, "Invalid file ID");
-  }
-
-  const denied = await enforceWatcherTokenFile(authResult, numericId);
-  if (denied) {
-    return denied;
-  }
-
-  const { results, linked } = await restoreFiles(
-    [numericId],
-    actorRefFromAuth(authResult),
-    {
-      includeLinked:
-        request.nextUrl.searchParams.get("include_linked") === "true",
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "files:delete");
+    if (authResult instanceof Response) {
+      return authResult;
     }
-  );
-  const [result] = results;
 
-  if (!result?.ok) {
-    return result
-      ? apiErrorFromResult(result)
-      : apiError(404, NOT_FOUND, `File '${fileId}' not found`);
+    const { fileId } = await params;
+    const numericId = Number.parseInt(fileId, 10);
+    if (Number.isNaN(numericId)) {
+      return apiError(400, VALIDATION_ERROR, "Invalid file ID");
+    }
+
+    const denied = await enforceWatcherTokenFile(authResult, numericId);
+    if (denied) {
+      return denied;
+    }
+
+    const { results, linked } = await restoreFiles(
+      [numericId],
+      actorRefFromAuth(authResult),
+      {
+        includeLinked:
+          request.nextUrl.searchParams.get("include_linked") === "true",
+      }
+    );
+    const [result] = results;
+
+    if (!result?.ok) {
+      return result
+        ? apiErrorFromResult(result)
+        : apiError(404, NOT_FOUND, `File '${fileId}' not found`);
+    }
+
+    return Response.json({
+      ...restoredFileToWire(result),
+      linked: linked.map(linkedRestoreToWire),
+    });
   }
-
-  return Response.json({
-    ...restoredFileToWire(result),
-    linked: linked.map(linkedRestoreToWire),
-  });
-}
+);

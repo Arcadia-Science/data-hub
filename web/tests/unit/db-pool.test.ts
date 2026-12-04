@@ -86,6 +86,19 @@ afterEach(async () => {
 });
 
 describe("database pool", () => {
+  // The request guard (`web/lib/db/request-context.ts`) works only when every
+  // connection is a `GuardedClient` from a `GuardedPool`.
+  it("is a GuardedPool of GuardedClients", async () => {
+    const pool = await loadPool();
+    // Imported after `loadPool`, so it is the same copy `@/lib/db` loaded.
+    const { GuardedClient, GuardedPool } = await import(
+      "@/lib/db/guarded-pool"
+    );
+
+    expect(pool).toBeInstanceOf(GuardedPool);
+    expect((pool as unknown as { Client: unknown }).Client).toBe(GuardedClient);
+  });
+
   it("listens for idle client errors", async () => {
     const pool = await loadPool();
 

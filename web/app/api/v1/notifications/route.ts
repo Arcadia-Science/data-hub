@@ -7,6 +7,7 @@ import {
   listNotifications,
   markRead,
 } from "@/lib/api/notifications";
+import { withApiRoute } from "@/lib/api/route-handler";
 
 // Notification reads/writes here are session-only — these are personal-UX
 // surfaces, never invoked by the watcher / Lambda PATs. The machine-facing
@@ -25,7 +26,7 @@ const PostBodySchema = z.object({
 // is always the unconditional unread total so the badge stays accurate.
 // ---------------------------------------------------------------------------
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -60,7 +61,7 @@ export async function GET(request: NextRequest) {
       actor_token: n.actorToken,
     })),
   });
-}
+});
 
 // ---------------------------------------------------------------------------
 // POST /api/v1/notifications  { ids?: string[] }
@@ -71,7 +72,7 @@ export async function GET(request: NextRequest) {
 // touch another user's rows.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest) {
+export const POST = withApiRoute(async (request: NextRequest) => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -104,4 +105,4 @@ export async function POST(request: NextRequest) {
 
   const unreadCount = await countUnread(auth.userId);
   return Response.json({ unreadCount });
-}
+});

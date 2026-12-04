@@ -68,7 +68,7 @@ export function jsonResponse(
 }
 
 export function errorResponses(): Record<
-  401 | 403 | 404 | 400 | 409,
+  401 | 403 | 404 | 400 | 409 | 503,
   ResponseConfig
 > {
   return {
@@ -77,6 +77,19 @@ export function errorResponses(): Record<
     403: jsonResponse("The token does not have the required scope.", ErrorBody),
     404: jsonResponse("The requested resource was not found.", ErrorBody),
     409: jsonResponse("The request conflicts with resource state.", ErrorBody),
+    // Sent by `withApiRoute` (web/lib/api/route-handler.ts).
+    503: {
+      ...jsonResponse(
+        "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+        ErrorBody
+      ),
+      headers: {
+        "Retry-After": {
+          description: "Seconds to wait before sending the request again.",
+          schema: { type: "integer", example: 10 },
+        },
+      },
+    },
   };
 }
 

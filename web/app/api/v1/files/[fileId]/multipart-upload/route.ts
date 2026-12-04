@@ -6,37 +6,40 @@ import {
   loadMultipartFile,
 } from "@/lib/api/multipart-upload";
 import { multipartAbortBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { enforceWatcherTokenFile } from "@/lib/api/watchers";
 
 interface RouteContext {
   params: Promise<{ fileId: string }>;
 }
 
-export async function DELETE(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorizeToken(request, "runs:upload");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
+export const DELETE = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorizeToken(request, "runs:upload");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
 
-  const fileId = Number.parseInt((await params).fileId, 10);
-  if (Number.isNaN(fileId)) {
-    return apiError(400, VALIDATION_ERROR, "Invalid file ID");
-  }
+    const fileId = Number.parseInt((await params).fileId, 10);
+    if (Number.isNaN(fileId)) {
+      return apiError(400, VALIDATION_ERROR, "Invalid file ID");
+    }
 
-  const body = await readJsonBody(request, multipartAbortBody);
-  if (body instanceof Response) {
-    return body;
-  }
+    const body = await readJsonBody(request, multipartAbortBody);
+    if (body instanceof Response) {
+      return body;
+    }
 
-  const denied = await enforceWatcherTokenFile(authResult, fileId);
-  if (denied) {
-    return denied;
-  }
+    const denied = await enforceWatcherTokenFile(authResult, fileId);
+    if (denied) {
+      return denied;
+    }
 
-  const file = await loadMultipartFile(fileId);
-  if (file instanceof Response) {
-    return file;
-  }
+    const file = await loadMultipartFile(fileId);
+    if (file instanceof Response) {
+      return file;
+    }
 
-  return await cancelMultipartUpload(file, body.upload_id);
-}
+    return await cancelMultipartUpload(file, body.upload_id);
+  }
+);

@@ -77,6 +77,18 @@ Each URL has one job:
 
 When the database restarts, the connections the web app holds can die. For an idle connection, the web app logs one `[db] idle pool client error` line and opens a new connection on the next query. A connection in use at that moment fails its queries, so that request gets an error, but the rest of the app keeps running.
 
+#### When the database is busy
+
+When the database is overloaded, a statement can wait in PgBouncer's queue for up to 120 seconds. That's PgBouncer's default, and Render doesn't let us change it. The watcher and the Lambda stop waiting after 30 seconds and send the request again, which adds load. So the web app limits how long a request waits and tells the client when to try again.
+
+- **The budget.** Each `/api/v1` request and each MCP tool call gets 20 seconds of database time. Only time spent waiting on the database counts, not S3 or Lambda calls. When the budget runs out, the web app closes that connection, which ends the statement on our side, and the pool opens a new one later. pg's own `query_timeout` leaves the connection open, so it isn't safe inside a transaction. Pages, crons and scripts get no budget.
+- **Write tracking.** The web app records whether each request may have stored something. A write that succeeds counts, even inside a transaction that later rolls back. So does a failed write outside a transaction, or a failed `COMMIT`, unless the error proves it never ran. Only the connection is closed, so a cut-off write can still finish on the server.
+- **The answer.** When a request fails because the database is unavailable, and nothing was stored, `/api/v1` answers 503 with `Retry-After: 10` and the code `SERVICE_UNAVAILABLE`. An MCP tool returns "The database is busy. Try again in 10 seconds." as a tool error. "Unavailable" means a connection-level failure (SQLSTATE `08xxx`, `53300`, `57P01`–`57P03`, PgBouncer's `query_wait_timeout` and `max_client_conn`, or a socket error), a pool timeout, or the budget. A wrong password or a TLS error stays a 500, so a misconfiguration never reads as "busy". Every other failure is a 500, as before. The server logs one `[db] database unavailable` line with the pg message and code, never the SQL.
+- **Session requests.** A request signed in with a browser session whose session lookup fails stays a 500. Better Auth drops the original error, so the web app can't tell an outage from a bug.
+- **The watcher's events.** The events route inserts each batch inside a transaction. Under PgBouncer, `BEGIN` does the waiting, and a transaction that is cut off during `BEGIN` or the insert stores nothing, so the watcher gets a 503 and keeps the batch. An autocommit insert that is cut off might still land, so it would get a 500.
+
+The code lives in `web/lib/db/`: `request-context.ts` holds the per-request state, `query-guard.ts` runs each statement, `guarded-pool.ts` wires both into the pool, and `web/lib/api/route-handler.ts` turns the result into the 503. `web/lib/db/transaction.ts` replaces `db.transaction`, because in drizzle-orm 0.45 a transaction whose `BEGIN` fails never gives its connection back to the pool. The budget usually runs out on `BEGIN`, so that leak would get much more frequent. Delete the file once Drizzle is on 1.0, which fixes it.
+
 ## 2. Deploy the web app to Vercel
 
 The Next.js app (which also serves the REST API and MCP server) deploys on [Vercel](https://vercel.com). Every branch and commit generates a preview deployment; merges to `staging` and `production` deploy to those environments automatically.

@@ -23,6 +23,7 @@ import {
   type NotebookSort,
 } from "@/lib/api/notebooks";
 import { createNotebookBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { parseIntParam } from "@/lib/api/validators";
 import { refuseWatcherTokenAdmin } from "@/lib/api/watchers";
 import { blankToNull } from "@/lib/notebook-links/url";
@@ -39,7 +40,7 @@ function isNotebookSort(value: string): value is NotebookSort {
 // notebooks are left out unless `include_deleted=true`.
 // ---------------------------------------------------------------------------
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorize(request, "runs:read");
   if (authResult instanceof Response) {
     return authResult;
@@ -87,7 +88,7 @@ export async function GET(request: NextRequest) {
       total_pages: Math.ceil(result.total / result.perPage),
     },
   });
-}
+});
 
 // ---------------------------------------------------------------------------
 // POST /api/v1/lab-notebooks
@@ -99,7 +100,7 @@ export async function GET(request: NextRequest) {
 // it is deleted.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest) {
+export const POST = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorize(request, "lab-notebooks:write");
   if (authResult instanceof Response) {
     return authResult;
@@ -147,4 +148,4 @@ export async function POST(request: NextRequest) {
     { lab_notebook: notebookToWire(result.value.notebook), runs },
     { status: 201 }
   );
-}
+});

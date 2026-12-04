@@ -10,6 +10,7 @@ import {
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { personalAccessTokens, users, watchers } from "@/lib/db/schema";
+import { isDatabaseUnavailable } from "@/lib/db/unavailable";
 import { hashToken } from "@/lib/tokens";
 
 // A signed-in person. Sessions are treated as fully privileged, so `scopes`
@@ -85,12 +86,20 @@ async function validatePat(
   }
 
   // Defer the last-used timestamp update so it doesn't add latency to the
-  // API response. next/server `after()` runs after the response is sent.
+  // API response. next/server `after()` runs after the response is sent, in
+  // the request's database context: after a 503 that context refuses writes,
+  // and a busy database can fail this one. Either way it is skipped quietly.
   after(async () => {
-    await db
-      .update(personalAccessTokens)
-      .set({ lastUsedAt: new Date() })
-      .where(eq(personalAccessTokens.id, pat.id));
+    try {
+      await db
+        .update(personalAccessTokens)
+        .set({ lastUsedAt: new Date() })
+        .where(eq(personalAccessTokens.id, pat.id));
+    } catch (error) {
+      if (!isDatabaseUnavailable(error)) {
+        throw error;
+      }
+    }
   });
 
   return {

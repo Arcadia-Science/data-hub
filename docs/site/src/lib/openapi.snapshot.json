@@ -2768,6 +2768,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -2880,6 +2899,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -2961,6 +2999,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3086,6 +3143,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3396,6 +3472,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -3722,6 +3817,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -3884,6 +3998,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -3990,6 +4123,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4145,6 +4297,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -4270,6 +4441,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4405,6 +4595,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4524,6 +4733,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -4632,6 +4860,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -4835,6 +5082,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5021,6 +5287,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5190,6 +5475,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5298,6 +5602,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5436,6 +5759,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -5539,6 +5881,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5655,6 +6016,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -5790,6 +6170,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -5905,6 +6304,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6111,6 +6529,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -6261,6 +6698,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6343,6 +6799,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6475,6 +6950,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -6555,6 +7049,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6644,6 +7157,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -6777,6 +7309,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -6896,6 +7447,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7057,6 +7627,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -7185,6 +7774,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -7278,6 +7886,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7380,6 +8007,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7514,6 +8160,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -7634,6 +8299,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7765,6 +8449,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -7850,6 +8553,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -7993,6 +8715,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8149,6 +8890,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8270,6 +9030,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8374,6 +9153,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8459,6 +9257,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8590,6 +9407,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8700,6 +9536,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -8781,6 +9636,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -8881,6 +9755,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9025,6 +9918,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -9114,6 +10026,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9273,6 +10204,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       },
@@ -9411,6 +10361,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -9588,6 +10557,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -9749,6 +10737,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -9878,6 +10885,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -10048,6 +11074,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -10158,6 +11203,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -10260,6 +11324,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -10440,6 +11523,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -10521,6 +11623,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -10643,6 +11764,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -10779,6 +11919,25 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         }
       }
@@ -10895,6 +12054,25 @@
           },
           "409": {
             "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

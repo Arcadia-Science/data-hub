@@ -3,6 +3,7 @@ import { surfaceEvent, trackEvent } from "@/lib/analytics/track";
 import { authorize } from "@/lib/api/auth";
 import { apiErrorFromResult } from "@/lib/api/errors";
 import { cancelQueuedFilesForRun } from "@/lib/api/file-reprocessing";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { readRunIdParam } from "@/lib/api/run-id-param";
 import { enforceWatcherTokenInstrument } from "@/lib/api/watchers";
 
@@ -20,31 +21,36 @@ interface RouteContext {
 // request. A soft-deleted run is accepted, so its queued files can be cleared.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "runs:reprocess");
-  if (authResult instanceof Response) {
-    return authResult;
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "runs:reprocess");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    const { instrumentId, runId: runIdParam } = await params;
+    const denied = await enforceWatcherTokenInstrument(
+      authResult,
+      instrumentId
+    );
+    if (denied) {
+      return denied;
+    }
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const result = await cancelQueuedFilesForRun(instrumentId, runId);
+
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
+
+    trackEvent("run_queue_cancelled", {
+      ...surfaceEvent(authResult),
+    });
+
+    return Response.json({
+      instrument_id: result.instrumentId,
+      run_id: result.runId,
+      files_cancelled: result.filesCancelled,
+    });
   }
-
-  const { instrumentId, runId: runIdParam } = await params;
-  const denied = await enforceWatcherTokenInstrument(authResult, instrumentId);
-  if (denied) {
-    return denied;
-  }
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const result = await cancelQueuedFilesForRun(instrumentId, runId);
-
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
-
-  trackEvent("run_queue_cancelled", {
-    ...surfaceEvent(authResult),
-  });
-
-  return Response.json({
-    instrument_id: result.instrumentId,
-    run_id: result.runId,
-    files_cancelled: result.filesCancelled,
-  });
-}
+);

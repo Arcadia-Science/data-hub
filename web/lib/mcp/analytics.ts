@@ -6,7 +6,23 @@ import {
   searchResultBucket,
   trackEvent,
 } from "@/lib/analytics/track";
+import { DATABASE_BUSY_MESSAGE } from "@/lib/api/errors";
+import {
+  canAnswerNothingStored,
+  createDbRequestContext,
+  runWithDbRequestContext,
+} from "@/lib/db/request-context";
+import { describeForLog } from "@/lib/db/unavailable";
 import { mcpClientLabel } from "@/lib/mcp/client-name";
+
+// What a tool returns when it failed because the database was unavailable and
+// stored nothing, so the client can call it again.
+function databaseBusyToolResult() {
+  return {
+    content: [{ type: "text" as const, text: DATABASE_BUSY_MESSAGE }],
+    isError: true,
+  };
+}
 
 function mcpUserId(authInfo: AuthInfo | undefined): string | undefined {
   const userId = authInfo?.extra?.userId;
@@ -231,8 +247,13 @@ export function withMcpTracking(server: McpServer): McpServer {
     registerTool(name, config, async (...args: unknown[]) => {
       const ctx = args.at(-1);
       const started = Date.now();
+      // Each call gets its own database context, so two calls in one HTTP
+      // request don't share what was written or the seal.
+      const dbContext = createDbRequestContext();
       try {
-        const result = await cb(...args);
+        const result = await runWithDbRequestContext(dbContext, () =>
+          cb(...args)
+        );
         trackForCaller("mcp_tool_call", ctx, {
           tool: name,
           outcome: isToolError(result) ? "tool_error" : "ok",
@@ -240,6 +261,17 @@ export function withMcpTracking(server: McpServer): McpServer {
         });
         return result;
       } catch (error) {
+        if (await canAnswerNothingStored(dbContext, error)) {
+          console.error(
+            `[db] database unavailable, answered busy to ${name}: ${describeForLog(error)}`
+          );
+          trackForCaller("mcp_tool_call", ctx, {
+            tool: name,
+            outcome: "tool_error",
+            duration_bucket: durationBucket(Date.now() - started),
+          });
+          return databaseBusyToolResult();
+        }
         trackForCaller("mcp_tool_call", ctx, {
           tool: name,
           outcome: "exception",

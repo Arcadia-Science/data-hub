@@ -1,5 +1,6 @@
 import { asc } from "drizzle-orm";
 import { requireAdmin } from "@/lib/api/auth";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
 
@@ -9,7 +10,7 @@ import { users } from "@/lib/db/schema";
 // workspace is small enough (single-digit-to-low-tens of teammates) that
 // a single round-trip is faster than building list UI on top of cursor
 // state.
-export async function GET() {
+export const GET = withApiRoute(async () => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
@@ -27,4 +28,4 @@ export async function GET() {
     .orderBy(asc(users.email));
 
   return Response.json(rows);
-}
+});

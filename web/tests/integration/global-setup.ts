@@ -22,6 +22,14 @@ let serverProcess: ChildProcess | null = null;
 // Second server from the same build, with the Lambda Function URL pointed at
 // `lambdaStubServer`. The main server leaves the URL unset.
 let lambdaServerProcess: ChildProcess | null = null;
+// Third server from the same build, connecting as a role that may open no
+// connections, so every query fails the way an overloaded database does.
+let dbDownServerProcess: ChildProcess | null = null;
+// A login role with `CONNECTION LIMIT 0`. It is not a superuser, so the limit
+// applies. It has a password because CI's Postgres asks for one and checks the
+// limit only after sign-in, so every connection fails with 53300.
+const NO_CONNECTIONS_ROLE = "data_hub_test_no_connections";
+const NO_CONNECTIONS_PASSWORD = "unused";
 let lambdaStubServer: http.Server | null = null;
 let slackCaptureServer: http.Server | null = null;
 // Where the main server's stderr goes, so a test can check what the server
@@ -105,6 +113,16 @@ export async function setup() {
       // CREATE DATABASE can't be parameterized; TEST_DB is a trusted constant.
       await adminClient.query(`CREATE DATABASE ${TEST_DB}`);
     }
+    // Roles belong to the whole cluster, so an earlier run may have made it.
+    await adminClient.query(`
+      DO $$
+      BEGIN
+        CREATE ROLE ${NO_CONNECTIONS_ROLE} LOGIN PASSWORD '${NO_CONNECTIONS_PASSWORD}' CONNECTION LIMIT 0;
+      EXCEPTION WHEN duplicate_object THEN
+        ALTER ROLE ${NO_CONNECTIONS_ROLE} LOGIN NOSUPERUSER PASSWORD '${NO_CONNECTIONS_PASSWORD}' CONNECTION LIMIT 0;
+      END
+      $$
+    `);
   } finally {
     await adminClient.end();
   }
@@ -482,6 +500,14 @@ export async function setup() {
   // is what the queue tests exercise.
   const lambdaPort = await getFreePort();
   const lambdaBaseUrl = `http://127.0.0.1:${lambdaPort}`;
+  // Set once the second server listens, so `getFreePort` can't hand the third
+  // server the second one's port.
+  let dbDownBaseUrl = "";
+  const dbDownServerLogPath = path.join(
+    path.dirname(serverLogPath),
+    "db-down-stderr.log"
+  );
+  writeFileSync(dbDownServerLogPath, "");
   try {
     lambdaServerProcess = spawn(
       "npx",
@@ -505,6 +531,35 @@ export async function setup() {
       }
     });
     await waitForServer(lambdaBaseUrl);
+
+    // A third server whose database refuses every connection with 53300, for
+    // the 503 that `withApiRoute` sends (database-unavailable.test.ts).
+    const dbDownPort = await getFreePort();
+    dbDownBaseUrl = `http://127.0.0.1:${dbDownPort}`;
+    const noConnectionsUrl = new URL(databaseUrl);
+    noConnectionsUrl.username = NO_CONNECTIONS_ROLE;
+    noConnectionsUrl.password = NO_CONNECTIONS_PASSWORD;
+    dbDownServerProcess = spawn(
+      "npx",
+      ["next", "start", "-H", "127.0.0.1", "-p", String(dbDownPort)],
+      {
+        cwd: import.meta.dirname
+          ? `${import.meta.dirname}/../..`
+          : process.cwd(),
+        env: {
+          ...serverEnv,
+          DATABASE_URL: noConnectionsUrl.toString(),
+          BETTER_AUTH_URL: dbDownBaseUrl,
+        },
+        stdio: "pipe",
+      }
+    );
+    dbDownServerProcess.stderr?.on("data", (data: Buffer) => {
+      appendFileSync(dbDownServerLogPath, data);
+    });
+    // The OpenAPI document is static, so the server answers it without a
+    // database.
+    await waitForServer(`${dbDownBaseUrl}/api/v1/openapi.json`);
   } catch (err) {
     // The first server and the stub are already running. Vitest does not
     // call the teardown when setup throws, so stop them here or they keep
@@ -520,6 +575,8 @@ export async function setup() {
   process.env.__TEST_LAMBDA_BASE_URL = lambdaBaseUrl;
   process.env.__TEST_LAMBDA_STUB_URL = lambdaStubUrl;
   process.env.__TEST_SERVER_LOG = serverLogPath;
+  process.env.__TEST_DB_DOWN_BASE_URL = dbDownBaseUrl;
+  process.env.__TEST_DB_DOWN_SERVER_LOG = dbDownServerLogPath;
   process.env.__TEST_DATABASE_URL = databaseUrl;
   process.env.__TEST_AUTH_SECRET = authSecret;
   process.env.__TEST_SLACK_CAPTURE_URL = slackCaptureBaseUrl;
@@ -546,8 +603,8 @@ export async function setup() {
 }
 
 // Stops every process and stub that `setup` started. Vitest calls it after the
-// run. `setup` also calls it when the second server fails to start, because
-// Vitest does not run the teardown of a setup that threw.
+// run. `setup` also calls it when the second or third server fails to start,
+// because Vitest does not run the teardown of a setup that threw.
 async function teardown() {
   if (serverProcess) {
     serverProcess.kill("SIGTERM");
@@ -556,6 +613,10 @@ async function teardown() {
   if (lambdaServerProcess) {
     lambdaServerProcess.kill("SIGTERM");
     lambdaServerProcess = null;
+  }
+  if (dbDownServerProcess) {
+    dbDownServerProcess.kill("SIGTERM");
+    dbDownServerProcess = null;
   }
   if (lambdaStubServer) {
     lambdaStubServer.closeAllConnections();

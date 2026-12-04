@@ -11,8 +11,9 @@ import { describe, expect, it } from "vitest";
 // check goes in EXEMPT, with the reason.
 const API_DIR = path.resolve(import.meta.dirname, "../../app/api");
 
+// `/api/v1` handlers are `export const POST = withApiRoute(…)`.
 const WRITE_HANDLER =
-  /export\s+(async\s+)?function\s+(POST|PATCH|PUT|DELETE)\b/;
+  /export\s+((async\s+)?function|const)\s+(POST|PATCH|PUT|DELETE)\b/;
 const TOKEN_AUTH = /\bauthorize(Token)?\(/;
 // `enforceWatcherBinding` is the per-watcher check on the watcher's own
 // routes (heartbeat, config, events and the like).

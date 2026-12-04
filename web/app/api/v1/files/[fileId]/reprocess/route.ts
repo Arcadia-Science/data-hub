@@ -7,6 +7,7 @@ import {
   VALIDATION_ERROR,
 } from "@/lib/api/errors";
 import { reprocessFile } from "@/lib/api/file-reprocessing";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { enforceWatcherTokenFile } from "@/lib/api/watchers";
 
 interface RouteContext {
@@ -24,31 +25,33 @@ interface RouteContext {
 // lives in lib/api/file-reprocessing.ts so the MCP server can reuse it.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "files:reprocess");
-  if (authResult instanceof Response) {
-    return authResult;
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "files:reprocess");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    const { fileId } = await params;
+    const numericId = Number.parseInt(fileId, 10);
+    if (Number.isNaN(numericId)) {
+      return apiError(400, VALIDATION_ERROR, "Invalid file ID");
+    }
+
+    const denied = await enforceWatcherTokenFile(authResult, numericId);
+    if (denied) {
+      return denied;
+    }
+
+    const result = await reprocessFile(numericId);
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
+
+    trackEvent("file_reprocessed", {
+      ...surfaceEvent(authResult),
+    });
+
+    return Response.json({ status: result.fileStatus, file_id: result.fileId });
   }
-
-  const { fileId } = await params;
-  const numericId = Number.parseInt(fileId, 10);
-  if (Number.isNaN(numericId)) {
-    return apiError(400, VALIDATION_ERROR, "Invalid file ID");
-  }
-
-  const denied = await enforceWatcherTokenFile(authResult, numericId);
-  if (denied) {
-    return denied;
-  }
-
-  const result = await reprocessFile(numericId);
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
-
-  trackEvent("file_reprocessed", {
-    ...surfaceEvent(authResult),
-  });
-
-  return Response.json({ status: result.fileStatus, file_id: result.fileId });
-}
+);

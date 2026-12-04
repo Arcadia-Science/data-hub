@@ -8,9 +8,10 @@
 
 import { requireSession } from "@/lib/api/auth";
 import { apiError, UNAUTHORIZED } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { deleteSlackConnection } from "@/lib/slack/connections";
 
-export async function POST() {
+export const POST = withApiRoute(async () => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -18,4 +19,4 @@ export async function POST() {
 
   await deleteSlackConnection(auth.userId);
   return new Response(null, { status: 204 });
-}
+});
