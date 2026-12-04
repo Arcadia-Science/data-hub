@@ -34,16 +34,31 @@ export const FILE_DELETED_REASON = "file_deleted";
 // database. The watcher CLI stops on this string: keep it equal to
 // `WATCHER_DEREGISTERED_ERROR_CODE` in `watcher/src/data_hub_watcher/constants.py`.
 export const WATCHER_DEREGISTERED = "WATCHER_DEREGISTERED";
+// Paired with HTTP 503 and `Retry-After`. The database was unavailable and the
+// request stored nothing, so the client can send it again unchanged.
+export const SERVICE_UNAVAILABLE = "SERVICE_UNAVAILABLE";
+export const DATABASE_RETRY_AFTER_SECONDS = 10;
+export const DATABASE_BUSY_MESSAGE = `The database is busy. Try again in ${DATABASE_RETRY_AFTER_SECONDS} seconds.`;
+
 export function apiError(
   status: number,
   code: string,
   message: string,
-  details?: Record<string, unknown>
+  details?: Record<string, unknown>,
+  headers?: HeadersInit
 ) {
   return Response.json(
     { error: { code, message, ...(details && { details }) } },
-    { status }
+    { status, ...(headers && { headers }) }
   );
+}
+
+// 503 for a request that failed because the database was unavailable and
+// stored nothing. See `withApiRoute` in `web/lib/api/route-handler.ts`.
+export function databaseBusyError(): Response {
+  return apiError(503, SERVICE_UNAVAILABLE, DATABASE_BUSY_MESSAGE, undefined, {
+    "Retry-After": String(DATABASE_RETRY_AFTER_SECONDS),
+  });
 }
 
 // 409 for a request a deleted run can't take: `{ error: { code: "CONFLICT",

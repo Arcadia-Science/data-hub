@@ -10,6 +10,7 @@ import {
 } from "@/lib/api/errors";
 import { lookupRunByNaturalKey } from "@/lib/api/instrument-runs";
 import { commentBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { commentToWire } from "@/lib/api/run-comment-wire";
 import {
   createCommentAndNotify,
@@ -30,26 +31,28 @@ interface RouteContext {
 // any authenticated user.
 // ---------------------------------------------------------------------------
 
-export async function GET(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "runs:read");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
+export const GET = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "runs:read");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
 
-  const { instrumentId, runId: runIdParam } = await params;
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const run = await lookupRunByNaturalKey(instrumentId, runId);
-  if (!run) {
-    return apiError(
-      404,
-      NOT_FOUND,
-      `Run '${runId}' not found for instrument '${instrumentId}'`
-    );
-  }
+    const { instrumentId, runId: runIdParam } = await params;
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const run = await lookupRunByNaturalKey(instrumentId, runId);
+    if (!run) {
+      return apiError(
+        404,
+        NOT_FOUND,
+        `Run '${runId}' not found for instrument '${instrumentId}'`
+      );
+    }
 
-  const comments = await listCommentsForRun(run.id);
-  return Response.json({ comments: comments.map(commentToWire) });
-}
+    const comments = await listCommentsForRun(run.id);
+    return Response.json({ comments: comments.map(commentToWire) });
+  }
+);
 
 // ---------------------------------------------------------------------------
 // POST /api/v1/instruments/:instrumentId/runs/:runId/comments
@@ -60,54 +63,59 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
 // with 409.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "runs:comment");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "runs:comment");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
 
-  const { instrumentId, runId: runIdParam } = await params;
-  const denied = await enforceWatcherTokenInstrument(authResult, instrumentId);
-  if (denied) {
-    return denied;
-  }
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const run = await lookupRunByNaturalKey(instrumentId, runId);
-  if (!run) {
-    return apiError(
-      404,
-      NOT_FOUND,
-      `Run '${runId}' not found for instrument '${instrumentId}'`
+    const { instrumentId, runId: runIdParam } = await params;
+    const denied = await enforceWatcherTokenInstrument(
+      authResult,
+      instrumentId
     );
+    if (denied) {
+      return denied;
+    }
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const run = await lookupRunByNaturalKey(instrumentId, runId);
+    if (!run) {
+      return apiError(
+        404,
+        NOT_FOUND,
+        `Run '${runId}' not found for instrument '${instrumentId}'`
+      );
+    }
+
+    if (run.deletedAt) {
+      return apiError(409, CONFLICT, "Cannot comment on a soft-deleted run");
+    }
+
+    const payload = await readJsonBody(request, commentBody);
+    if (payload instanceof Response) {
+      return payload;
+    }
+
+    const validated = validateCommentBody(payload.body);
+    if (!validated.ok) {
+      return apiError(400, VALIDATION_ERROR, validated.message);
+    }
+
+    const comment = await createCommentAndNotify({
+      runInternalId: run.id,
+      actor: actorRefFromAuth(authResult),
+      body: validated.body,
+      instrumentId,
+      instrumentDisplayName: run.instrumentDisplayName,
+      runDisplayId: run.runId,
+      origin: new URL(request.url).origin,
+    });
+
+    trackEvent("comment_added", {
+      ...surfaceEvent(authResult),
+    });
+
+    return Response.json(commentToWire(comment), { status: 201 });
   }
-
-  if (run.deletedAt) {
-    return apiError(409, CONFLICT, "Cannot comment on a soft-deleted run");
-  }
-
-  const payload = await readJsonBody(request, commentBody);
-  if (payload instanceof Response) {
-    return payload;
-  }
-
-  const validated = validateCommentBody(payload.body);
-  if (!validated.ok) {
-    return apiError(400, VALIDATION_ERROR, validated.message);
-  }
-
-  const comment = await createCommentAndNotify({
-    runInternalId: run.id,
-    actor: actorRefFromAuth(authResult),
-    body: validated.body,
-    instrumentId,
-    instrumentDisplayName: run.instrumentDisplayName,
-    runDisplayId: run.runId,
-    origin: new URL(request.url).origin,
-  });
-
-  trackEvent("comment_added", {
-    ...surfaceEvent(authResult),
-  });
-
-  return Response.json(commentToWire(comment), { status: 201 });
-}
+);

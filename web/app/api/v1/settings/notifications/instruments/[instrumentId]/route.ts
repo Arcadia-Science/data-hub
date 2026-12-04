@@ -9,6 +9,7 @@ import {
   VALIDATION_ERROR,
 } from "@/lib/api/errors";
 import { setInstrumentSubscription } from "@/lib/api/notifications";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { db } from "@/lib/db";
 import { instruments } from "@/lib/db/schema";
 
@@ -27,50 +28,52 @@ interface RouteContext {
 // would also reject this, but a 404 is friendlier than a 500.
 // ---------------------------------------------------------------------------
 
-export async function PUT(request: NextRequest, { params }: RouteContext) {
-  const auth = await requireSession();
-  if (!auth) {
-    return apiError(401, UNAUTHORIZED, "Authentication required");
-  }
+export const PUT = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const auth = await requireSession();
+    if (!auth) {
+      return apiError(401, UNAUTHORIZED, "Authentication required");
+    }
 
-  const { instrumentId } = await params;
+    const { instrumentId } = await params;
 
-  const [instrument] = await db
-    .select({ id: instruments.id })
-    .from(instruments)
-    .where(eq(instruments.id, instrumentId))
-    .limit(1);
+    const [instrument] = await db
+      .select({ id: instruments.id })
+      .from(instruments)
+      .where(eq(instruments.id, instrumentId))
+      .limit(1);
 
-  if (!instrument) {
-    return apiError(404, NOT_FOUND, `Instrument '${instrumentId}' not found`);
-  }
+    if (!instrument) {
+      return apiError(404, NOT_FOUND, `Instrument '${instrumentId}' not found`);
+    }
 
-  let raw: unknown;
-  try {
-    raw = await request.json();
-  } catch {
-    return apiError(400, VALIDATION_ERROR, "Invalid JSON body");
-  }
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return apiError(400, VALIDATION_ERROR, "Invalid JSON body");
+    }
 
-  const parsed = PutBodySchema.safeParse(raw);
-  if (!parsed.success) {
-    return apiError(400, VALIDATION_ERROR, "Invalid request body", {
-      issues: parsed.error.issues.map((issue) => ({
-        path: issue.path.join("."),
-        code: issue.code,
-        message: issue.message,
-      })),
+    const parsed = PutBodySchema.safeParse(raw);
+    if (!parsed.success) {
+      return apiError(400, VALIDATION_ERROR, "Invalid request body", {
+        issues: parsed.error.issues.map((issue) => ({
+          path: issue.path.join("."),
+          code: issue.code,
+          message: issue.message,
+        })),
+      });
+    }
+
+    await setInstrumentSubscription(
+      auth.userId,
+      instrumentId,
+      parsed.data.enabled
+    );
+
+    return Response.json({
+      instrument_id: instrumentId,
+      enabled: parsed.data.enabled,
     });
   }
-
-  await setInstrumentSubscription(
-    auth.userId,
-    instrumentId,
-    parsed.data.enabled
-  );
-
-  return Response.json({
-    instrument_id: instrumentId,
-    enabled: parsed.data.enabled,
-  });
-}
+);

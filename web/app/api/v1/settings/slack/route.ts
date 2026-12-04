@@ -6,9 +6,10 @@
 
 import { requireSession } from "@/lib/api/auth";
 import { apiError, UNAUTHORIZED } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { getSlackConnection } from "@/lib/slack/connections";
 
-export async function GET() {
+export const GET = withApiRoute(async () => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -27,4 +28,4 @@ export async function GET() {
     connected_at: connection.connectedAt.toISOString(),
     revoked: connection.revokedAt !== null,
   });
-}
+});

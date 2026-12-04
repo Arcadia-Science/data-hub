@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/api/auth";
 import { apiError, INTERNAL_ERROR, VALIDATION_ERROR } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { IntegrationSecretsKeyError } from "@/lib/crypto/integration-secrets";
 import { lastUpdatedResponse } from "@/lib/integrations/last-updated";
 import {
@@ -32,16 +33,16 @@ async function readCurrent(): Promise<SlackChannelResponse> {
   };
 }
 
-export async function GET() {
+export const GET = withApiRoute(async () => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
   }
 
   return Response.json(await readCurrent());
-}
+});
 
-export async function PUT(request: NextRequest) {
+export const PUT = withApiRoute(async (request: NextRequest) => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
@@ -78,4 +79,4 @@ export async function PUT(request: NextRequest) {
   }
 
   return Response.json(await readCurrent());
-}
+});

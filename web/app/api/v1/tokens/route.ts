@@ -3,12 +3,13 @@ import type { NextRequest } from "next/server";
 import { trackEvent } from "@/lib/analytics/track";
 import { requireAdmin, requireSession } from "@/lib/api/auth";
 import { apiError, UNAUTHORIZED, VALIDATION_ERROR } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { validateRequestedScopes } from "@/lib/api/scopes";
 import { db } from "@/lib/db";
 import { personalAccessTokens } from "@/lib/db/schema";
 import { generateToken, getTokenPrefix, hashToken } from "@/lib/tokens";
 
-export async function GET() {
+export const GET = withApiRoute(async () => {
   // Listing is open to any signed-in user — each sees the tokens they created.
   // The workspace-wide audit list shown on `/settings/tokens`
   // bypasses this endpoint entirely (it queries the DB directly in the
@@ -39,9 +40,9 @@ export async function GET() {
     .orderBy(desc(personalAccessTokens.createdAt));
 
   return Response.json(tokens);
-}
+});
 
-export async function POST(request: NextRequest) {
+export const POST = withApiRoute(async (request: NextRequest) => {
   // Token creation is admin-only. Non-admins can still view the workspace
   // PAT list on `/settings/tokens` and call `GET` above, but only admins
   // can mint new credentials.
@@ -134,4 +135,4 @@ export async function POST(request: NextRequest) {
   trackEvent("token_created", { user_id: authResult.userId });
 
   return Response.json({ ...inserted, token: plaintext }, { status: 201 });
-}
+});

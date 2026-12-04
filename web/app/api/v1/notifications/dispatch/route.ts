@@ -6,6 +6,7 @@ import { apiError, CONFLICT, VALIDATION_ERROR } from "@/lib/api/errors";
 import { lookupRunByNaturalKey } from "@/lib/api/instrument-runs";
 import { notifyGeneric } from "@/lib/api/notifications";
 import { dispatchNotificationsBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { enforceWatcherTokenInstrument } from "@/lib/api/watchers";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
@@ -24,7 +25,7 @@ import { deliverSlackDms } from "@/lib/slack/dm";
 // users' bells and Slack DMs — the same reasoning as run creation.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest) {
+export const POST = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorizeToken(request, "notifications:create");
   if (authResult instanceof Response) {
     return authResult;
@@ -116,4 +117,4 @@ export async function POST(request: NextRequest) {
     },
     { status: 201 }
   );
-}
+});

@@ -3,6 +3,7 @@ import { surfaceEvent, trackEvent } from "@/lib/analytics/track";
 import { authorize } from "@/lib/api/auth";
 import { apiError, NOT_FOUND, VALIDATION_ERROR } from "@/lib/api/errors";
 import { lookupFileForDownload } from "@/lib/api/files";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { embedDownloadOptions, getPresignedDownloadUrl } from "@/lib/s3";
 
 interface RouteContext {
@@ -21,44 +22,46 @@ interface RouteContext {
 // `binary/octet-stream`, which browsers download instead of displaying.
 // ---------------------------------------------------------------------------
 
-export async function GET(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "files:read");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
-
-  const { fileId } = await params;
-  const numericId = Number.parseInt(fileId, 10);
-  if (Number.isNaN(numericId)) {
-    return apiError(400, VALIDATION_ERROR, "Invalid file ID");
-  }
-
-  const file = await lookupFileForDownload(numericId);
-  if (!file.ok) {
-    if (file.reason === "not_uploaded") {
-      return apiError(404, NOT_FOUND, "File has not been uploaded to S3 yet");
+export const GET = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "files:read");
+    if (authResult instanceof Response) {
+      return authResult;
     }
-    return apiError(404, NOT_FOUND, `File '${fileId}' not found`);
-  }
 
-  const inline =
-    new URL(request.url).searchParams.get("disposition") === "inline";
-  const url = await getPresignedDownloadUrl(
-    file.s3Bucket,
-    file.s3Key,
-    inline ? embedDownloadOptions(file.filename, file.contentType) : {}
-  );
+    const { fileId } = await params;
+    const numericId = Number.parseInt(fileId, 10);
+    if (Number.isNaN(numericId)) {
+      return apiError(400, VALIDATION_ERROR, "Invalid file ID");
+    }
 
-  // Inline fetches are report embeds (CSV, image, PDF iframe), not downloads.
-  if (!inline) {
-    trackEvent("file_downloaded", {
-      ...surfaceEvent(authResult),
-      category: file.category,
+    const file = await lookupFileForDownload(numericId);
+    if (!file.ok) {
+      if (file.reason === "not_uploaded") {
+        return apiError(404, NOT_FOUND, "File has not been uploaded to S3 yet");
+      }
+      return apiError(404, NOT_FOUND, `File '${fileId}' not found`);
+    }
+
+    const inline =
+      new URL(request.url).searchParams.get("disposition") === "inline";
+    const url = await getPresignedDownloadUrl(
+      file.s3Bucket,
+      file.s3Key,
+      inline ? embedDownloadOptions(file.filename, file.contentType) : {}
+    );
+
+    // Inline fetches are report embeds (CSV, image, PDF iframe), not downloads.
+    if (!inline) {
+      trackEvent("file_downloaded", {
+        ...surfaceEvent(authResult),
+        category: file.category,
+      });
+    }
+
+    return new Response(null, {
+      status: 302,
+      headers: { Location: url },
     });
   }
-
-  return new Response(null, {
-    status: 302,
-    headers: { Location: url },
-  });
-}
+);

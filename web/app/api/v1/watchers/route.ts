@@ -3,12 +3,13 @@ import type { NextRequest } from "next/server";
 import { authorize } from "@/lib/api/auth";
 import { apiError, VALIDATION_ERROR } from "@/lib/api/errors";
 import { watcherStatusSchema } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { computeEffectiveStatus } from "@/lib/api/watcher-status";
 import { effectiveStatusCondition } from "@/lib/api/watchers";
 import { db } from "@/lib/db";
 import { instruments, watchers } from "@/lib/db/schema";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorize(request, "watchers:read");
   if (authResult instanceof Response) {
     return authResult;
@@ -91,4 +92,4 @@ export async function GET(request: NextRequest) {
   );
 
   return Response.json({ data });
-}
+});

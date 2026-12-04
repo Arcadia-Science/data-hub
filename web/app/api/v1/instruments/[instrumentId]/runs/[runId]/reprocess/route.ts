@@ -3,6 +3,7 @@ import { surfaceEvent, trackEvent } from "@/lib/analytics/track";
 import { authorize } from "@/lib/api/auth";
 import { apiErrorFromResult } from "@/lib/api/errors";
 import { reprocessRun } from "@/lib/api/file-reprocessing";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { readRunIdParam } from "@/lib/api/run-id-param";
 import { enforceWatcherTokenInstrument } from "@/lib/api/watchers";
 
@@ -20,32 +21,37 @@ interface RouteContext {
 // by the runs list row/bulk actions.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "runs:reprocess");
-  if (authResult instanceof Response) {
-    return authResult;
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "runs:reprocess");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    const { instrumentId, runId: runIdParam } = await params;
+    const denied = await enforceWatcherTokenInstrument(
+      authResult,
+      instrumentId
+    );
+    if (denied) {
+      return denied;
+    }
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const result = await reprocessRun(instrumentId, runId);
+
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
+
+    trackEvent("run_reprocessed", {
+      ...surfaceEvent(authResult),
+    });
+
+    return Response.json({
+      instrument_id: result.instrumentId,
+      run_id: result.runId,
+      files_queued: result.filesQueued,
+      files_failed: result.filesFailed,
+    });
   }
-
-  const { instrumentId, runId: runIdParam } = await params;
-  const denied = await enforceWatcherTokenInstrument(authResult, instrumentId);
-  if (denied) {
-    return denied;
-  }
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const result = await reprocessRun(instrumentId, runId);
-
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
-
-  trackEvent("run_reprocessed", {
-    ...surfaceEvent(authResult),
-  });
-
-  return Response.json({
-    instrument_id: result.instrumentId,
-    run_id: result.runId,
-    files_queued: result.filesQueued,
-    files_failed: result.filesFailed,
-  });
-}
+);

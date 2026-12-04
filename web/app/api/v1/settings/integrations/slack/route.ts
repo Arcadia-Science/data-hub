@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/api/auth";
 import { apiError, INTERNAL_ERROR } from "@/lib/api/errors";
 import { readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { IntegrationSecretsKeyError } from "@/lib/crypto/integration-secrets";
 import { lastUpdatedResponse } from "@/lib/integrations/last-updated";
 import {
@@ -24,16 +25,16 @@ function toResponse(config: SlackAppConfigForAdmin) {
   };
 }
 
-export async function GET() {
+export const GET = withApiRoute(async () => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
   }
 
   return Response.json(toResponse(await getSlackAppConfigForAdmin()));
-}
+});
 
-export async function PUT(request: NextRequest) {
+export const PUT = withApiRoute(async (request: NextRequest) => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
@@ -54,4 +55,4 @@ export async function PUT(request: NextRequest) {
     }
     throw err;
   }
-}
+});

@@ -8,10 +8,11 @@ import {
   NO_WATCHER_INFO,
 } from "@/lib/api/instrument-watchers";
 import { createInstrumentBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { db } from "@/lib/db";
 import { instruments } from "@/lib/db/schema";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorize(request, "instruments:read");
   if (authResult instanceof Response) {
     return authResult;
@@ -39,11 +40,11 @@ export async function GET(request: NextRequest) {
       };
     })
   );
-}
+});
 
 // PAT-only: the watcher CLI creates instruments. Session `*` would let
 // any member insert rows; edit/retire already requires admin in-browser.
-export async function POST(request: NextRequest) {
+export const POST = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorizeToken(request, "instruments:write");
   if (authResult instanceof Response) {
     return authResult;
@@ -89,4 +90,4 @@ export async function POST(request: NextRequest) {
     });
 
   return Response.json(created, { status: 201 });
-}
+});

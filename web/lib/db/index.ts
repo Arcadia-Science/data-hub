@@ -1,8 +1,10 @@
 import { attachDatabasePool } from "@vercel/functions";
 import { drizzle } from "drizzle-orm/node-postgres";
-import { Pool } from "pg";
+import type { Pool } from "pg";
+import { GuardedPool } from "./guarded-pool";
 // biome-ignore lint/performance/noNamespaceImport: drizzle expects the full schema module for relational query support
 import * as schema from "./schema";
+import { guardedTransaction } from "./transaction";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -29,7 +31,11 @@ if (!globalForDb.dbPool) {
   // transaction mode, so no session SET, LISTEN/NOTIFY, session advisory locks,
   // temp tables, or named prepared statements (xact locks and SET LOCAL are
   // fine). See docs/developer/first-time-deployment.md#connection-pooling.
-  const pool = new Pool({
+  //
+  // `GuardedPool` gives API requests a database time budget and tracks whether
+  // they wrote anything, so a request that fails because the database is
+  // unavailable can answer 503 (see `web/lib/db/request-context.ts`).
+  const pool = new GuardedPool({
     connectionString,
     // Keep idle connections short-lived: on Fluid the idle timer is frozen
     // while an instance is suspended, so a long-lived idle socket is exactly
@@ -53,8 +59,7 @@ if (!globalForDb.dbPool) {
     );
   });
   // pg-pool takes its own listener off a client while the client is checked
-  // out, and `db.transaction` holds one for the whole transaction without adding
-  // a listener. A socket that dies then would crash the instance the same way.
+  // out, so a socket that dies then would crash the instance the same way.
   // This listener only stops the crash: every query on that client fails, so
   // the request's own error handling reports it, and an idle client's error is
   // logged by the pool listener above.
@@ -69,6 +74,9 @@ if (!globalForDb.dbPool) {
 }
 
 export const db = drizzle(globalForDb.dbPool, { schema });
+// drizzle-orm 0.45 leaks the connection when `BEGIN` fails. Delete this line
+// and `./transaction.ts` once Drizzle is on 1.0.
+db.transaction = guardedTransaction(globalForDb.dbPool, db);
 
 // Either the pooled `db` or a transaction handle. Functions that accept this
 // can run standalone or enlist in a caller's `db.transaction(...)`.

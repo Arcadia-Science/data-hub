@@ -8,11 +8,12 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireSession } from "@/lib/api/auth";
 import { apiError, UNAUTHORIZED } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { getSlackAppCredentials } from "@/lib/slack/app-config";
 import { getSlackRedirectUri } from "@/lib/slack/oauth";
 import { generateState } from "@/lib/slack/state";
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -42,4 +43,4 @@ export async function GET(request: NextRequest) {
 
   const authorizeUrl = `https://slack.com/openid/connect/authorize?${params}`;
   return NextResponse.redirect(authorizeUrl);
-}
+});

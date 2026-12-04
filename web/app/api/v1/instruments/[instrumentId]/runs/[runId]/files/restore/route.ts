@@ -5,6 +5,7 @@ import { apiErrorFromResult } from "@/lib/api/errors";
 import { restoreRunFiles } from "@/lib/api/file-batch";
 import { linkedRestoreToWire, restoreResultToWire } from "@/lib/api/file-wire";
 import { fileActionBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { readRunIdParam } from "@/lib/api/run-id-param";
 import { enforceWatcherTokenInstrument } from "@/lib/api/watchers";
 
@@ -25,44 +26,49 @@ interface RouteContext {
 // doesn't exist.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "files:delete");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "files:delete");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
 
-  const { instrumentId, runId: runIdParam } = await params;
-  const denied = await enforceWatcherTokenInstrument(authResult, instrumentId);
-  if (denied) {
-    return denied;
-  }
-  const runId = readRunIdParam(request.headers, runIdParam);
+    const { instrumentId, runId: runIdParam } = await params;
+    const denied = await enforceWatcherTokenInstrument(
+      authResult,
+      instrumentId
+    );
+    if (denied) {
+      return denied;
+    }
+    const runId = readRunIdParam(request.headers, runIdParam);
 
-  const body = await readJsonBody(request, fileActionBody);
-  if (body instanceof Response) {
-    return body;
-  }
+    const body = await readJsonBody(request, fileActionBody);
+    if (body instanceof Response) {
+      return body;
+    }
 
-  const result = await restoreRunFiles({
-    instrumentId,
-    runId,
-    fileIds: body.file_ids,
-    includeLinked: body.include_linked ?? false,
-    actor: actorRefFromAuth(authResult),
-  });
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
+    const result = await restoreRunFiles({
+      instrumentId,
+      runId,
+      fileIds: body.file_ids,
+      includeLinked: body.include_linked ?? false,
+      actor: actorRefFromAuth(authResult),
+    });
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
 
-  return Response.json({
-    instrument_id: result.instrumentId,
-    run_id: result.runId,
-    results: result.results.map(restoreResultToWire),
-    linked: result.linked.map(linkedRestoreToWire),
-    counts: {
-      restored: result.counts.restored,
-      already_restored: result.counts.alreadyRestored,
-      failed: result.counts.failed,
-    },
-  });
-}
+    return Response.json({
+      instrument_id: result.instrumentId,
+      run_id: result.runId,
+      results: result.results.map(restoreResultToWire),
+      linked: result.linked.map(linkedRestoreToWire),
+      counts: {
+        restored: result.counts.restored,
+        already_restored: result.counts.alreadyRestored,
+        failed: result.counts.failed,
+      },
+    });
+  }
+);

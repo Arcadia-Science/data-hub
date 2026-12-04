@@ -14,6 +14,7 @@ import {
   updateNotebook,
 } from "@/lib/api/notebooks";
 import { readJsonBody, updateNotebookBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { refuseWatcherTokenAdmin } from "@/lib/api/watchers";
 import { blankToNull } from "@/lib/notebook-links/url";
 
@@ -27,20 +28,22 @@ interface RouteContext {
 // One notebook, deleted or not.
 // ---------------------------------------------------------------------------
 
-export async function GET(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "runs:read");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
+export const GET = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "runs:read");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
 
-  const { labNotebookId: notebookId } = await params;
-  const notebook = await getNotebook(notebookId);
-  if (!notebook) {
-    return apiError(404, NOT_FOUND, "Lab notebook not found");
-  }
+    const { labNotebookId: notebookId } = await params;
+    const notebook = await getNotebook(notebookId);
+    if (!notebook) {
+      return apiError(404, NOT_FOUND, "Lab notebook not found");
+    }
 
-  return Response.json(notebookToWire(notebook));
-}
+    return Response.json(notebookToWire(notebook));
+  }
+);
 
 // ---------------------------------------------------------------------------
 // PATCH /api/v1/lab-notebooks/:labNotebookId
@@ -51,50 +54,52 @@ export async function GET(request: NextRequest, { params }: RouteContext) {
 // on create). A deleted notebook can't change until it is restored (409).
 // ---------------------------------------------------------------------------
 
-export async function PATCH(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "lab-notebooks:write");
-  if (authResult instanceof Response) {
-    return authResult;
+export const PATCH = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "lab-notebooks:write");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    const refused = await refuseWatcherTokenAdmin(
+      authResult,
+      WATCHER_TOKEN_NOTEBOOK_REFUSAL
+    );
+    if (refused) {
+      return refused;
+    }
+
+    const payload = await readJsonBody(request, updateNotebookBody);
+    if (payload instanceof Response) {
+      return payload;
+    }
+
+    const ownerId = ownerFromBody(authResult, payload.owner_id);
+    if (ownerId instanceof Response) {
+      return ownerId;
+    }
+
+    const { labNotebookId: notebookId } = await params;
+    const result = await updateNotebook({
+      id: notebookId,
+      name: payload.name,
+      description:
+        payload.description === undefined
+          ? undefined
+          : blankToNull(payload.description ?? ""),
+      ownerId,
+      url: payload.url,
+      actor: actorRefFromAuth(authResult),
+    });
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
+
+    trackEvent("notebook_updated", surfaceEvent(authResult));
+
+    return Response.json(notebookToWire(result.value));
   }
-
-  const refused = await refuseWatcherTokenAdmin(
-    authResult,
-    WATCHER_TOKEN_NOTEBOOK_REFUSAL
-  );
-  if (refused) {
-    return refused;
-  }
-
-  const payload = await readJsonBody(request, updateNotebookBody);
-  if (payload instanceof Response) {
-    return payload;
-  }
-
-  const ownerId = ownerFromBody(authResult, payload.owner_id);
-  if (ownerId instanceof Response) {
-    return ownerId;
-  }
-
-  const { labNotebookId: notebookId } = await params;
-  const result = await updateNotebook({
-    id: notebookId,
-    name: payload.name,
-    description:
-      payload.description === undefined
-        ? undefined
-        : blankToNull(payload.description ?? ""),
-    ownerId,
-    url: payload.url,
-    actor: actorRefFromAuth(authResult),
-  });
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
-
-  trackEvent("notebook_updated", surfaceEvent(authResult));
-
-  return Response.json(notebookToWire(result.value));
-}
+);
 
 // ---------------------------------------------------------------------------
 // DELETE /api/v1/lab-notebooks/:labNotebookId
@@ -103,30 +108,32 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
 // brings them back. 409 when it is already deleted.
 // ---------------------------------------------------------------------------
 
-export async function DELETE(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "lab-notebooks:write");
-  if (authResult instanceof Response) {
-    return authResult;
+export const DELETE = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "lab-notebooks:write");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    const refused = await refuseWatcherTokenAdmin(
+      authResult,
+      WATCHER_TOKEN_NOTEBOOK_REFUSAL
+    );
+    if (refused) {
+      return refused;
+    }
+
+    const { labNotebookId: notebookId } = await params;
+    const result = await deleteNotebook({
+      id: notebookId,
+      actor: actorRefFromAuth(authResult),
+    });
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
+
+    trackEvent("notebook_deleted", surfaceEvent(authResult));
+
+    return Response.json(notebookToWire(result.value));
   }
-
-  const refused = await refuseWatcherTokenAdmin(
-    authResult,
-    WATCHER_TOKEN_NOTEBOOK_REFUSAL
-  );
-  if (refused) {
-    return refused;
-  }
-
-  const { labNotebookId: notebookId } = await params;
-  const result = await deleteNotebook({
-    id: notebookId,
-    actor: actorRefFromAuth(authResult),
-  });
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
-
-  trackEvent("notebook_deleted", surfaceEvent(authResult));
-
-  return Response.json(notebookToWire(result.value));
-}
+);

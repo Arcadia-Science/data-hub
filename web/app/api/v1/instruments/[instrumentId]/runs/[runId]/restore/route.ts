@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { surfaceEvent, trackEvent } from "@/lib/analytics/track";
 import { authorize } from "@/lib/api/auth";
 import { apiErrorFromResult } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { readRunIdParam } from "@/lib/api/run-id-param";
 import { restoreRun } from "@/lib/api/run-lifecycle";
 import { enforceWatcherTokenInstrument } from "@/lib/api/watchers";
@@ -19,33 +20,38 @@ interface RouteContext {
 // for a previously soft-deleted run.
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "runs:delete");
-  if (authResult instanceof Response) {
-    return authResult;
+export const POST = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "runs:delete");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
+
+    const { instrumentId, runId: runIdParam } = await params;
+    const denied = await enforceWatcherTokenInstrument(
+      authResult,
+      instrumentId
+    );
+    if (denied) {
+      return denied;
+    }
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const result = await restoreRun(instrumentId, runId);
+
+    if (!result.ok) {
+      return apiErrorFromResult(result);
+    }
+
+    trackEvent("run_restored", {
+      ...surfaceEvent(authResult),
+    });
+
+    return Response.json({
+      id: result.id,
+      instrument_id: result.instrumentId,
+      run_id: result.runId,
+      deleted_at: result.deletedAt,
+      already_applied: result.alreadyApplied,
+    });
   }
-
-  const { instrumentId, runId: runIdParam } = await params;
-  const denied = await enforceWatcherTokenInstrument(authResult, instrumentId);
-  if (denied) {
-    return denied;
-  }
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const result = await restoreRun(instrumentId, runId);
-
-  if (!result.ok) {
-    return apiErrorFromResult(result);
-  }
-
-  trackEvent("run_restored", {
-    ...surfaceEvent(authResult),
-  });
-
-  return Response.json({
-    id: result.id,
-    instrument_id: result.instrumentId,
-    run_id: result.runId,
-    deleted_at: result.deletedAt,
-    already_applied: result.alreadyApplied,
-  });
-}
+);
