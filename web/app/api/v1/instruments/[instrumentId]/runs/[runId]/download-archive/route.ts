@@ -8,6 +8,7 @@ import {
   getFilteredFileIds,
   lookupRunByNaturalKey,
 } from "@/lib/api/instrument-runs";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { prepareRunArchive } from "@/lib/api/run-archive";
 import { readRunIdParam } from "@/lib/api/run-id-param";
 import {
@@ -153,40 +154,42 @@ async function resolveFileIdsFilter(
 // the matching file ids server-side so the zip honors the filter across every
 // page (not just the rows currently on screen).
 // ---------------------------------------------------------------------------
-export async function GET(request: NextRequest, { params }: RouteContext) {
-  const authResult = await authorize(request, "files:read");
-  if (authResult instanceof Response) {
-    return authResult;
-  }
+export const GET = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await authorize(request, "files:read");
+    if (authResult instanceof Response) {
+      return authResult;
+    }
 
-  const { instrumentId, runId: runIdParam } = await params;
-  const runId = readRunIdParam(request.headers, runIdParam);
+    const { instrumentId, runId: runIdParam } = await params;
+    const runId = readRunIdParam(request.headers, runIdParam);
 
-  const result = await prepareRunArchive({
-    instrumentId,
-    runId,
-    fileIdsFilter: await resolveFileIdsFilter(request, instrumentId, runId),
-    actor: actorRefFromAuth(authResult),
-  });
-
-  if (!result.ok) {
-    const code = result.status === 503 ? INTERNAL_ERROR : NOT_FOUND;
-    return apiError(result.status, code, result.message);
-  }
-
-  const wantsJson = clientWantsJson(request);
-
-  if (result.status === "ready") {
-    trackEvent("archive_downloaded", {
-      ...surfaceEvent(authResult),
+    const result = await prepareRunArchive({
+      instrumentId,
+      runId,
+      fileIdsFilter: await resolveFileIdsFilter(request, instrumentId, runId),
+      actor: actorRefFromAuth(authResult),
     });
-    return wantsJson
-      ? readyJsonResponse(result.downloadUrl, result.sizeBytes)
-      : redirectResponse(result.downloadUrl);
-  }
 
-  return buildingJsonResponse(result.jobId);
-}
+    if (!result.ok) {
+      const code = result.status === 503 ? INTERNAL_ERROR : NOT_FOUND;
+      return apiError(result.status, code, result.message);
+    }
+
+    const wantsJson = clientWantsJson(request);
+
+    if (result.status === "ready") {
+      trackEvent("archive_downloaded", {
+        ...surfaceEvent(authResult),
+      });
+      return wantsJson
+        ? readyJsonResponse(result.downloadUrl, result.sizeBytes)
+        : redirectResponse(result.downloadUrl);
+    }
+
+    return buildingJsonResponse(result.jobId);
+  }
+);
 
 // JS callers send `Accept: application/json` so they can poll async
 // builds; direct browser navigation (e.g. a shared link) gets a 302.

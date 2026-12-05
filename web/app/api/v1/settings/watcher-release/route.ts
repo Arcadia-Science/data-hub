@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/lib/api/auth";
 import { apiError, VALIDATION_ERROR } from "@/lib/api/errors";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { VERSION_REGEX } from "@/lib/api/watcher-versions";
 import { db } from "@/lib/db";
 import { users, watcherReleaseConfig } from "@/lib/db/schema";
@@ -106,16 +107,16 @@ async function readCurrent(): Promise<WatcherReleaseResponse> {
   };
 }
 
-export async function GET() {
+export const GET = withApiRoute(async () => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
   }
 
   return Response.json(await readCurrent());
-}
+});
 
-export async function PUT(request: NextRequest) {
+export const PUT = withApiRoute(async (request: NextRequest) => {
   const authResult = await requireAdmin();
   if (authResult instanceof Response) {
     return authResult;
@@ -171,4 +172,4 @@ export async function PUT(request: NextRequest) {
     });
 
   return Response.json(await readCurrent());
-}
+});

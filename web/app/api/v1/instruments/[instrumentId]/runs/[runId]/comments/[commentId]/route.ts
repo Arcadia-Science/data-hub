@@ -15,6 +15,7 @@ import {
 } from "@/lib/api/errors";
 import { lookupRunByNaturalKey } from "@/lib/api/instrument-runs";
 import { commentBody, readJsonBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { commentToWire } from "@/lib/api/run-comment-wire";
 import {
   commentDeleterFor,
@@ -115,49 +116,51 @@ async function preflight(
 // comments without a separate audit table.
 // ---------------------------------------------------------------------------
 
-export async function PATCH(request: NextRequest, { params }: RouteContext) {
-  const pre = await preflight(request, params);
-  if (pre.kind === "error") {
-    return pre.response;
+export const PATCH = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const pre = await preflight(request, params);
+    if (pre.kind === "error") {
+      return pre.response;
+    }
+
+    // Enforced here so we can return a clean 403 with a useful message. The
+    // library function also enforces it in the SQL `where` clause as defense
+    // in depth.
+    if (!commentWrittenBy(pre.comment, pre.actor)) {
+      return apiError(
+        403,
+        FORBIDDEN,
+        "Only the comment author may edit this comment"
+      );
+    }
+
+    const payload = await readJsonBody(request, commentBody);
+    if (payload instanceof Response) {
+      return payload;
+    }
+
+    const validated = validateCommentBody(payload.body);
+    if (!validated.ok) {
+      return apiError(400, VALIDATION_ERROR, validated.message);
+    }
+
+    const updated = await updateComment({
+      commentId: pre.comment.id,
+      actor: pre.actor,
+      body: validated.body,
+    });
+
+    // Race condition: comment soft-deleted between the preflight lookup and
+    // the update. Treat as 404 — the row is logically gone.
+    if (!updated) {
+      return apiError(404, NOT_FOUND, `Comment '${pre.comment.id}' not found`);
+    }
+
+    trackEvent("comment_edited", pre.analytics);
+
+    return Response.json(commentToWire(updated));
   }
-
-  // Enforced here so we can return a clean 403 with a useful message. The
-  // library function also enforces it in the SQL `where` clause as defense
-  // in depth.
-  if (!commentWrittenBy(pre.comment, pre.actor)) {
-    return apiError(
-      403,
-      FORBIDDEN,
-      "Only the comment author may edit this comment"
-    );
-  }
-
-  const payload = await readJsonBody(request, commentBody);
-  if (payload instanceof Response) {
-    return payload;
-  }
-
-  const validated = validateCommentBody(payload.body);
-  if (!validated.ok) {
-    return apiError(400, VALIDATION_ERROR, validated.message);
-  }
-
-  const updated = await updateComment({
-    commentId: pre.comment.id,
-    actor: pre.actor,
-    body: validated.body,
-  });
-
-  // Race condition: comment soft-deleted between the preflight lookup and
-  // the update. Treat as 404 — the row is logically gone.
-  if (!updated) {
-    return apiError(404, NOT_FOUND, `Comment '${pre.comment.id}' not found`);
-  }
-
-  trackEvent("comment_edited", pre.analytics);
-
-  return Response.json(commentToWire(updated));
-}
+);
 
 // ---------------------------------------------------------------------------
 // DELETE /api/v1/.../comments/:commentId
@@ -169,24 +172,26 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
 // has been satisfied.
 // ---------------------------------------------------------------------------
 
-export async function DELETE(request: NextRequest, { params }: RouteContext) {
-  const pre = await preflight(request, params);
-  if (pre.kind === "error") {
-    return pre.response;
+export const DELETE = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const pre = await preflight(request, params);
+    if (pre.kind === "error") {
+      return pre.response;
+    }
+
+    const deleter = await commentDeleterFor(pre.comment, pre.actor);
+    if (!deleter) {
+      return apiError(
+        403,
+        FORBIDDEN,
+        "Only the comment author or an admin may delete this comment"
+      );
+    }
+
+    await softDeleteComment(pre.comment.id, deleter);
+
+    trackEvent("comment_deleted", pre.analytics);
+
+    return Response.json({ id: pre.comment.id, deleted: true });
   }
-
-  const deleter = await commentDeleterFor(pre.comment, pre.actor);
-  if (!deleter) {
-    return apiError(
-      403,
-      FORBIDDEN,
-      "Only the comment author or an admin may delete this comment"
-    );
-  }
-
-  await softDeleteComment(pre.comment.id, deleter);
-
-  trackEvent("comment_deleted", pre.analytics);
-
-  return Response.json({ id: pre.comment.id, deleted: true });
-}
+);

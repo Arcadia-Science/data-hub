@@ -5,6 +5,7 @@ import {
   trackEvent,
 } from "@/lib/analytics/track";
 import { authorize } from "@/lib/api/auth";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { globalSearch, type SearchScope } from "@/lib/api/search";
 
 // ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ function parseScope(raw: string | null): SearchScope {
     : "all";
 }
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorize(request, "runs:read");
   if (authResult instanceof Response) {
     return authResult;
@@ -56,4 +57,4 @@ export async function GET(request: NextRequest) {
   });
 
   return Response.json(result);
-}
+});

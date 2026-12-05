@@ -1,4 +1,5 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
+import { withDbRequestContext } from "@/lib/api/route-handler";
 import { authBaseURL } from "@/lib/auth";
 import { MCP_ADVERTISED_SCOPES } from "@/lib/mcp/advertised-scopes";
 import { trackMcpConnect, withMcpTracking } from "@/lib/mcp/analytics";
@@ -76,4 +77,9 @@ export function OPTIONS(): Response {
   return mcpCorsPreflight();
 }
 
-export { authHandler as GET, authHandler as POST };
+// Database work outside a tool call, such as checking the token, gets the same
+// time budget as `/api/v1`. Each tool call gets its own (see
+// `withMcpTracking`), which answers "busy" when the database is unavailable.
+const handle = withDbRequestContext(authHandler);
+
+export { handle as GET, handle as POST };

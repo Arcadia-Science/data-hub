@@ -6,6 +6,7 @@ import {
   getAttributionsByRunIds,
   lookupRunByNaturalKey,
 } from "@/lib/api/instrument-runs";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { claimRuns, unclaimRuns } from "@/lib/api/run-attributions";
 import { readRunIdParam } from "@/lib/api/run-id-param";
 
@@ -23,34 +24,36 @@ interface RouteContext {
 // it, and API tokens are not people.
 // ---------------------------------------------------------------------------
 
-export async function PUT(request: NextRequest, { params }: RouteContext) {
-  const authResult = await requireSession();
-  if (!authResult) {
-    return apiError(401, UNAUTHORIZED, "Authentication required");
-  }
+export const PUT = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await requireSession();
+    if (!authResult) {
+      return apiError(401, UNAUTHORIZED, "Authentication required");
+    }
 
-  const { instrumentId, runId: runIdParam } = await params;
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const run = await lookupRunByNaturalKey(instrumentId, runId);
-  if (!run) {
-    return apiError(
-      404,
-      NOT_FOUND,
-      `Run '${runId}' not found for instrument '${instrumentId}'`
+    const { instrumentId, runId: runIdParam } = await params;
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const run = await lookupRunByNaturalKey(instrumentId, runId);
+    if (!run) {
+      return apiError(
+        404,
+        NOT_FOUND,
+        `Run '${runId}' not found for instrument '${instrumentId}'`
+      );
+    }
+
+    await claimRuns([run.id], authResult.userId);
+    trackEvent("run_claimed", {
+      ...surfaceEvent(authResult),
+    });
+
+    const byRun = await getAttributionsByRunIds([run.id]);
+    return Response.json(
+      { attributions: byRun.get(run.id) ?? [] },
+      { status: 200 }
     );
   }
-
-  await claimRuns([run.id], authResult.userId);
-  trackEvent("run_claimed", {
-    ...surfaceEvent(authResult),
-  });
-
-  const byRun = await getAttributionsByRunIds([run.id]);
-  return Response.json(
-    { attributions: byRun.get(run.id) ?? [] },
-    { status: 200 }
-  );
-}
+);
 
 // ---------------------------------------------------------------------------
 // DELETE /api/v1/instruments/:instrumentId/runs/:runId/attributions/me
@@ -60,31 +63,33 @@ export async function PUT(request: NextRequest, { params }: RouteContext) {
 // "self only" — the query always uses session.user.id.
 // ---------------------------------------------------------------------------
 
-export async function DELETE(request: NextRequest, { params }: RouteContext) {
-  const authResult = await requireSession();
-  if (!authResult) {
-    return apiError(401, UNAUTHORIZED, "Authentication required");
-  }
+export const DELETE = withApiRoute(
+  async (request: NextRequest, { params }: RouteContext) => {
+    const authResult = await requireSession();
+    if (!authResult) {
+      return apiError(401, UNAUTHORIZED, "Authentication required");
+    }
 
-  const { instrumentId, runId: runIdParam } = await params;
-  const runId = readRunIdParam(request.headers, runIdParam);
-  const run = await lookupRunByNaturalKey(instrumentId, runId);
-  if (!run) {
-    return apiError(
-      404,
-      NOT_FOUND,
-      `Run '${runId}' not found for instrument '${instrumentId}'`
+    const { instrumentId, runId: runIdParam } = await params;
+    const runId = readRunIdParam(request.headers, runIdParam);
+    const run = await lookupRunByNaturalKey(instrumentId, runId);
+    if (!run) {
+      return apiError(
+        404,
+        NOT_FOUND,
+        `Run '${runId}' not found for instrument '${instrumentId}'`
+      );
+    }
+
+    await unclaimRuns([run.id], authResult.userId);
+    trackEvent("run_unclaimed", {
+      ...surfaceEvent(authResult),
+    });
+
+    const byRun = await getAttributionsByRunIds([run.id]);
+    return Response.json(
+      { attributions: byRun.get(run.id) ?? [] },
+      { status: 200 }
     );
   }
-
-  await unclaimRuns([run.id], authResult.userId);
-  trackEvent("run_unclaimed", {
-    ...surfaceEvent(authResult),
-  });
-
-  const byRun = await getAttributionsByRunIds([run.id]);
-  return Response.json(
-    { attributions: byRun.get(run.id) ?? [] },
-    { status: 200 }
-  );
-}
+);

@@ -8,6 +8,7 @@ import {
   type NotificationPreferencesDto,
   updatePreferences,
 } from "@/lib/api/notifications";
+import { withApiRoute } from "@/lib/api/route-handler";
 
 // Single source of truth mapping snake_case API keys to their camelCase DTO
 // counterparts. The schema, request parsing, and response serialization are
@@ -76,7 +77,7 @@ function toPreferencesPatch(
 // payload.
 // ---------------------------------------------------------------------------
 
-export async function GET() {
+export const GET = withApiRoute(async () => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -95,7 +96,7 @@ export async function GET() {
       enabled: s.enabled,
     })),
   });
-}
+});
 
 // ---------------------------------------------------------------------------
 // PUT /api/v1/settings/notifications
@@ -105,7 +106,7 @@ export async function GET() {
 // switch toggle can be written without re-sending the whole bag.
 // ---------------------------------------------------------------------------
 
-export async function PUT(request: NextRequest) {
+export const PUT = withApiRoute(async (request: NextRequest) => {
   const auth = await requireSession();
   if (!auth) {
     return apiError(401, UNAUTHORIZED, "Authentication required");
@@ -135,4 +136,4 @@ export async function PUT(request: NextRequest) {
   );
 
   return Response.json(serializePreferences(updated));
-}
+});

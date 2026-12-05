@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 import { authorize } from "@/lib/api/auth";
 import { buildRunListQuery } from "@/lib/api/instrument-runs";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { parseRunMetadataFilters } from "@/lib/api/run-metadata-filters";
 import {
   parseHasNotebookParam,
@@ -17,7 +18,7 @@ import {
 // Accepts an optional instrument_id query param to narrow results.
 // ---------------------------------------------------------------------------
 
-export async function GET(request: NextRequest) {
+export const GET = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorize(request, "runs:read");
   if (authResult instanceof Response) {
     return authResult;
@@ -51,4 +52,4 @@ export async function GET(request: NextRequest) {
   });
 
   return Response.json(result);
-}
+});

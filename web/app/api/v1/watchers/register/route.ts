@@ -8,12 +8,13 @@ import {
   VALIDATION_ERROR,
 } from "@/lib/api/errors";
 import { readJsonBody, registerWatcherBody } from "@/lib/api/openapi";
+import { withApiRoute } from "@/lib/api/route-handler";
 import { db } from "@/lib/db";
 import { instruments, watchers } from "@/lib/db/schema";
 
 // PAT-only: browser sessions carry `*` and would let any signed-in
 // member register a watcher and occupy the one-per-instrument slot.
-export async function POST(request: NextRequest) {
+export const POST = withApiRoute(async (request: NextRequest) => {
   const authResult = await authorizeToken(request, "watchers:report");
   if (authResult instanceof Response) {
     return authResult;
@@ -83,4 +84,4 @@ export async function POST(request: NextRequest) {
     .returning({ id: watchers.id });
 
   return Response.json({ watcher_id: created.id }, { status: 201 });
-}
+});

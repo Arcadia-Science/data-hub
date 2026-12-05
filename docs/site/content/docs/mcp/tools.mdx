@@ -8,6 +8,8 @@ contentType: Reference
 
 Every tool returns JSON in a single text content block. When a tool fails, it sets `isError: true` and returns a plain-text message. Each tool below lists its annotations (`readOnly`, `idempotent`, `destructive`) and the schema of its JSON response.
 
+When the database is busy and the tool saved nothing, the message is "The database is busy. Try again in 10 seconds." Wait that long, then call the tool again with the same arguments.
+
 Connecting needs the `read` scope. Every tool without a `readOnly` annotation also needs `write`. See [MCP overview](/docs/mcp) for sign-in and client setup.
 
 <McpToolCatalog />

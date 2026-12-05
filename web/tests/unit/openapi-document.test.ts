@@ -27,6 +27,23 @@ describe("OpenAPI document", () => {
     );
   });
 
+  it("documents the database-busy 503 with Retry-After on every database route", () => {
+    const document = buildOpenApiDocument();
+    const operations = Object.entries(document.paths ?? {})
+      .filter(([path]) => path !== "/openapi.json")
+      .flatMap(([, item]) =>
+        Object.values(item ?? {}).filter(
+          (op): op is { responses: Record<string, unknown> } =>
+            typeof op === "object" && op !== null && "responses" in op
+        )
+      );
+
+    expect(operations.length).toBeGreaterThan(50);
+    for (const operation of operations) {
+      expect(operation.responses).toHaveProperty("503.headers.Retry-After");
+    }
+  });
+
   it("documents restore and archive download with the route scopes", () => {
     const document = buildOpenApiDocument();
     const restore =

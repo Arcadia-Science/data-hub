@@ -139,8 +139,11 @@ The common codes are:
 - `FORBIDDEN` (403)
 - `NOT_FOUND` (404)
 - `CONFLICT` (409)
+- `SERVICE_UNAVAILABLE` (503)
 
 A missing scope returns `code: "FORBIDDEN"` with a message that names the scope.
+
+`SERVICE_UNAVAILABLE` means the database was busy and nothing was saved. The response has a `Retry-After` header with the number of seconds to wait, usually 10. Wait that long, then send the same request again. A request that fails after it may have saved something returns a 500 instead.
 
 Feedback routes have two more codes. `LINEAR_UNAVAILABLE` (502) means Data Hub couldn’t reach Linear, where reports are stored. `FEEDBACK_NOT_CONFIGURED` (503) means no admin has connected Linear yet; see [Set up integrations](/docs/integrations#linear).
 

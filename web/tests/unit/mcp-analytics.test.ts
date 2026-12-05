@@ -31,6 +31,13 @@ vi.mock("@/lib/mcp/client-name", async (importOriginal) => {
   };
 });
 
+import { DrizzleQueryError } from "drizzle-orm/errors";
+import { DATABASE_BUSY_MESSAGE } from "@/lib/api/errors";
+import { currentDbRequestContext } from "@/lib/db/request-context";
+import {
+  DatabaseUnavailableError,
+  markUnavailable,
+} from "@/lib/db/unavailable";
 import {
   trackArchiveDownload,
   trackDocsRead,
@@ -49,6 +56,15 @@ const authInfo: AuthInfo = {
 
 function httpCtx(info: AuthInfo | undefined = authInfo) {
   return { http: { authInfo: info } };
+}
+
+// A reset connection, marked the way the query guard marks it.
+function connectionReset() {
+  const error = Object.assign(new Error("read ECONNRESET"), {
+    code: "ECONNRESET",
+  });
+  markUnavailable(error);
+  return error;
 }
 
 function trackedServer() {
@@ -138,6 +154,88 @@ describe("withMcpTracking", () => {
       outcome: "exception",
       duration_bucket: "over_30s",
     });
+  });
+
+  it("answers busy when the database is unavailable and nothing was stored", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const server = trackedServer();
+    const tool = server.registerTool(
+      "get_run",
+      { inputSchema: z.object({}) },
+      () => {
+        throw new DrizzleQueryError("select secret", ["p"], connectionReset());
+      }
+    );
+
+    await expect(tool.executor({}, httpCtx() as never)).resolves.toEqual({
+      content: [{ type: "text", text: DATABASE_BUSY_MESSAGE }],
+      isError: true,
+    });
+    await expect(lastProps()).resolves.toMatchObject({
+      tool: "get_run",
+      outcome: "tool_error",
+    });
+    expect(consoleError).toHaveBeenCalledWith(
+      "[db] database unavailable, answered busy to get_run: read ECONNRESET (ECONNRESET)"
+    );
+  });
+
+  it("rethrows an unavailable database error after the tool wrote something", async () => {
+    const server = trackedServer();
+    const failure = new DatabaseUnavailableError("budget ran out");
+    const tool = server.registerTool(
+      "claim_run",
+      { inputSchema: z.object({}) },
+      () => {
+        const ctx = currentDbRequestContext();
+        if (ctx) {
+          ctx.wrote = true;
+        }
+        throw failure;
+      }
+    );
+
+    await expect(tool.executor({}, httpCtx() as never)).rejects.toBe(failure);
+    await expect(lastProps()).resolves.toMatchObject({ outcome: "exception" });
+  });
+
+  it("rethrows a database error that isn't about availability", async () => {
+    const server = trackedServer();
+    const failure = new DrizzleQueryError(
+      "select 1",
+      [],
+      Object.assign(new Error("syntax error"), {
+        code: "42601",
+        severity: "ERROR",
+      })
+    );
+    const tool = server.registerTool(
+      "get_run",
+      { inputSchema: z.object({}) },
+      () => {
+        throw failure;
+      }
+    );
+
+    await expect(tool.executor({}, httpCtx() as never)).rejects.toBe(failure);
+  });
+
+  it("gives each tool call its own database context", async () => {
+    const seen: unknown[] = [];
+    const server = trackedServer();
+    const tool = server.registerTool("get_me", { description: "who" }, () => {
+      seen.push(currentDbRequestContext());
+      return Promise.resolve({
+        content: [{ type: "text" as const, text: "ok" }],
+      });
+    });
+    await tool.executor({}, httpCtx() as never);
+    await tool.executor({}, httpCtx() as never);
+
+    expect(seen[0]).toBeDefined();
+    expect(seen[0]).not.toBe(seen[1]);
   });
 
   it("buckets a multi-second call", async () => {
