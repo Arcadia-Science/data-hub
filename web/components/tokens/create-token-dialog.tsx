@@ -157,7 +157,7 @@ function CreateTokenForm({
   const [customOpen, setCustomOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const groups = useMemo(groupScopesByResource, []);
+  const groups = useMemo(() => groupScopesByResource(), []);
 
   // Which preset (if any) the current selection matches. Derived during
   // render so preset highlighting can't drift out of sync with the boxes.

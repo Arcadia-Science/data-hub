@@ -10,6 +10,20 @@ const nextConfig = {
   // `next dev` writes its managed block back into that file.
   agentRules: false,
 
+  // React Compiler memoizes client components and hooks at build time. It runs
+  // through `babel-plugin-react-compiler`, the stable implementation. The Rust
+  // port (`experimental.turbopackRustReactCompiler`) builds faster but is still
+  // experimental. When the compiler finds code that breaks the Rules of React,
+  // or code it can't handle yet, it leaves that component uncompiled.
+  reactCompiler: {
+    environment: {
+      // The default can differ between compiler versions, so it's spelled out.
+      // `true` keeps every value from a `useMemo` or `useCallback` as stable
+      // as it is today, so effects that depend on those values fire as often.
+      enablePreserveExistingMemoizationGuarantees: true,
+    },
+  },
+
   // The MCP server moved from `/api/v1/mcp` to `/mcp/v1`. MCP client configs
   // (Claude Desktop, Cursor, …) live on end users' machines and can't be
   // migrated for them, so the old paths keep working. 308 preserves the POST
