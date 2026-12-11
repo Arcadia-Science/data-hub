@@ -506,7 +506,6 @@ describe("MCP OAuth authorization-code flow", () => {
         "restore_files",
         { instrumentId, runId: "does-not-matter", fileIds: [1] },
       ],
-      ["dismiss_file", { fileId: 1 }],
     ] as const) {
       const res = await api("/mcp/v1", {
         method: "POST",

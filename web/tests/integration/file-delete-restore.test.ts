@@ -1886,18 +1886,25 @@ describe("Deleting and restoring files", () => {
       };
     }
 
-    it("dismiss_file deletes an uploaded file, and the run's file list no longer shows it", async () => {
+    it("delete_files deletes an uploaded file, and the run's file list no longer shows it", async () => {
       const run = await seedRun();
       const kept = await seedRaw(run, "kept.tif");
       const gone = await seedRaw(run, "gone.tif");
 
-      const deleted = await callTool("dismiss_file", { fileId: gone.id });
-      expect(deleted.isError).toBeFalsy();
-      expect(JSON.parse(deleted.text)).toMatchObject({
-        id: gone.id,
-        filename: "gone.tif",
-        alreadyApplied: false,
+      const deleted = await callTool("delete_files", {
+        instrumentId,
+        runId: run.runId,
+        fileIds: [gone.id],
       });
+      expect(deleted.isError).toBeFalsy();
+      expect(JSON.parse(deleted.text).results).toEqual([
+        expect.objectContaining({
+          ok: true,
+          id: gone.id,
+          filename: "gone.tif",
+          alreadyApplied: false,
+        }),
+      ]);
       const row = await readFile(gone.id);
       expect(row.deletedAt).not.toBeNull();
       expect(row.deletedBy).toBe(personId);
@@ -1926,20 +1933,6 @@ describe("Deleting and restoring files", () => {
       });
       expect(link.isError).toBeFalsy();
       expect(JSON.parse(link.text).downloadUrl).toContain(gone.s3Key);
-    });
-
-    it("dismiss_file says why a file that is processing can't be deleted", async () => {
-      const run = await seedRun();
-      const busy = await seedRaw(run, "busy.tif", {
-        status: "processing",
-        processingStartedAt: new Date(),
-      });
-
-      const refused = await callTool("dismiss_file", { fileId: busy.id });
-
-      expect(refused.isError).toBe(true);
-      expect(refused.text).toContain("Wait for processing to finish");
-      expect((await readFile(busy.id)).deletedAt).toBeNull();
     });
   });
 

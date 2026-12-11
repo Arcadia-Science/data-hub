@@ -1,7 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { deleteRunFiles, restoreRunFiles } from "@/lib/api/file-batch";
 import { loadTokenRefs, tokenRefFor } from "@/lib/api/file-deleters";
-import { deleteFiles } from "@/lib/api/file-deletion";
 import { reprocessFile } from "@/lib/api/file-reprocessing";
 import { fileFailureToWire } from "@/lib/api/file-wire";
 import { getFileById, lookupFileForDownload } from "@/lib/api/files";
@@ -23,7 +22,6 @@ import {
 import { contentTypeForDownload } from "@/lib/s3-local-mirror";
 import {
   deleteFilesTool,
-  dismissFileTool,
   getFileDownloadUrlTool,
   getFileTool,
   getRunArchiveTool,
@@ -243,36 +241,6 @@ export function registerFileTools(server: McpServer) {
           relation: file.relation,
         })),
         counts: result.counts,
-      });
-    }
-  );
-
-  // Deprecated: the same delete as `delete_files`, for one file by its ID and
-  // with no linked files, which is all this tool ever did. Kept until
-  // assistants have moved to `delete_files`.
-  server.registerTool(
-    dismissFileTool.name,
-    toolRegistrationConfig(dismissFileTool),
-    async ({ fileId }, ctx) => {
-      const authInfo = ctx.http?.authInfo;
-      const writeError = requireMcpWrite(authInfo);
-      if (writeError) {
-        return writeError;
-      }
-      const { results } = await deleteFiles(
-        [fileId],
-        actorOf(getMcpUserId(authInfo)),
-        { includeLinked: false }
-      );
-      const result = results[0];
-      if (!result?.ok) {
-        return errorResult(result?.message ?? `File '${fileId}' not found.`);
-      }
-      return structuredResult({
-        id: result.id,
-        filename: result.filename,
-        deletedAt: result.deletedAt,
-        alreadyApplied: result.alreadyApplied,
       });
     }
   );
