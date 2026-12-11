@@ -33,16 +33,19 @@ export function Highlight({
 
   // Split into segments and drop the empty strings the regex emits between
   // adjacent matches. A cumulative character offset gives every segment a
-  // stable, unique key without relying on the array index.
+  // stable, unique key without relying on the array index. It's a loop, not
+  // `.map`, because React Compiler skips a component whose callback reassigns
+  // a variable declared in the component.
+  const segments: { value: string; start: number }[] = [];
   let offset = 0;
-  const segments = text
-    .split(new RegExp(`(${escapeRegExp(trimmed)})`, "gi"))
-    .map((value) => {
-      const start = offset;
-      offset += value.length;
-      return { value, start };
-    })
-    .filter((segment) => segment.value !== "");
+  for (const value of text.split(
+    new RegExp(`(${escapeRegExp(trimmed)})`, "gi")
+  )) {
+    if (value !== "") {
+      segments.push({ value, start: offset });
+    }
+    offset += value.length;
+  }
 
   return (
     <>
