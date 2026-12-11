@@ -103,9 +103,14 @@ export const SHOTS: Shot[] = [
     ready: (page) => waitFor(page, "Instrument runs"),
     steps: async ({ page }) => {
       await page.keyboard.press("Control+k");
-      const input = page.getByPlaceholder(/Search or paste a notebook link/);
+      const input = page.getByPlaceholder(
+        /Search or paste a lab notebook link/
+      );
       await input.fill("colony");
-      await waitFor(page, /results for "colony"/);
+      await page
+        .getByRole("option", { name: /colony/i })
+        .first()
+        .waitFor();
     },
   },
   {
