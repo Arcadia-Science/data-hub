@@ -145,8 +145,6 @@ Reconnect Data Hub in your client, or start a new session, so the client fetches
 
 The fields match the REST API’s, in camelCase; see [Instruments and their watcher](/docs/api#instrument-connection). MCP signs you in with OAuth, not with a token that has chosen scopes. So `watcher` always includes where the watcher runs, as `list_watchers` and `get_watcher` do.
 
-Instrument results from `global_search` still return `watcherStatus` and `lastWatcherHeartbeatAt`, but they’re deprecated and leave on Monday, January 4, 2027. Read `connection`, and the instrument’s `watcher`, instead. The [tools catalog](/docs/mcp/tools) marks them.
-
 ## Machine-readable catalog
 
 <Audience>Developers and integrators</Audience>

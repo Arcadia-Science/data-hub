@@ -3,7 +3,7 @@ import {
   instrumentStatusSchema,
   isoDateTime,
 } from "@/lib/api/openapi/schemas/common";
-import { deprecated, instrumentConnectionSchema } from "./instruments.output";
+import { instrumentConnectionSchema } from "./instruments.output";
 
 /** Success shape for `get_me` — matches `AuthenticatedUser` from `getUserById`. */
 export const getMeOutputSchema = z.object({
@@ -59,20 +59,6 @@ const searchInstrumentResultSchema = z.object({
   displayName: z.string(),
   status: instrumentStatusSchema,
   connection: instrumentConnectionSchema,
-  watcherStatus: z
-    .enum(["online", "offline", "no_watcher", "deregistered"])
-    .meta(
-      deprecated(
-        "Removed on January 4, 2027. Use `connection.state`, or `connection.reason`."
-      )
-    ),
-  lastWatcherHeartbeatAt: isoDateTime
-    .nullable()
-    .meta(
-      deprecated(
-        "Removed on January 4, 2027. Get the instrument for its `watcher.lastHeartbeatAt`."
-      )
-    ),
   runCount: z.number().int(),
   matchReason: z.enum(["name", "pattern"]),
   matchedPattern: z.string().nullable(),

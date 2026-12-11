@@ -366,11 +366,6 @@
               },
               "run_count": {
                 "type": "integer"
-              },
-              "watcher_count": {
-                "type": "integer",
-                "deprecated": true,
-                "description": "Deprecated. Removed on January 4, 2027. An instrument has at most one watcher: use `watcher`, which is null when it has none."
               }
             },
             "required": [
