@@ -209,32 +209,6 @@ export function instrumentBadgeState(
   return connection.state;
 }
 
-/**
- * The status of an instrument's watchers as screens showed it before an
- * instrument had one watcher: online, offline, or a name for having none.
- * Restarting and Connecting read as offline there.
- */
-export type LegacyWatcherStatus =
-  | "online"
-  | "offline"
-  | "no_watcher"
-  | "deregistered";
-
-export function toLegacyWatcherStatus(
-  connection: Connection
-): LegacyWatcherStatus {
-  if (connection.state === "online") {
-    return "online";
-  }
-  if (connection.reason === "no_watcher") {
-    return "no_watcher";
-  }
-  if (connection.reason === "deregistered") {
-    return "deregistered";
-  }
-  return "offline";
-}
-
 type RevisionStatus = "pending" | "applied" | "rejected" | "superseded";
 
 /**

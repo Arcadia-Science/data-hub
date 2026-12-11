@@ -251,8 +251,8 @@ describe("MCP Server (HTTP)", () => {
 
   // The watcher, connection and past watcher count come from one reader, so the
   // web app's server function, the REST API and the MCP tools return the same
-  // answer for the same instrument. The tools return none of the older count
-  // fields, and REST `watcher_count` stays until January 4, 2027.
+  // answer for the same instrument. None of them returns the older count
+  // fields.
   it("get_instrument and list_instruments agree with REST and the web app on the watcher", async () => {
     const db = getTestDb();
     const agreeId = "mcp-agree-instrument";
@@ -377,7 +377,7 @@ describe("MCP Server (HTTP)", () => {
         expect(row, field).not.toHaveProperty(field);
       }
     }
-    expect(rest.watcher_count).toBe(1);
+    expect(rest).not.toHaveProperty("watcher_count");
   });
 
   // ---- Docs tools (end-to-end) ---------------------------------------------

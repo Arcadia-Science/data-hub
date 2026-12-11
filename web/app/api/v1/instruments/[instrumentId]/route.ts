@@ -66,9 +66,6 @@ export const GET = withApiRoute(
       watcher: instrumentWatcherToRest(info.watcher, authResult),
       connection: info.connection,
       past_watcher_count: info.pastWatcherCount,
-      // Deprecated: an instrument has at most one watcher. Watchers before 1.4.8
-      // read it when they start, so it stays until January 4, 2027.
-      watcher_count: info.watcher ? 1 : 0,
     });
   }
 );

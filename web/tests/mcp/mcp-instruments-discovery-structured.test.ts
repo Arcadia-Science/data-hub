@@ -1,7 +1,6 @@
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 import {
   getMeOutputSchema,
   getSystemStatusOutputSchema,
@@ -338,8 +337,6 @@ describe("instruments + discovery structuredContent", () => {
       displayName: "Test Plate Reader",
       status: "active",
       connection: { state: "offline", reason: "folder_missing" },
-      watcherStatus: "offline",
-      lastWatcherHeartbeatAt: "2025-01-01T00:00:00.000Z",
       runCount: 3,
       matchReason: "name",
       matchedPattern: null,
@@ -499,27 +496,18 @@ describe("instruments + discovery structuredContent", () => {
     expect(fields).toHaveProperty("connection");
   });
 
-  it("global_search keeps watcherStatus and lastWatcherHeartbeatAt, marked with their removal date", () => {
-    const json = z.toJSONSchema(globalSearchOutputSchema) as unknown as {
+  it("global_search instrument results have no watcherStatus or lastWatcherHeartbeatAt", async () => {
+    const { tools } = await client.listTools();
+    const schema = tools.find((t) => t.name === "global_search")
+      ?.outputSchema as {
       properties: {
-        instruments: {
-          items: {
-            properties: Record<
-              string,
-              { deprecated?: boolean; description?: string }
-            >;
-          };
-        };
+        instruments: { items: { properties: Record<string, unknown> } };
       };
     };
-    const fields = json.properties.instruments.items.properties;
-    for (const field of ["watcherStatus", "lastWatcherHeartbeatAt"]) {
-      expect(fields[field]?.deprecated, field).toBe(true);
-      expect(fields[field]?.description, field).toMatch(
-        /^Deprecated\. Removed on January 4, 2027\. /
-      );
-    }
-    expect(fields.connection?.deprecated).toBeUndefined();
+    const fields = schema.properties.instruments.items.properties;
+    expect(fields).not.toHaveProperty("watcherStatus");
+    expect(fields).not.toHaveProperty("lastWatcherHeartbeatAt");
+    expect(fields).toHaveProperty("connection");
   });
 
   it("get_me errors without auth (no structuredContent)", async () => {
