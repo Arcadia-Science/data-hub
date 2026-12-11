@@ -106,7 +106,8 @@ export interface SearchInstrumentResult {
   displayName: string;
   id: string;
   /**
-   * @deprecated Get the instrument for its `watcher.lastHeartbeatAt`.
+   * @deprecated Removed on January 4, 2027. Get the instrument for its
+   * `watcher.lastHeartbeatAt`.
    */
   lastWatcherHeartbeatAt: string | null;
   // Set only when `matchReason` is "pattern" — the configured pattern that
@@ -119,7 +120,8 @@ export interface SearchInstrumentResult {
   /**
    * `deregistered` (active instrument, only watcher deregistered) is distinct
    * from `no_watcher`. Only meaningful when `status` is `active`.
-   * @deprecated Use `connection.state`, or `connection.reason`.
+   * @deprecated Removed on January 4, 2027. Use `connection.state`, or
+   * `connection.reason`.
    */
   watcherStatus: LegacyWatcherStatus;
 }
@@ -382,7 +384,7 @@ async function searchInstruments(
       const nameHit =
         row.displayName.toLowerCase().includes(needle) ||
         row.id.toLowerCase().includes(needle);
-      const matchedPattern = row.filePatterns.find((p) =>
+      const matchedPattern = (row.watcher?.filePatterns ?? []).find((p) =>
         p.toLowerCase().includes(needle)
       );
       if (!(nameHit || matchedPattern)) {

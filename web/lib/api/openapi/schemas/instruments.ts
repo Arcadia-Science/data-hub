@@ -143,7 +143,7 @@ export const instrumentDetail = instrumentListItem
     watcher_count: z.number().int().optional().openapi({
       deprecated: true,
       description:
-        "Deprecated. An instrument has at most one watcher: use `watcher`, which is null when it has none.",
+        "Deprecated. Removed on January 4, 2027. An instrument has at most one watcher: use `watcher`, which is null when it has none.",
     }),
   })
   .openapi("InstrumentDetail");

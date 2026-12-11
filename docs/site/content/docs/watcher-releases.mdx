@@ -108,6 +108,10 @@ The newer version stays on PyPI, but Data Hub no longer offers it.
 
 Some Data Hub features need a minimum watcher version. To turn a feature on for every PC, set **Latest version** to at least the version that adds it.
 
+### 1.4.8 [#v1-4-8]
+
+- The watcher starts without reading `watcher_count` from Data Hub. Data Hub removes that field from `GET /instruments/:id` on January 4, 2027, so a watcher before 1.4.8 can’t start after that date. Set **Latest version** to 1.4.8 or later before then
+
 ### 1.4.7 [#v1-4-7]
 
 - A large file that is uploading in parts when its run is deleted on Data Hub no longer counts as a failed upload. The watcher records one event for the run, as it does for the run’s other files

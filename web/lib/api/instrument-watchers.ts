@@ -39,19 +39,8 @@ const hostKeySql = sql<
   string | null
 >`lower(nullif(trim(${watchers.hostname}), ''))`;
 
-/** The most recently deregistered watcher of an instrument. */
-export interface PastWatcherRef {
-  hostname: string | null;
-  id: string;
-}
-
 export interface InstrumentWatcherInfo {
   connection: Connection;
-  /**
-   * The most recently deregistered watcher, or null when there is none. A
-   * retired instrument's links use it when no watcher is active.
-   */
-  mostRecentPastWatcher: PastWatcherRef | null;
   /** How many deregistered watchers the instrument has had. */
   pastWatcherCount: number;
   /** The active watcher, or null when the instrument has none. */
@@ -62,7 +51,6 @@ export interface InstrumentWatcherInfo {
 export const NO_WATCHER_INFO: InstrumentWatcherInfo = {
   watcher: null,
   pastWatcherCount: 0,
-  mostRecentPastWatcher: null,
   connection: { state: "offline", reason: "no_watcher" },
 };
 
@@ -112,10 +100,6 @@ export async function getInstrumentWatcherInfo(
       .select({
         instrumentId: watchers.instrumentId,
         count: sql<number>`cast(count(*) as int)`,
-        latestId: sql<string>`(array_agg(${watchers.id} order by ${watchers.deletedAt} desc))[1]`,
-        latestHostname: sql<
-          string | null
-        >`(array_agg(${watchers.hostname} order by ${watchers.deletedAt} desc))[1]`,
       })
       .from(watchers)
       .where(
@@ -163,9 +147,6 @@ export async function getInstrumentWatcherInfo(
   for (const instrumentId of instrumentIds) {
     const past = pastByInstrument.get(instrumentId);
     const pastWatcherCount = past?.count ?? 0;
-    const mostRecentPastWatcher: PastWatcherRef | null = past
-      ? { id: past.latestId, hostname: past.latestHostname }
-      : null;
 
     const row = activeByInstrument.get(instrumentId);
     let watcher: InstrumentWatcher | null = null;
@@ -203,7 +184,6 @@ export async function getInstrumentWatcherInfo(
     result.set(instrumentId, {
       watcher,
       pastWatcherCount,
-      mostRecentPastWatcher,
       connection: computeConnection(watcher, pastWatcherCount),
     });
   }
