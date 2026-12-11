@@ -35,7 +35,9 @@ export const DELETE = withApiRoute(
       return denied;
     }
 
-    const file = await loadMultipartFile(fileId);
+    // A watcher whose run was deleted mid-upload cancels the upload it started,
+    // so the parts do not stay in S3 until the bucket's lifecycle rule runs.
+    const file = await loadMultipartFile(fileId, { allowDeletedRun: true });
     if (file instanceof Response) {
       return file;
     }

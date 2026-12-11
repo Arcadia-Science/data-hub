@@ -139,6 +139,8 @@ A run report or an upload request that fails with `409 Conflict` and a message t
 
 Watcher 1.4.3 and later record one event for the run, a `run_report_failed` event or an `upload_failed` event, whichever the watcher meets first, and stop reporting the run and uploading its files until the watcher restarts. A restart tries once more, and records one more event if the run is still deleted. After you restore the run, restart the watcher to send its files. A file that someone requests with **Upload** on the run page doesn’t wait for the restart: the watcher asks Data Hub for each requested file, and once Data Hub accepts one, the watcher reports and uploads the run’s new files again.
 
+A large file may be uploading in parts when the run is deleted. Every watcher cancels that unfinished upload. Watcher 1.4.7 and later then record the one event for the run, not an upload failure for the file.
+
 Earlier watchers record one event for each file, and do it again each time they start. After you restore the run, they send its files when another file of the run finishes or the watcher restarts.
 
 To stop the errors without restoring the run, move the run’s files out of the watch folder.

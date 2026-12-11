@@ -8587,7 +8587,7 @@
       "post": {
         "operationId": "signMultipartPartUrls",
         "summary": "Sign URLs for multipart upload parts",
-        "description": "Requires scope `runs:upload`. PAT only. Returns a few presigned UploadPart URLs. Fetch the next batch when these expire. A token that registered a watcher may act only on instruments whose active watcher it registered, and gets 403 for any other.",
+        "description": "Requires scope `runs:upload`. PAT only. Returns a few presigned UploadPart URLs. Fetch the next batch when these expire. Returns `409` (`details.reason: run_deleted`) when the file's run was deleted. A token that registered a watcher may act only on instruments whose active watcher it registered, and gets 403 for any other.",
         "tags": [
           "Files"
         ],
@@ -8749,7 +8749,7 @@
       "post": {
         "operationId": "completeMultipartUpload",
         "summary": "Finish a multipart upload",
-        "description": "Requires scope `runs:upload`. PAT only. Sends the part list and the whole-file CRC64NVME checksum to S3, then marks the file uploaded. A token that registered a watcher may act only on instruments whose active watcher it registered, and gets 403 for any other.",
+        "description": "Requires scope `runs:upload`. PAT only. Sends the part list and the whole-file CRC64NVME checksum to S3, then marks the file uploaded. Returns `409` (`details.reason: run_deleted`) when the file's run was deleted. A token that registered a watcher may act only on instruments whose active watcher it registered, and gets 403 for any other.",
         "tags": [
           "Files"
         ],
@@ -8917,7 +8917,7 @@
       "delete": {
         "operationId": "abortMultipartUpload",
         "summary": "Cancel a multipart upload",
-        "description": "Requires scope `runs:upload`. PAT only. Cancels the in-progress S3 upload and clears it from the file. A token that registered a watcher may act only on instruments whose active watcher it registered, and gets 403 for any other.",
+        "description": "Requires scope `runs:upload`. PAT only. Cancels the in-progress S3 upload and clears it from the file. Also works when the file's run was deleted, so an upload started before the run was deleted can still be cancelled. A token that registered a watcher may act only on instruments whose active watcher it registered, and gets 403 for any other.",
         "tags": [
           "Files"
         ],
