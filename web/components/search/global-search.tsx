@@ -1,7 +1,13 @@
 "use client";
 
 import { Command as CommandPrimitive } from "cmdk";
-import { Clock, ExternalLink, SearchIcon, SearchX } from "lucide-react";
+import {
+  Clock,
+  ExternalLink,
+  Loader2,
+  SearchIcon,
+  SearchX,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -38,7 +44,7 @@ import type {
 import { runCommentHref } from "@/lib/comment-hash";
 import { applySamePageCommentHash } from "@/lib/comment-hash-nav";
 import { isPlainLeftClick } from "@/lib/plain-click";
-import { MIN_QUERY_LENGTH } from "@/lib/search-constants";
+import { ALL_TAB_PER_GROUP, MIN_QUERY_LENGTH } from "@/lib/search-constants";
 import { cn } from "@/lib/utils";
 
 const DEBOUNCE_MS = 200;
@@ -125,7 +131,7 @@ function ResultItem({
       value={value}
     >
       <a
-        className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5"
+        className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-2"
         href={href}
         onClick={(event) => {
           if (isPlainLeftClick(event)) {
@@ -187,6 +193,36 @@ function NotebookPageLink({
         <ExternalLink aria-hidden="true" className="size-3.5" />
       </a>
     </Button>
+  );
+}
+
+// A group's heading, with "See all" on the All tab when the group may have
+// more results than it shows. cmdk hides headings from screen readers, and
+// the scope tabs above do the same job from the keyboard, so the button is
+// for the mouse and never takes focus from the search box.
+function GroupHeading({
+  title,
+  onSeeAll,
+}: {
+  title: string;
+  onSeeAll?: () => void;
+}) {
+  if (!onSeeAll) {
+    return title;
+  }
+  return (
+    <span className="flex items-center justify-between">
+      {title}
+      <button
+        className="text-foreground/70 transition-colors hover:text-foreground"
+        onClick={onSeeAll}
+        onMouseDown={(event) => event.preventDefault()}
+        tabIndex={-1}
+        type="button"
+      >
+        See all
+      </button>
+    </span>
   );
 }
 
@@ -290,6 +326,19 @@ export function GlobalSearch({
   const showRecent = !isSearchable;
   const hasResults = result.counts.total > 0;
 
+  // On the All tab, a group that fills its few slots may have more, so its
+  // heading offers to open the group's own tab.
+  const heading = (title: string, group: Exclude<SearchScope, "all">) => (
+    <GroupHeading
+      onSeeAll={
+        scope === "all" && result[group].length >= ALL_TAB_PER_GROUP
+          ? () => setScope(group)
+          : undefined
+      }
+      title={title}
+    />
+  );
+
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent
@@ -309,7 +358,17 @@ export function GlobalSearch({
           shouldFilter={false}
         >
           <div className="flex items-center gap-2 border-b px-4">
-            <SearchIcon className="size-5 shrink-0 text-muted-foreground" />
+            {loading ? (
+              <Loader2
+                aria-hidden="true"
+                className="size-5 shrink-0 animate-spin text-muted-foreground"
+              />
+            ) : (
+              <SearchIcon
+                aria-hidden="true"
+                className="size-5 shrink-0 text-muted-foreground"
+              />
+            )}
             {/* Radix Dialog moves focus to the first focusable element (this
                 input) on open, so no explicit autoFocus is needed. */}
             <CommandPrimitive.Input
@@ -339,20 +398,18 @@ export function GlobalSearch({
             ))}
           </div>
 
-          {isSearchable ? (
-            <div
-              aria-live="polite"
-              className="px-4 pt-3 pb-1 text-muted-foreground text-xs"
-            >
-              {loading
-                ? "Searching…"
-                : `${result.counts.total} ${
-                    result.counts.total === 1 ? "result" : "results"
-                  } for "${trimmed}"`}
-            </div>
-          ) : null}
+          {/* Screen readers hear how a search went. The results show it to
+              everyone else. */}
+          <div aria-live="polite" className="sr-only">
+            {isSearchable && loading ? "Searching…" : null}
+            {isSearchable && !loading
+              ? `${result.counts.total} ${
+                  result.counts.total === 1 ? "result" : "results"
+                } for "${trimmed}"`
+              : null}
+          </div>
 
-          <CommandList className="max-h-[420px] min-w-0 px-2 pb-2">
+          <CommandList className="max-h-[456px] min-w-0 px-2 pt-1 pb-2">
             {showRecent ? (
               <RecentSearches
                 onSelect={(value) => setQuery(value)}
@@ -367,7 +424,7 @@ export function GlobalSearch({
             {isSearchable && hasResults ? (
               <>
                 {result.runs.length > 0 ? (
-                  <CommandGroup heading="Runs">
+                  <CommandGroup heading={heading("Runs", "runs")}>
                     {result.runs.map((run) => (
                       <ResultItem
                         href={runHref(run)}
@@ -383,7 +440,9 @@ export function GlobalSearch({
                 ) : null}
 
                 {result.lab_notebooks.length > 0 ? (
-                  <CommandGroup heading="Lab Notebooks">
+                  <CommandGroup
+                    heading={heading("Lab Notebooks", "lab_notebooks")}
+                  >
                     {result.lab_notebooks.map((notebook) => (
                       <ResultItem
                         action={
@@ -405,7 +464,7 @@ export function GlobalSearch({
                 ) : null}
 
                 {result.files.length > 0 ? (
-                  <CommandGroup heading="Files">
+                  <CommandGroup heading={heading("Files", "files")}>
                     {result.files.map((file) => (
                       <ResultItem
                         href={fileHref(file)}
@@ -421,7 +480,7 @@ export function GlobalSearch({
                 ) : null}
 
                 {result.instruments.length > 0 ? (
-                  <CommandGroup heading="Instruments">
+                  <CommandGroup heading={heading("Instruments", "instruments")}>
                     {result.instruments.map((instrument) => (
                       <ResultItem
                         href={instrumentHref(instrument)}
@@ -440,7 +499,7 @@ export function GlobalSearch({
                 ) : null}
 
                 {result.users.length > 0 ? (
-                  <CommandGroup heading="Users">
+                  <CommandGroup heading={heading("Users", "users")}>
                     {result.users.map((user) => (
                       <ResultItem
                         href={userHref(user)}
@@ -456,7 +515,7 @@ export function GlobalSearch({
                 ) : null}
 
                 {result.comments.length > 0 ? (
-                  <CommandGroup heading="Comments">
+                  <CommandGroup heading={heading("Comments", "comments")}>
                     {result.comments.map((comment) => (
                       <ResultItem
                         href={commentHref(comment)}
@@ -473,20 +532,6 @@ export function GlobalSearch({
               </>
             ) : null}
           </CommandList>
-
-          <div className="flex items-center justify-between border-t px-4 py-2.5 text-muted-foreground text-xs">
-            <div className="flex items-center gap-3">
-              <span className="flex items-center gap-1">
-                <Kbd>↑↓</Kbd> navigate
-              </span>
-              <span className="flex items-center gap-1">
-                <Kbd>↵</Kbd> open
-              </span>
-            </div>
-            <span className="flex items-center gap-1">
-              <Kbd>⌘K</Kbd> to open from anywhere
-            </span>
-          </div>
         </CommandPrimitive>
       </DialogContent>
     </Dialog>

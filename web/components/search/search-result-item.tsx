@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { InstrumentBadgePill } from "@/components/instruments/instrument-badge";
 import { Highlight } from "@/components/search/highlight";
-import { ActorAvatar } from "@/components/token-actor";
+import { MiddleTruncatedName } from "@/components/search/middle-truncated-name";
 import { UserAvatar } from "@/components/user-avatar";
 import { type Actor, actorDisplayName } from "@/lib/api/actor";
 import type {
@@ -26,7 +26,7 @@ import type {
 } from "@/lib/api/search";
 import { toUserAvatarUser } from "@/lib/avatar-color";
 import { instrumentBadgeState } from "@/lib/instruments/connection";
-import { cn, formatBytes, formatRelativeTime } from "@/lib/utils";
+import { formatRelativeTime } from "@/lib/utils";
 
 const IMAGE_EXTENSIONS = new Set([
   "png",
@@ -70,33 +70,42 @@ function ResultRowIcon({ icon: Icon }: { icon: LucideIcon }) {
   return <Icon className="size-4 shrink-0 text-muted-foreground" />;
 }
 
-// Shared row scaffold: leading glyph/avatar, a flexible text column, and an
-// optional right-hand stat. `leading` is a slot so user rows can pass an
-// avatar without a boolean mode on the shell.
+// One line per result: a leading glyph or avatar, the name, and one gray
+// detail on the right. `leading` is a slot so user rows can pass an avatar
+// without a boolean mode on the shell. The detail never takes more than 40%
+// of the row, so the name keeps most of it.
 function ResultRowShell({
   leading,
   children,
-  stat,
+  detail,
 }: {
   leading: React.ReactNode;
   children: React.ReactNode;
-  stat?: React.ReactNode;
+  detail?: React.ReactNode;
 }) {
   return (
     <>
       {leading}
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
-      {stat === null || stat === undefined ? null : (
-        <div className="ml-auto shrink-0 whitespace-nowrap pl-2 text-muted-foreground text-xs">
-          {stat}
-        </div>
+      {children}
+      {detail === null || detail === undefined ? null : (
+        <span className="ml-auto flex max-w-[40%] shrink-0 items-center gap-2 pl-2 text-[13px] text-muted-foreground">
+          {detail}
+        </span>
       )}
     </>
   );
 }
 
-function pluralRuns(count: number): string {
-  return `${count} total ${count === 1 ? "run" : "runs"}`;
+function ResultName({ text, query }: { text: string; query: string }) {
+  return (
+    <span className="min-w-0 flex-1 truncate font-medium">
+      <Highlight query={query} text={text} />
+    </span>
+  );
+}
+
+function DetailText({ children }: { children: React.ReactNode }) {
+  return <span className="min-w-0 truncate">{children}</span>;
 }
 
 export function SearchRunRow({
@@ -106,27 +115,20 @@ export function SearchRunRow({
   result: SearchRunResult;
   query: string;
 }) {
-  const when = result.acquiredAt ?? result.createdAt;
   return (
     <ResultRowShell
+      detail={
+        <DetailText>
+          <Highlight query={query} text={result.instrumentName} />
+        </DetailText>
+      }
       leading={<ResultRowIcon icon={Activity} />}
-      stat={`${result.fileCount} ${result.fileCount === 1 ? "file" : "files"} · ${formatBytes(result.totalSizeBytes)}`}
     >
-      <span className="block truncate font-medium font-mono text-sm">
-        <Highlight query={query} text={result.runId} />
-      </span>
-      <span className="block truncate text-muted-foreground text-xs">
-        <Highlight query={query} text={result.instrumentName} /> ·{" "}
-        {formatRelativeTime(when)}
-      </span>
-      {result.matchReason === "file" && result.matchedFilename ? (
-        <span className="block truncate text-muted-foreground text-xs">
-          Contains{" "}
-          <span className="font-mono">
-            <Highlight query={query} text={result.matchedFilename} />
-          </span>
-        </span>
-      ) : null}
+      <MiddleTruncatedName
+        className="font-medium text-[13px]"
+        query={query}
+        text={result.runId}
+      />
     </ResultRowShell>
   );
 }
@@ -140,12 +142,14 @@ export function SearchNotebookRow({
 }) {
   return (
     <ResultRowShell
+      detail={
+        <DetailText>
+          {result.runCount} {result.runCount === 1 ? "run" : "runs"}
+        </DetailText>
+      }
       leading={<ResultRowIcon icon={NotebookText} />}
-      stat={`${result.runCount} ${result.runCount === 1 ? "run" : "runs"}`}
     >
-      <span className="block truncate font-medium text-sm">
-        <Highlight query={query} text={result.name} />
-      </span>
+      <ResultName query={query} text={result.name} />
     </ResultRowShell>
   );
 }
@@ -159,17 +163,14 @@ export function SearchFileRow({
 }) {
   return (
     <ResultRowShell
+      detail={<DetailText>{result.instrumentName}</DetailText>}
       leading={<ResultRowIcon icon={iconForFilename(result.filename)} />}
-      stat={formatBytes(result.sizeBytes)}
     >
-      <span className="block truncate font-medium font-mono text-sm">
-        <Highlight query={query} text={result.filename} />
-      </span>
-      <span className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
-        <span className="truncate">{result.instrumentName}</span>
-        <span aria-hidden="true">›</span>
-        <span className="truncate font-mono">{result.runId}</span>
-      </span>
+      <MiddleTruncatedName
+        className="font-medium text-[13px]"
+        query={query}
+        text={result.filename}
+      />
     </ResultRowShell>
   );
 }
@@ -183,31 +184,30 @@ export function SearchInstrumentRow({
 }) {
   return (
     <ResultRowShell
-      leading={<ResultRowIcon icon={Cpu} />}
-      stat={
-        // The instruments table's badge, as a pill: the whole row is already a
-        // link, and a second one inside it would nest one `<a>` in another.
-        <InstrumentBadgePill
-          state={instrumentBadgeState(result.status, result.connection)}
-        />
+      detail={
+        <>
+          {/* A pattern match leaves nothing to mark in the name, so the
+              pattern shows why the instrument matched. */}
+          {result.matchReason === "pattern" && result.matchedPattern ? (
+            <DetailText>
+              Matches{" "}
+              <span className="font-mono">
+                <Highlight query={query} text={result.matchedPattern} />
+              </span>
+            </DetailText>
+          ) : null}
+          {/* The instruments table's badge, as a pill: the whole row is
+              already a link, and a second one inside it would nest one `<a>`
+              in another. */}
+          <InstrumentBadgePill
+            className="shrink-0"
+            state={instrumentBadgeState(result.status, result.connection)}
+          />
+        </>
       }
+      leading={<ResultRowIcon icon={Cpu} />}
     >
-      <span className={cn("block truncate font-medium text-sm")}>
-        <Highlight query={query} text={result.displayName} />
-      </span>
-      <span className="block truncate text-muted-foreground text-xs">
-        {result.matchReason === "pattern" && result.matchedPattern ? (
-          <>
-            Matches pattern{" "}
-            <span className="font-mono">
-              <Highlight query={query} text={result.matchedPattern} />
-            </span>{" "}
-            · {pluralRuns(result.runCount)}
-          </>
-        ) : (
-          pluralRuns(result.runCount)
-        )}
-      </span>
+      <ResultName query={query} text={result.displayName} />
     </ResultRowShell>
   );
 }
@@ -226,15 +226,17 @@ export function SearchUserRow({
     image: result.image,
   });
   return (
-    <ResultRowShell leading={<UserAvatar size="sm" user={avatarUser} />}>
-      <span className="block truncate font-medium text-sm">
-        <Highlight query={query} text={avatarUser.displayName} />
-      </span>
-      {result.email && result.name ? (
-        <span className="block truncate text-muted-foreground text-xs">
-          <Highlight query={query} text={result.email} />
-        </span>
-      ) : null}
+    <ResultRowShell
+      detail={
+        result.email && result.name ? (
+          <DetailText>
+            <Highlight query={query} text={result.email} />
+          </DetailText>
+        ) : null
+      }
+      leading={<UserAvatar size="sm" user={avatarUser} />}
+    >
+      <ResultName query={query} text={avatarUser.displayName} />
     </ResultRowShell>
   );
 }
@@ -261,24 +263,15 @@ export function SearchCommentRow({
   const author = commentAuthor(result);
   return (
     <ResultRowShell
+      detail={
+        <DetailText>
+          {author ? actorDisplayName(author) : "Unknown"} ·{" "}
+          {formatRelativeTime(result.createdAt)}
+        </DetailText>
+      }
       leading={<ResultRowIcon icon={MessageSquare} />}
-      stat={formatRelativeTime(result.createdAt)}
     >
-      <span className="block truncate font-medium text-sm">
-        <Highlight query={query} text={result.bodyPreview} />
-      </span>
-      <span className="flex min-w-0 items-center gap-1 text-muted-foreground text-xs">
-        {/* The whole row is already a link, so use the avatar alone rather
-            than a linked label. */}
-        {author ? <ActorAvatar actor={author} className="size-4" /> : null}
-        <span className="truncate">
-          {author ? actorDisplayName(author) : "Unknown"}
-        </span>
-        <span aria-hidden="true">·</span>
-        <span className="truncate">{result.instrumentName}</span>
-        <span aria-hidden="true">›</span>
-        <span className="truncate font-mono">{result.runId}</span>
-      </span>
+      <ResultName query={query} text={result.bodyPreview} />
     </ResultRowShell>
   );
 }
