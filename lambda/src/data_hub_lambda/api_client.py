@@ -300,7 +300,8 @@ class DataHubClient:
 
         DishCam uses the file list to pair a TIFF with the `run.json` from
         the same capture folder. A renamed sidecar (`run~<hash>.json`) is
-        indistinguishable from `run.json` without that path.
+        indistinguishable from `run.json` without that path. TapeStation
+        reads the tape type from the names of the run's CSVs.
         """
         resp = self._request_with_retry(
             "GET", f"/instruments/{_path_segment(instrument_id)}/runs/{_path_segment(run_id)}"

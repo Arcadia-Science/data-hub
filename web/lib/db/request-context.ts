@@ -7,7 +7,7 @@ import { isDatabaseUnavailable } from "./unavailable";
 
 export const DEFAULT_DB_BUDGET_MS = 20_000;
 
-// How long past the budget `canAnswerNothingStored` waits for statements
+// How long past the budget `canPromiseNothingStored` waits for statements
 // still running. The budget's own close fallback takes about a second.
 const SETTLE_GRACE_MS = 2000;
 
@@ -17,10 +17,11 @@ export interface DbRequestContext {
   busy: number;
   busySince: number;
   dbMsUsed: number;
-  // Queries only; `canAnswerNothingStored` waits for this to reach 0.
+  // Queries only; `canPromiseNothingStored` waits for this to reach 0.
   inFlight: number;
   readonly onIdle: Set<() => void>;
-  // Set once a 503 is chosen: statements that could write are refused.
+  // Set while a failed request promises that nothing was stored (see
+  // `canPromiseNothingStored`): statements that could write are refused.
   sealed: boolean;
   // Something may have been stored, so a failure can't promise otherwise.
   wrote: boolean;
@@ -113,18 +114,16 @@ function waitForIdle(ctx: DbRequestContext, timeoutMs: number) {
 }
 
 /**
- * Decides whether a failed request may answer "the database is busy, nothing
- * was stored". The error must be an unavailable one and nothing may have been
- * written. Statements still running (such as the other half of a
- * `Promise.all`) could still write, so it seals the context first, waits for
- * them, then checks again. After a `true`, the seal stays on, so later writes
- * from this request, such as an `after()` callback, are refused.
+ * Decides whether a failed request may say that nothing was stored. Statements
+ * still running (such as the other half of a `Promise.all`) could still write,
+ * so it seals the context first, waits for them, then checks again. After a
+ * `true`, the seal stays on, so later writes from this request, such as an
+ * `after()` callback, are refused.
  */
-export async function canAnswerNothingStored(
-  ctx: DbRequestContext,
-  error: unknown
+export async function canPromiseNothingStored(
+  ctx: DbRequestContext
 ): Promise<boolean> {
-  if (ctx.wrote || !isDatabaseUnavailable(error)) {
+  if (ctx.wrote) {
     return false;
   }
   ctx.sealed = true;
@@ -137,4 +136,16 @@ export async function canAnswerNothingStored(
   }
   ctx.sealed = false;
   return false;
+}
+
+/**
+ * Decides whether a failed request may answer "the database is busy, nothing
+ * was stored": the error must be an unavailable one, and
+ * `canPromiseNothingStored` must hold.
+ */
+export async function canAnswerNothingStored(
+  ctx: DbRequestContext,
+  error: unknown
+): Promise<boolean> {
+  return isDatabaseUnavailable(error) && (await canPromiseNothingStored(ctx));
 }

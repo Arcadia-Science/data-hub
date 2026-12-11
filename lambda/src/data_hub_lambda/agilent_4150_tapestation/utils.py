@@ -1,5 +1,9 @@
 from __future__ import annotations
 import re
+from collections.abc import Iterable
+
+# The run's start time as it appears in CSV names and run folders.
+_RUN_STAMP = r"\d{4}-\d{2}-\d{2} - \d{2}-\d{2}-\d{2}"
 
 
 def parse_run_id_from_filename(filename: str) -> str:
@@ -33,8 +37,33 @@ def parse_tape_type(filename: str) -> str | None:
     if not filename.endswith(".csv"):
         return None
 
-    match = re.match(r"\d{4}-\d{2}-\d{2} - \d{2}-\d{2}-\d{2}-([^_]+)_", filename)
+    match = re.match(rf"{_RUN_STAMP}-([^_]+)_", filename)
     return match.group(1) if match else None
+
+
+def parse_tape_type_from_run_id(run_id: str) -> str | None:
+    """Extracts the tape type from a run ID such as `2026-02-18 - 18-00-04-gDNA`.
+
+    The TapeStation saves each run in a folder with that name, and the watcher
+    uses the folder name as the run ID. Returns `None` for any other run ID.
+    """
+    match = re.fullmatch(rf"{_RUN_STAMP}-([^_]+)", run_id)
+    return match.group(1) if match else None
+
+
+def find_tape_type(run_id: str, filenames: Iterable[str]) -> str | None:
+    """Returns a run's tape type from its CSV filenames, or else from its run ID.
+
+    The PDF report's name has no tape type, so processing the PDF reads it
+    from the CSVs in the same run. The run ID covers a PDF that arrives before
+    its CSVs. Returns `None` when the CSVs name more than one tape type.
+    """
+    tape_types = {tape_type for name in filenames if (tape_type := parse_tape_type(name))}
+    if len(tape_types) > 1:
+        return None
+    if tape_types:
+        return tape_types.pop()
+    return parse_tape_type_from_run_id(run_id)
 
 
 def get_pdf_file_prefix(run_id: str) -> str:

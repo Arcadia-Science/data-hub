@@ -169,19 +169,31 @@ export function registerResources(server: McpServer) {
   server.registerResource(
     instrumentFilterOptionsResource.name,
     new ResourceTemplate(instrumentFilterOptionsResource.uriTemplate, {
+      // `resources/list` calls this outside `withMcpTracking`. A throw would
+      // fail the whole list and send the error's message, which for a
+      // database error holds the SQL text and bound values, to the client. A
+      // failure lists no resources for this template instead.
       list: async () => {
-        const instruments = await getInstrumentListWithCounts();
-        const filterable = instruments.filter((i) =>
-          FILTERABLE_INSTRUMENT_TYPES.has(i.instrumentType)
-        );
-        return {
-          resources: filterable.map((i) => ({
-            uri: `datahub://instruments/${i.id}/filter-options`,
-            name: `${i.displayName} filter options`,
-            description: `${filterOptionsDescription(i.instrumentType)} for ${i.displayName}`,
-            mimeType: "application/json",
-          })),
-        };
+        try {
+          const instruments = await getInstrumentListWithCounts();
+          const filterable = instruments.filter((i) =>
+            FILTERABLE_INSTRUMENT_TYPES.has(i.instrumentType)
+          );
+          return {
+            resources: filterable.map((i) => ({
+              uri: `datahub://instruments/${i.id}/filter-options`,
+              name: `${i.displayName} filter options`,
+              description: `${filterOptionsDescription(i.instrumentType)} for ${i.displayName}`,
+              mimeType: "application/json",
+            })),
+          };
+        } catch (error) {
+          console.error(
+            `[mcp] listing resource ${instrumentFilterOptionsResource.name} failed:`,
+            error
+          );
+          return { resources: [] };
+        }
       },
       complete: {
         instrumentId: completeInstrumentId,
