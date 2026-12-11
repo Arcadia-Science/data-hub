@@ -1,12 +1,14 @@
 """A run deleted on Data Hub is reported once and then left alone until the watcher restarts.
 
-The server refuses a report, an update or an upload-URL request for a deleted run with a 409 whose
-`error.details.reason` is `run_deleted`. A watcher that has forgotten such a run (after
-`state forget`, or after switching from `watch` to the Windows service) used to report it again for
-every stable file in the folder, and each refusal cost an error and a `run_report_failed` event.
-The refusal is now remembered until the process ends, or until the server accepts an upload that
-someone requested for the run: one event and one error for the run, no request for its later files,
-no retry, no upload attempt, and a new process tries once more.
+The server refuses a report, an update, an upload-URL request, or a part-URL or complete request of
+a multipart upload, for a deleted run with a 409 whose `error.details.reason` is `run_deleted`. A
+watcher that has forgotten such a run (after `state forget`, or after switching from `watch` to the
+Windows service) used to report it again for every stable file in the folder, and each refusal cost
+an error and a `run_report_failed` event. The refusal is now remembered until the process ends, or
+until the server accepts an upload that someone requested for the run: one event and one error for
+the run, no request for its later files, no retry, no upload attempt, and a new process tries once
+more. A large file that was uploading in parts when its run was deleted gets the same treatment,
+after the watcher has cancelled its upload.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from data_hub_watcher import run_detector
 from data_hub_watcher.api_client import ApiError, UploadFailure, is_run_deleted
@@ -31,6 +34,8 @@ from data_hub_watcher.events import EventReporter, EventType
 from data_hub_watcher.heartbeat import WatcherCounters
 from data_hub_watcher.models import (
     ApiErrorDetail,
+    MultipartPartUrl,
+    MultipartPartUrlsResponse,
     PresignedUploadResponse,
     UploadQueueFile,
     UploadQueueResponse,
@@ -546,6 +551,253 @@ class TestUploadsOfADeletedRun:
             "Presigned URL request failed: f1.csv",
         ]
         assert up._counters.errors == 2
+
+
+# ==================================================================
+# Large files that were uploading in parts when their run was deleted
+# ==================================================================
+
+
+def _multipart_file(watch_dir: Path, *, parts: int) -> FileInfo:
+    """A file that uploads as *parts* parts of two bytes."""
+    path = watch_dir / RUN / "big.bin"
+    path.write_bytes(b"x" * (2 * parts))
+    return FileInfo(path=path, filename=path.name, size_bytes=path.stat().st_size)
+
+
+def _start_multipart(up: Uploader, file: FileInfo, *, parts: int) -> MagicMock:
+    """Make the upload-URL request open a multipart upload of *file*, and return the client."""
+    client = cast(MagicMock, up._client)
+    client.request_upload_url.side_effect = None
+    client.request_upload_url.return_value = PresignedUploadResponse(
+        upload_type="multipart",
+        upload_id="abc123",
+        part_size=2,
+        part_count=parts,
+        s3_bucket="test-bucket",
+        s3_key=f"inst-1/{RUN}/{file.filename}",
+        file_id=42,
+        expires_in=900,
+        already_uploaded=False,
+    )
+    client.get_part_urls.side_effect = lambda file_id, upload_id, numbers: (
+        MultipartPartUrlsResponse(
+            expires_in=900,
+            parts=[
+                MultipartPartUrl(part_number=n, upload_url=f"https://s3.example/part/{n}")
+                for n in numbers
+            ],
+        )
+    )
+    return client
+
+
+def _stored_part() -> MagicMock:
+    response = MagicMock()
+    response.headers = {"ETag": '"etag"'}
+    return response
+
+
+def _upload_parts(up: Uploader, file: FileInfo) -> bool:
+    with patch.object(up._s3_session, "put", return_value=_stored_part()):
+        return up._upload_single(file.path, RUN)
+
+
+def _refuse(client: MagicMock, call_name: str, error: ApiError) -> None:
+    """Make the multipart request *call_name* fail with *error*."""
+    method = {"part-urls": client.get_part_urls, "complete": client.complete_multipart_upload}
+    method[call_name].side_effect = error
+
+
+class TestMultipartUploadOfADeletedRun:
+    """The run was deleted while a file uploaded in parts, so the next request about it is refused.
+
+    The watcher cancels the upload first (the server lets that through for a deleted run) and
+    then reports the run once, as for any other refusal. It is not a failed upload of the file.
+    """
+
+    @pytest.mark.parametrize("refused", ["part-urls", "complete"])
+    def test_the_upload_is_cancelled_and_the_run_is_reported_once(
+        self, uploads_dir: Path, state_db: StateDB, refused: str
+    ) -> None:
+        up = _uploader(uploads_dir, state_db)
+        file = _multipart_file(uploads_dir, parts=1)
+        client = _start_multipart(up, file, parts=1)
+        _refuse(client, refused, _refusal())
+        # What happened first: the upload was cancelled, then the event was queued.
+        order: list[str] = []
+        client.abort_multipart_upload.side_effect = lambda *args: order.append("abort")
+        cast(MagicMock, up._reporter).queue_event.side_effect = lambda e: order.append(e.message)
+
+        assert _upload_parts(up, file) is False
+
+        client.abort_multipart_upload.assert_called_once_with(42, "abc123")
+        assert RUN in up._deleted_runs
+        [event] = _events(up)
+        assert event.event_type == EventType.UPLOAD_FAILED
+        assert event.message == f"Upload refused: run {RUN} was deleted on Data Hub"
+        assert event.details["reason"] == "run_deleted"
+        assert event.details["run_id"] == RUN
+        assert up._counters.errors == 1
+        assert order == ["abort", event.message]
+        assert up._last_failure.refused_run_id == RUN
+        assert up._counters.files_uploaded == 0
+        if refused == "part-urls":
+            # Nothing was sent to S3 and nothing was finished.
+            client.complete_multipart_upload.assert_not_called()
+        else:
+            # Every part was sent, and the finish was asked for once: a 409 isn't retried.
+            client.complete_multipart_upload.assert_called_once()
+
+    @pytest.mark.parametrize("refused", ["part-urls", "complete"])
+    def test_the_other_files_of_the_run_send_no_request_afterwards(
+        self, uploads_dir: Path, state_db: StateDB, refused: str
+    ) -> None:
+        up = _uploader(uploads_dir, state_db)
+        file = _multipart_file(uploads_dir, parts=1)
+        [other] = _make_files(uploads_dir, 1)
+        client = _start_multipart(up, file, parts=1)
+        _refuse(client, refused, _refusal())
+        assert _upload_parts(up, file) is False
+
+        assert _upload_parts(up, other) is False
+
+        assert _request_url_mock(up).call_count == 1
+        assert len(_events(up)) == 1
+        assert up._counters.errors == 1
+
+    def test_parts_in_flight_finish_before_the_upload_is_cancelled(
+        self, uploads_dir: Path, state_db: StateDB
+    ) -> None:
+        up = _uploader(uploads_dir, state_db, parallelism=3)
+        file = _multipart_file(uploads_dir, parts=3)
+        client = _start_multipart(up, file, parts=3)
+        all_in_flight = threading.Barrier(3, timeout=5)
+        refused = threading.Event()
+        order: list[str] = []
+        order_lock = threading.Lock()
+
+        def note(what: str) -> None:
+            with order_lock:
+                order.append(what)
+
+        def get_part_urls(
+            file_id: int, upload_id: str, numbers: list[int]
+        ) -> MultipartPartUrlsResponse:
+            if numbers == [3]:
+                # Part 3's retry asks for a fresh URL, after the run was deleted.
+                refused.set()
+                raise _refusal()
+            return MultipartPartUrlsResponse(
+                expires_in=900,
+                parts=[
+                    MultipartPartUrl(part_number=n, upload_url=f"https://s3.example/part/{n}")
+                    for n in numbers
+                ],
+            )
+
+        def put(url: str, **kwargs: object) -> MagicMock:
+            number = int(url.rsplit("/", 1)[1])
+            all_in_flight.wait()
+            if number == 3:
+                raise requests.ConnectionError("reset")
+            # Parts 1 and 2 are still sending when part 3 is refused.
+            assert refused.wait(timeout=5)
+            note(f"part {number} done")
+            return _stored_part()
+
+        client.get_part_urls.side_effect = get_part_urls
+        client.abort_multipart_upload.side_effect = lambda *args: note("abort")
+        cast(MagicMock, up._reporter).queue_event.side_effect = lambda e: note(e.message)
+
+        with (
+            patch.object(up._s3_session, "put", side_effect=put),
+            patch.object(Uploader, "_part_backoff"),
+        ):
+            assert up._upload_single(file.path, RUN) is False
+
+        # The upload was cancelled once, after the parts in flight had finished, and
+        # then the run was reported once. Nothing reported the file as failed.
+        assert sorted(order[:2]) == ["part 1 done", "part 2 done"]
+        assert order[2:] == ["abort", f"Upload refused: run {RUN} was deleted on Data Hub"]
+        client.abort_multipart_upload.assert_called_once_with(42, "abc123")
+        client.complete_multipart_upload.assert_not_called()
+        assert up._counters.errors == 1
+        assert RUN in up._deleted_runs
+
+    @pytest.mark.parametrize("path", ["batch", "start-up retry"])
+    def test_an_auto_mode_file_refused_this_way_is_not_given_up_on(
+        self, uploads_dir: Path, state_db: StateDB, path: str
+    ) -> None:
+        file = _multipart_file(uploads_dir, parts=1)
+        relative = f"{RUN}/{file.filename}"
+        state_db.record_report(
+            RUN,
+            [(relative, file.filename, file.size_bytes, 0.0, None)],
+            new_run=True,
+            pending_relative_paths=[relative],
+        )
+        up = _uploader(uploads_dir, state_db)
+        client = _start_multipart(up, file, parts=1)
+        _refuse(client, "part-urls", _refusal())
+
+        with patch.object(up._s3_session, "put", return_value=_stored_part()):
+            if path == "batch":
+                assert up.upload_files(RUN, [file]) == 0
+            else:
+                up.retry_pending_uploads()
+
+        # Data Hub isn't told the file failed, and the row keeps its attempts, so a
+        # restored run uploads the file at the next start.
+        client.report_upload_failures.assert_not_called()
+        [event] = _events(up)
+        assert event.details["reason"] == "run_deleted"
+        [row] = state_db.pending_uploads()
+        assert (row.relative_path, row.attempts) == (relative, 0)
+
+    @pytest.mark.parametrize("reason", [None, "something_else"], ids=["no-reason", "other-reason"])
+    @pytest.mark.parametrize("refused", ["part-urls", "complete"])
+    def test_a_conflict_that_is_not_about_the_run_still_fails_the_upload(
+        self, uploads_dir: Path, state_db: StateDB, refused: str, reason: str | None
+    ) -> None:
+        up = _uploader(uploads_dir, state_db)
+        file = _multipart_file(uploads_dir, parts=1)
+        client = _start_multipart(up, file, parts=1)
+        _refuse(client, refused, _refusal(reason))
+
+        assert _upload_parts(up, file) is False
+
+        client.abort_multipart_upload.assert_called_once_with(42, "abc123")
+        assert RUN not in up._deleted_runs
+        [event] = _events(up)
+        assert event.event_type == EventType.UPLOAD_FAILED
+        assert event.message == "Upload failed: big.bin"
+        assert "reason" not in event.details
+        assert event.details["s3_key"] == f"inst-1/{RUN}/big.bin"
+        assert up._counters.errors == 1
+        assert up._last_failure.refused_run_id is None
+
+    def test_a_requested_file_refused_this_way_is_not_an_attempt(
+        self, uploads_dir: Path, state_db: StateDB
+    ) -> None:
+        up = _uploader(uploads_dir, state_db)
+        file = _multipart_file(uploads_dir, parts=1)
+        client = _start_multipart(up, file, parts=1)
+        # The upload-URL request was accepted, and the run was deleted before the next one.
+        _refuse(client, "part-urls", _refusal())
+        _queue(up, [file])
+
+        with patch.object(up._s3_session, "put", return_value=_stored_part()):
+            up.poll_upload_queue()
+
+        # The run was deleted again, which is nobody's failure, so the request keeps its
+        # full number of attempts and is not reported as given up on.
+        client.abort_multipart_upload.assert_called_once_with(42, "abc123")
+        assert up._queue_attempts == {}
+        client.report_upload_failures.assert_not_called()
+        [event] = _events(up)
+        assert event.details["reason"] == "run_deleted"
+        assert up._counters.errors == 1
 
 
 # ==================================================================

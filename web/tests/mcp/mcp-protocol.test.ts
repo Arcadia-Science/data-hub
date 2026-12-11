@@ -559,32 +559,6 @@ vi.mock("@/lib/api/files", () => ({
   }),
 }));
 
-// `dismiss_file` goes through `deleteFiles`, which locks rows in a transaction.
-vi.mock("@/lib/api/file-deletion", () => ({
-  deleteFiles: vi.fn().mockImplementation((ids: number[]) => ({
-    results: ids.map((id) =>
-      id === 1
-        ? {
-            ok: true,
-            id,
-            filename: "a.txt",
-            deletedAt: new Date(),
-            deletedBy: null,
-            deletedByToken: null,
-            alreadyApplied: false,
-          }
-        : {
-            ok: false,
-            id,
-            status: 409,
-            code: "CONFLICT",
-            message: `Cannot delete 'b.txt' while it is processing. Wait for processing to finish.`,
-          }
-    ),
-    linked: [],
-  })),
-}));
-
 // `delete_files` and `restore_files` look up the run and its files, then call
 // `deleteFiles` and `restoreFiles` (the integration suite runs that for real).
 // These answer for the run `run-1`. File 1 is done, file 2 is refused, file 3 was
@@ -1061,7 +1035,6 @@ describe("MCP Protocol (in-memory)", () => {
     "request_run_upload_all",
     "delete_files",
     "restore_files",
-    "dismiss_file",
     "send_feedback",
     "update_watcher_config",
     "create_lab_notebook",
@@ -1237,7 +1210,7 @@ describe("MCP Protocol (in-memory)", () => {
 
   it("every registered tool advertises outputSchema", async () => {
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(52);
+    expect(tools).toHaveLength(51);
     for (const tool of tools) {
       const schema = tool.outputSchema as
         | { type?: string; oneOf?: unknown; anyOf?: unknown }
@@ -1303,12 +1276,11 @@ describe("MCP Protocol (in-memory)", () => {
     }
   });
 
-  it("soft-delete / restore / dismiss tools are annotated idempotent", async () => {
+  it("soft-delete / restore tools are annotated idempotent", async () => {
     const { tools } = await client.listTools();
     for (const name of [
       "delete_run",
       "restore_run",
-      "dismiss_file",
       "delete_files",
       "restore_files",
     ]) {
@@ -2120,62 +2092,6 @@ describe("MCP Protocol (in-memory)", () => {
     expect(parsed.fileId).toBe(43);
   });
 
-  it("dismiss_file returns the soft-deleted file", async () => {
-    const { deleteFiles } = await import("@/lib/api/file-deletion");
-    vi.mocked(deleteFiles).mockClear();
-    const result = await client.callTool({
-      name: "dismiss_file",
-      arguments: { fileId: 1 },
-    });
-    expect(result.isError).toBeFalsy();
-    expectStructuredMatchesText(result);
-    const parsed = parseText(result.content) as {
-      id: number;
-      filename: string;
-      alreadyApplied: boolean;
-    };
-    expect(parsed.id).toBe(1);
-    expect(parsed.filename).toBe("a.txt");
-    expect(parsed.alreadyApplied).toBe(false);
-    // One file, none of its linked files. The in-memory transport has no
-    // signed-in user, so no actor is recorded.
-    expect(deleteFiles).toHaveBeenCalledWith([1], null, {
-      includeLinked: false,
-    });
-  });
-
-  it("dismiss_file passes on why a file can't be deleted", async () => {
-    const result = await client.callTool({
-      name: "dismiss_file",
-      arguments: { fileId: 2 },
-    });
-    expect(result.isError).toBe(true);
-    const { text } = (
-      result.content as Array<{ type: string; text: string }>
-    )[0];
-    expect(text).toContain("Wait for processing to finish");
-  });
-
-  it("dismiss_file says uploaded files can be deleted too", async () => {
-    const { tools } = await client.listTools();
-    const description = tools.find(
-      (t) => t.name === "dismiss_file"
-    )?.description;
-    expect(description).toContain("whether or not it has been uploaded");
-    expect(description).not.toContain("cannot be dismissed");
-  });
-
-  it("dismiss_file says it is deprecated and names delete_files", async () => {
-    const { tools } = await client.listTools();
-    const dismiss = tools.find((t) => t.name === "dismiss_file");
-    expect(dismiss?.description).toMatch(/^Deprecated: use delete_files/);
-    expect(dismiss?.title).toContain("Deprecated");
-    // Nothing else says so.
-    for (const tool of tools.filter((t) => t.name !== "dismiss_file")) {
-      expect(tool.description, tool.name).not.toMatch(/^Deprecated/);
-    }
-  });
-
   // ---- delete_files and restore_files ------------------------------------
 
   interface FileResult {
@@ -2301,6 +2217,15 @@ describe("MCP Protocol (in-memory)", () => {
       result.content as Array<{ type: string; text: string }>
     )[0];
     expect(text).toContain("Run 'no-such-run' not found");
+  });
+
+  it("delete_files says uploaded files can be deleted too", async () => {
+    const { tools } = await client.listTools();
+    const description = tools.find(
+      (t) => t.name === "delete_files"
+    )?.description;
+    expect(description).toContain("whether or not they were uploaded");
+    expect(description).not.toContain("cannot be deleted");
   });
 
   it("delete_files and restore_files take 1 to 100 file IDs", async () => {
@@ -3537,21 +3462,6 @@ describe("MCP download analytics (signed in)", () => {
       client: "Claude",
       category: "raw",
     });
-  });
-
-  it("records the signed-in user as the one who deleted a file", async () => {
-    const { deleteFiles } = await import("@/lib/api/file-deletion");
-    vi.mocked(deleteFiles).mockClear();
-    const result = await client.callTool({
-      name: "dismiss_file",
-      arguments: { fileId: 1 },
-    });
-    expect(result.isError).toBeFalsy();
-    expect(deleteFiles).toHaveBeenCalledWith(
-      [1],
-      { kind: "user", userId: "user-1" },
-      { includeLinked: false }
-    );
   });
 
   it("passes the signed-in user to delete_files and restore_files as the one who acts", async () => {

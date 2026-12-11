@@ -1,5 +1,10 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { apiError, CONFLICT, NOT_FOUND } from "@/lib/api/errors";
+import {
+  apiError,
+  CONFLICT,
+  NOT_FOUND,
+  runDeletedError,
+} from "@/lib/api/errors";
 import { runFileS3Key } from "@/lib/api/run-file-location";
 import { touchRuns } from "@/lib/api/touch-runs";
 import { UPLOAD_ARRIVED_RESET } from "@/lib/api/upload-state";
@@ -50,8 +55,19 @@ export interface MultipartFileContext {
   status: string;
 }
 
+/**
+ * Loads a file for the multipart routes. A deleted run is refused with the
+ * `run_deleted` 409, which a watcher reads to report the run once and stop
+ * sending its files. `allowDeletedRun` lets the abort route through that
+ * refusal: aborting frees the parts in S3 and clears the file's upload ID,
+ * and nothing an admin would restore depends on either. The abort still
+ * needs the upload ID stored on the file, so a finished upload is not
+ * touched. A restored run's file starts a new multipart upload at its next
+ * upload-URL request.
+ */
 export async function loadMultipartFile(
-  fileId: number
+  fileId: number,
+  options: { allowDeletedRun?: boolean } = {}
 ): Promise<MultipartFileContext | Response> {
   const [file] = await db
     .select()
@@ -71,8 +87,16 @@ export async function loadMultipartFile(
     .from(instrumentRuns)
     .where(eq(instrumentRuns.id, file.instrumentRunId))
     .limit(1);
-  if (!parentRun || parentRun.deletedAt) {
-    return apiError(409, CONFLICT, "Cannot upload files to a soft-deleted run");
+  // `files.instrument_run_id` is a NOT NULL foreign key with no cascade, so
+  // Postgres keeps a run that still has files and this always finds one. If it
+  // ever didn't, that is not a deleted run, so it gets no `run_deleted` reason.
+  if (!parentRun) {
+    return apiError(404, NOT_FOUND, `Run of file '${fileId}' not found`);
+  }
+  if (parentRun.deletedAt && !options.allowDeletedRun) {
+    return runDeletedError(
+      "This run was deleted on Data Hub. Restore it to upload files."
+    );
   }
 
   let bucket: string;
@@ -350,9 +374,13 @@ export async function cancelMultipartUpload(
   } catch (err) {
     return multipartErrorResponse(err);
   }
+  // Clear only this upload's ID. An upload of the file that another request
+  // started after the check above keeps its own.
   await db
     .update(files)
     .set({ multipartUploadId: null })
-    .where(eq(files.id, file.fileId));
+    .where(
+      and(eq(files.id, file.fileId), eq(files.multipartUploadId, uploadId))
+    );
   return Response.json({ file_id: file.fileId, aborted: true });
 }

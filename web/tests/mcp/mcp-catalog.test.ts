@@ -35,7 +35,7 @@ describe("MCP catalog document", () => {
 
   it("publishes outputSchema for every tool", () => {
     const doc = buildMcpCatalogDocument();
-    expect(MCP_TOOL_DEFS).toHaveLength(52);
+    expect(MCP_TOOL_DEFS).toHaveLength(51);
     for (const def of MCP_TOOL_DEFS) {
       expect(def.outputSchema, `${def.name} missing outputSchema`).toBeTruthy();
       const tool = doc.tools.find((t) => t.name === def.name);
