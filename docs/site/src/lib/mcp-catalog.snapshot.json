@@ -23,7 +23,7 @@
     {
       "name": "list_instruments",
       "title": "List Instruments",
-      "description": "List all registered lab instruments with run counts, the instrument's connection (whether new files can reach Data Hub, and why not), its one active watcher (host, folder, file patterns, upload mode, settings state), and how many past watchers it has had. Optionally filter by status. watcherCount, watchersOnline, hasDeregisteredWatcher, lastWatcherHeartbeatAt, activeWatcherId and the top-level filePatterns are deprecated: use watcher and connection.",
+      "description": "List all registered lab instruments with run counts, the instrument's connection (whether new files can reach Data Hub, and why not), its one active watcher (host, folder, file patterns, upload mode, settings state), and how many past watchers it has had. Optionally filter by status.",
       "group": "instruments",
       "scope": "instruments:read",
       "annotations": {
@@ -246,7 +246,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "The instrument's one active watcher, or null when it has none. Replaces watcherCount, watchersOnline and the activeWatcher* fields."
+                  "description": "The instrument's one active watcher, or null when it has none."
                 },
                 "connection": {
                   "type": "object",
@@ -306,14 +306,6 @@
                   "maximum": 9007199254740991,
                   "description": "How many deregistered watchers the instrument has had."
                 },
-                "filePatterns": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "deprecated": true,
-                  "description": "Deprecated. Use `watcher.filePatterns`, which keeps the config's order. This list is de-duplicated and sorted."
-                },
                 "runCount": {
                   "type": "integer",
                   "minimum": -9007199254740991,
@@ -340,47 +332,6 @@
                   "type": "string",
                   "format": "date-time",
                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                },
-                "activeWatcherId": {
-                  "deprecated": true,
-                  "description": "Deprecated. Use `watcher.id`. This also names the most recently deregistered watcher when none is active.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "hasDeregisteredWatcher": {
-                  "type": "boolean",
-                  "deprecated": true,
-                  "description": "Deprecated. Use `pastWatcherCount > 0`, or `connection.reason`."
-                },
-                "lastWatcherHeartbeatAt": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "format": "date-time",
-                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ],
-                  "deprecated": true,
-                  "description": "Deprecated. Use `watcher.lastHeartbeatAt`."
-                },
-                "watcherCount": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "deprecated": true,
-                  "description": "Deprecated. An instrument has at most one watcher. Use `watcher`."
-                },
-                "watchersOnline": {
-                  "type": "integer",
-                  "minimum": -9007199254740991,
-                  "maximum": 9007199254740991,
-                  "deprecated": true,
-                  "description": "Deprecated. Use `connection.state === \"online\"`."
                 }
               },
               "required": [
@@ -391,16 +342,10 @@
                 "watcher",
                 "connection",
                 "pastWatcherCount",
-                "filePatterns",
                 "runCount",
                 "runsThisWeek",
                 "lastRunAt",
-                "createdAt",
-                "activeWatcherId",
-                "hasDeregisteredWatcher",
-                "lastWatcherHeartbeatAt",
-                "watcherCount",
-                "watchersOnline"
+                "createdAt"
               ]
             }
           }
@@ -413,7 +358,7 @@
     {
       "name": "get_instrument",
       "title": "Get Instrument",
-      "description": "Get detailed information about a specific instrument: its connection (online, restarting, connecting or offline, with the reason when offline), its one active watcher (host, OS, version, folder, file patterns, upload mode, settings state, other instruments on the same computer), and how many past watchers it has had. watcherCount, watchersOnline, watchersOffline, lastWatcherHeartbeatAt, the activeWatcher* fields and the top-level filePatterns are deprecated: use watcher and connection.",
+      "description": "Get detailed information about a specific instrument: its connection (online, restarting, connecting or offline, with the reason when offline), its one active watcher (host, OS, version, folder, file patterns, upload mode, settings state, other instruments on the same computer), and how many past watchers it has had.",
       "group": "instruments",
       "scope": "instruments:read",
       "annotations": {
@@ -629,7 +574,7 @@
                 "type": "null"
               }
             ],
-            "description": "The instrument's one active watcher, or null when it has none. Replaces watcherCount, watchersOnline and the activeWatcher* fields."
+            "description": "The instrument's one active watcher, or null when it has none."
           },
           "connection": {
             "type": "object",
@@ -689,82 +634,10 @@
             "maximum": 9007199254740991,
             "description": "How many deregistered watchers the instrument has had."
           },
-          "filePatterns": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "deprecated": true,
-            "description": "Deprecated. Use `watcher.filePatterns`, which keeps the config's order. This list is de-duplicated and sorted."
-          },
           "runCount": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
-          },
-          "watcherCount": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991,
-            "deprecated": true,
-            "description": "Deprecated. An instrument has at most one watcher. Use `watcher`."
-          },
-          "watchersOnline": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991,
-            "deprecated": true,
-            "description": "Deprecated. Use `connection.state === \"online\"`."
-          },
-          "watchersOffline": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991,
-            "deprecated": true,
-            "description": "Deprecated. Use `connection.state`."
-          },
-          "lastWatcherHeartbeatAt": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time",
-                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "deprecated": true,
-            "description": "Deprecated. Use `watcher.lastHeartbeatAt`."
-          },
-          "activeWatcherId": {
-            "deprecated": true,
-            "description": "Deprecated. Use `watcher.id`. This also names the most recently deregistered watcher when none is active.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "activeWatcherHostname": {
-            "deprecated": true,
-            "description": "Deprecated. Use `watcher.hostname`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "activeWatcherWatchDirectory": {
-            "deprecated": true,
-            "description": "Deprecated. Use `watcher.watchDirectory`.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "activeWatcherDeregistered": {
-            "type": "boolean",
-            "deprecated": true,
-            "description": "Deprecated. Use `connection.reason === \"deregistered\"`."
           },
           "retiredAt": {
             "anyOf": [
@@ -852,16 +725,7 @@
           "watcher",
           "connection",
           "pastWatcherCount",
-          "filePatterns",
           "runCount",
-          "watcherCount",
-          "watchersOnline",
-          "watchersOffline",
-          "lastWatcherHeartbeatAt",
-          "activeWatcherId",
-          "activeWatcherHostname",
-          "activeWatcherWatchDirectory",
-          "activeWatcherDeregistered",
           "retiredAt",
           "retiredByUser",
           "retiredByToken",
@@ -9222,7 +9086,7 @@
                 },
                 "watcherStatus": {
                   "deprecated": true,
-                  "description": "Deprecated. Use `connection.state`, or `connection.reason`.",
+                  "description": "Deprecated. Removed on January 4, 2027. Use `connection.state`, or `connection.reason`.",
                   "anyOf": [
                     {
                       "type": "string",
@@ -9250,7 +9114,7 @@
                     }
                   ],
                   "deprecated": true,
-                  "description": "Deprecated. Get the instrument for its `watcher.lastHeartbeatAt`."
+                  "description": "Deprecated. Removed on January 4, 2027. Get the instrument for its `watcher.lastHeartbeatAt`."
                 },
                 "runCount": {
                   "type": "integer",
@@ -9677,23 +9541,6 @@
                     "reason"
                   ],
                   "description": "Whether new files can reach Data Hub. `online`: the watcher checked in within 5 minutes. `restarting`: the watcher stopped for a Windows restart or an automatic update less than 15 minutes ago. `connecting`: the watcher registered and hasn't sent a heartbeat yet, for up to 15 minutes after it registered or the instrument was confirmed; after that the instrument is `offline` with reason `never_checked_in`. `offline`: anything else. This does not take the instrument's status into account: a pending instrument can be `online`."
-                },
-                "watcherStatus": {
-                  "deprecated": true,
-                  "description": "Deprecated. Use `connection.state`, or `connection.reason`.",
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "online",
-                        "offline",
-                        "no_watcher"
-                      ]
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
                 }
               },
               "required": [
@@ -9704,8 +9551,7 @@
                 "lastRunAt",
                 "filesPendingUpload",
                 "runsNeedingAttention",
-                "connection",
-                "watcherStatus"
+                "connection"
               ]
             }
           }

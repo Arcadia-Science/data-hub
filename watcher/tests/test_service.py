@@ -1040,7 +1040,6 @@ def _make_instrument_detail(status: str = "active") -> InstrumentDetailResponse:
         display_name="Test Instrument",
         status=status,  # ty: ignore[invalid-argument-type]
         run_count=0,
-        watcher_count=1,
     )
 
 

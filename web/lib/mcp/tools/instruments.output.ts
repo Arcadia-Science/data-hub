@@ -60,9 +60,7 @@ export const instrumentWatcherSchema = z
       ),
   })
   .nullable()
-  .describe(
-    "The instrument's one active watcher, or null when it has none. Replaces watcherCount, watchersOnline and the activeWatcher* fields."
-  );
+  .describe("The instrument's one active watcher, or null when it has none.");
 
 export const instrumentConnectionSchema = z
   .object({
@@ -90,39 +88,10 @@ export const instrumentListItemSchema = z.object({
   watcher: instrumentWatcherSchema,
   connection: instrumentConnectionSchema,
   pastWatcherCount: pastWatcherCountSchema,
-  filePatterns: z
-    .array(z.string())
-    .meta(
-      deprecated(
-        "Use `watcher.filePatterns`, which keeps the config's order. This list is de-duplicated and sorted."
-      )
-    ),
   runCount: z.number().int(),
   runsThisWeek: z.number().int(),
   lastRunAt: isoDateTime.nullable(),
   createdAt: isoDateTime,
-  activeWatcherId: z
-    .string()
-    .nullable()
-    .meta(
-      deprecated(
-        "Use `watcher.id`. This also names the most recently deregistered watcher when none is active."
-      )
-    ),
-  hasDeregisteredWatcher: z
-    .boolean()
-    .meta(deprecated("Use `pastWatcherCount > 0`, or `connection.reason`.")),
-  lastWatcherHeartbeatAt: isoDateTime
-    .nullable()
-    .meta(deprecated("Use `watcher.lastHeartbeatAt`.")),
-  watcherCount: z
-    .number()
-    .int()
-    .meta(deprecated("An instrument has at most one watcher. Use `watcher`.")),
-  watchersOnline: z
-    .number()
-    .int()
-    .meta(deprecated('Use `connection.state === "online"`.')),
 });
 
 // Object root so 2025-era MCP clients don't SEP-2106-wrap a bare array as
@@ -140,45 +109,7 @@ export const getInstrumentOutputSchema = z.object({
   watcher: instrumentWatcherSchema,
   connection: instrumentConnectionSchema,
   pastWatcherCount: pastWatcherCountSchema,
-  filePatterns: z
-    .array(z.string())
-    .meta(
-      deprecated(
-        "Use `watcher.filePatterns`, which keeps the config's order. This list is de-duplicated and sorted."
-      )
-    ),
   runCount: z.number().int(),
-  watcherCount: z
-    .number()
-    .int()
-    .meta(deprecated("An instrument has at most one watcher. Use `watcher`.")),
-  watchersOnline: z
-    .number()
-    .int()
-    .meta(deprecated('Use `connection.state === "online"`.')),
-  watchersOffline: z.number().int().meta(deprecated("Use `connection.state`.")),
-  lastWatcherHeartbeatAt: isoDateTime
-    .nullable()
-    .meta(deprecated("Use `watcher.lastHeartbeatAt`.")),
-  activeWatcherId: z
-    .string()
-    .nullable()
-    .meta(
-      deprecated(
-        "Use `watcher.id`. This also names the most recently deregistered watcher when none is active."
-      )
-    ),
-  activeWatcherHostname: z
-    .string()
-    .nullable()
-    .meta(deprecated("Use `watcher.hostname`.")),
-  activeWatcherWatchDirectory: z
-    .string()
-    .nullable()
-    .meta(deprecated("Use `watcher.watchDirectory`.")),
-  activeWatcherDeregistered: z
-    .boolean()
-    .meta(deprecated('Use `connection.reason === "deregistered"`.')),
   retiredAt: isoDateTime.nullable(),
   retiredByUser: mcpActorUserSchema.nullable(),
   retiredByToken: mcpActorTokenSchema.nullable(),

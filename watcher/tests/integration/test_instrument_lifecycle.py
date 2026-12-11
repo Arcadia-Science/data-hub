@@ -46,7 +46,6 @@ class TestGetInstrumentDetail:
         assert detail.id == instrument_id
         assert detail.display_name == "Contract Test Instrument"
         assert detail.run_count == 0
-        assert detail.watcher_count == 0
 
     def test_get_instrument_not_found_404(self, client: DataHubClient) -> None:
         with pytest.raises(ApiError) as exc_info:
