@@ -83,6 +83,6 @@ class RunDetailFile(BaseModel):
 
 
 class RunDetailResponse(RunResponse):
-    """GET run detail. `files` is what DishCam uses to pair a capture."""
+    """GET run detail. DishCam pairs a capture from `files`, and TapeStation reads its tape type."""
 
     files: list[RunDetailFile] = Field(default_factory=list)
