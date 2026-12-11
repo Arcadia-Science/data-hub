@@ -2086,6 +2086,11 @@ class Uploader:
         *hashed* unless the server rejected its checksum. The restart after a
         rejection hashes the file again, and the result then holds that hash, the
         stat taken before it, and the restarted upload.
+
+        A failure of the parts or of the complete request aborts the upload before it is
+        reported. When the server refused a part-URL or complete request because the run
+        was deleted, the report is the run's, once (`_note_run_deleted`), and not an upload
+        failure for the file. The server lets the abort through for a deleted run.
         """
         upload = presigned
         upload_id = upload.upload_id
@@ -2118,7 +2123,13 @@ class Uploader:
                 # has exited, so no PUT is still in flight when the upload is
                 # aborted. S3 says to abort only after the parts are done.
                 self._abort_quietly(upload.file_id, upload_id)
-                self._fail_upload(path.name, upload.s3_key, exc)
+                # A refused part-URL request reaches here as the `ApiError` itself:
+                # a 4xx isn't retried, and `_put_parts` raises the first failure
+                # as it was.
+                if is_run_deleted(exc):
+                    self._note_run_deleted(run_id, exc)
+                else:
+                    self._fail_upload(path.name, upload.s3_key, exc)
                 return None
             try:
                 self._complete_with_retries(upload, parts, hashed.crc64nvme)
@@ -2136,7 +2147,10 @@ class Uploader:
                     hashed, upload, upload_id = restarted
                     continue
                 self._abort_quietly(upload.file_id, upload_id)
-                self._fail_upload(path.name, upload.s3_key, exc)
+                if is_run_deleted(exc):
+                    self._note_run_deleted(run_id, exc)
+                else:
+                    self._fail_upload(path.name, upload.s3_key, exc)
                 return None
         return None
 
