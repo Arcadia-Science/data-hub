@@ -44,9 +44,9 @@ export function EditSettingsDialog(
         <DialogHeader>
           <DialogTitle>Edit settings</DialogTitle>
           <DialogDescription>
-            Saved changes reach the watcher within about a minute. If it
-            can&apos;t apply one, it keeps its current settings and the change
-            shows as rejected.
+            Saved changes reach the watcher {props.pickupTime}. If it can&apos;t
+            apply one, it keeps its current settings and the change shows as
+            rejected.
           </DialogDescription>
         </DialogHeader>
         {/* A new revision starts the form again from that revision. */}
