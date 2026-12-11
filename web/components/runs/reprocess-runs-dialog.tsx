@@ -21,7 +21,9 @@ import {
 
 export interface ReprocessRunTarget {
   // Pre-summed by the caller via `reprocessableFileCount` so the dialog never
-  // has to know which file states the endpoint will pick up.
+  // has to know which file states the endpoint will pick up. It counts files by
+  // status, so it can include files the processor does not read, which the
+  // endpoint skips. The copy says "up to" for that reason.
   eligibleFileCount: number;
   instrumentId: string;
   runId: string;
@@ -117,12 +119,13 @@ export function ReprocessRunsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>
-            This will queue <strong>{eligibleFiles}</strong>{" "}
+            This will queue up to <strong>{eligibleFiles}</strong>{" "}
             {eligibleFiles === 1 ? "file" : "files"} for reprocessing.{" "}
             {eligibleFiles === 1 ? "It is" : "They are"} currently in the{" "}
             <em>uploaded</em>, <em>completed</em>, or <em>failed</em> state, or
-            stuck in <em>processing</em>. Each file starts as soon as a
-            processing slot is free, so some may wait as <em>queued</em>.
+            stuck in <em>processing</em>. Files the instrument&apos;s processor
+            doesn&apos;t read are left as they are. Each file starts as soon as
+            a processing slot is free, so some may wait as <em>queued</em>.
             Results will overwrite any existing processed artifacts.
           </AlertDialogDescription>
         </AlertDialogHeader>

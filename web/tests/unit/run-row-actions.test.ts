@@ -105,7 +105,7 @@ describe("canReprocessRun", () => {
 });
 
 describe("reprocessableFileCount", () => {
-  it("sums every bucket the run reprocess endpoint would queue", () => {
+  it("sums every status bucket the run reprocess endpoint considers", () => {
     expect(
       reprocessableFileCount(
         row({

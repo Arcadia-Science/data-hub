@@ -1520,8 +1520,8 @@ describe("Files API", () => {
         token,
         body: {
           s3_bucket: TEST_RAW_BUCKET,
-          s3_key: `${instrumentId}/${skipRunId}/stack.tif`,
-          filename: "stack.tif",
+          s3_key: `${instrumentId}/${skipRunId}/stack.pdf`,
+          filename: "stack.pdf",
         },
       }
     );
@@ -1532,8 +1532,8 @@ describe("Files API", () => {
         token,
         body: {
           s3_bucket: TEST_PROCESSED_BUCKET,
-          s3_key: `${instrumentId}/${skipRunId}/stack.jpg`,
-          filename: "stack.jpg",
+          s3_key: `${instrumentId}/${skipRunId}/stack-preview.pdf`,
+          filename: "stack-preview.pdf",
           category: "processed",
         },
       }
@@ -1550,7 +1550,8 @@ describe("Files API", () => {
     const data = await res.json();
     runReprocessed.parse(data);
     // Lambda is not configured, so the raw file is attempted and fails.
-    // The processed poster must not be in that set.
+    // The processed file must not be in that set. It is a `.pdf`, which the
+    // FPLC processor reads, so only its category keeps it out.
     expect(data.files_queued).toBe(0);
     expect(data.files_failed).toBe(1);
 
@@ -1595,8 +1596,10 @@ describe("Files API", () => {
       return created.id as number;
     }
 
-    const stalledId = await addProcessingFile("stalled.csv");
-    const inFlightId = await addProcessingFile("in-flight.csv");
+    // `.pdf` because the FPLC processor reads nothing else, and a whole-run
+    // reprocess leaves out files the processor does not read.
+    const stalledId = await addProcessingFile("stalled.pdf");
+    const inFlightId = await addProcessingFile("in-flight.pdf");
 
     const db = getTestDb();
     const stalledStartedAt = new Date(Date.now() - 21 * 60 * 1000);

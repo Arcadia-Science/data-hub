@@ -245,7 +245,7 @@ Reprocessing runs server-side processing again. Use it after a file failed or st
 - On the run page, select one or more files in the files table and choose **Reprocess** in the bar at the bottom of the window.
 - To reprocess whole runs, select them in a run list and choose **Reprocess** in the bar.
 
-Reprocessing sends only the original instrument files. Files Data Hub generated, such as videos, previews, and CSVs, can’t be reprocessed themselves and are rebuilt from the originals. Reprocessed files go through a queue; see [How reprocessing is queued](#reprocess-queue).
+Reprocessing sends only the original instrument files. Files Data Hub generated, such as videos, previews, and CSVs, can’t be reprocessed themselves and are rebuilt from the originals. Reprocessing a whole run also skips files the run’s processor doesn’t read, such as a TapeStation run’s CSVs, and leaves them as they are; see [Why an upload sometimes produces nothing](/docs/instrument-preprocessing#why-an-upload-produces-nothing). Reprocessed files go through a queue; see [How reprocessing is queued](#reprocess-queue).
 
 **Delete run** marks the run deleted without removing its stored files. Anyone signed in can delete or restore a run. To find a deleted run, turn on **Show deleted runs** under **Add filter**, then open it and choose **Restore**.
 

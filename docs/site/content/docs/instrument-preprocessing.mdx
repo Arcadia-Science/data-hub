@@ -27,7 +27,7 @@ Two things can make an upload produce nothing, and neither marks the file failed
 - **The processor doesn’t accept the file’s type**: each processor accepts only the file types listed in the table below. A TapeStation run starts processing only on its PDFs, so the peak-table CSVs it writes are stored but don’t start processing on their own.
 - **The instrument has no type set, or a type with no processor**: files upload and stay browsable, but you get no metadata and no reports.
 
-The file-type check also applies when you choose **Reprocess** in the web app. Reprocessing a file that the processor doesn’t accept marks it **Failed**, with a message that names the instrument type. Reprocessing does help when the instrument had no type, or a type with no processor, when the file arrived: set the type, then choose **Reprocess**.
+Reprocessing a whole run skips the files its processor doesn’t accept and leaves them as they are, so a TapeStation run’s CSVs keep their status. Selecting those files in the files table and choosing **Reprocess** still marks them **Failed**, with a message that names the instrument type. Reprocessing does help when the instrument had no type, or a type with no processor, when the file arrived: set the type, then choose **Reprocess**.
 
 ### Set the instrument type [#set-the-instrument-type]
 
@@ -64,7 +64,7 @@ Reads the tape type out of the run's CSV filenames and shows TapeStation reports
 - **Processed files**: none
 - **On the run page**: tape-type badge, a PDF viewer, and peak-table reports
 
-Only the PDF starts processing. A run with only CSVs stays unprocessed, and choosing **Reprocess** on one of its CSVs marks it **Failed**, because the TapeStation processor accepts only PDFs. If a run has no tape-type badge after its CSVs arrive, choose **Reprocess** on its PDF.
+Only the PDF starts processing. A run with only CSVs stays unprocessed, and choosing **Reprocess** on one of its CSVs marks it **Failed**, because the TapeStation processor accepts only PDFs. If a run has no tape-type badge after its CSVs arrive, choose **Reprocess** on its PDF, or reprocess the whole run from a run list. Reprocessing the run leaves its CSVs as they are.
 
 ## Cytiva ÄKTA FPLC [#akta-fplc]
 
@@ -250,7 +250,7 @@ Adding an instrument type is development work in the web app and the Lambda. Pla
 </Step>
 
 <Step>
-**Register it twice.** Add the type to `PROCESSORS` in `lambda/src/data_hub_lambda/processors.py`, with the file types it accepts, and to `PROCESSABLE_INSTRUMENT_TYPES` in `web/lib/instruments/processable-types.ts`. These two lists have to agree. The Lambda uses the first to pick a processor, and the web app uses the second to decide whether to offer **Reprocess**.
+**Register it in the Lambda and the web app.** Add the type to `PROCESSORS` in `lambda/src/data_hub_lambda/processors.py`, with the file types it accepts. Then add the type to `PROCESSABLE_INSTRUMENT_TYPES` in `web/lib/instruments/processable-types.ts`, and the same file endings to `PROCESSOR_FILE_ENDINGS` in that file. The lists have to agree, and a test in `lambda/tests/test_processors.py` fails when they don’t. The Lambda uses `PROCESSORS` to pick a processor. The web app uses the other two to decide whether to offer **Reprocess** and which files a whole-run **Reprocess** queues.
 </Step>
 
 <Step>
