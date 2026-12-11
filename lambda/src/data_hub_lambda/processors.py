@@ -34,14 +34,22 @@ class ProcessorEntry:
     matches_filename: Callable[[str], bool]
 
 
-def _ends_with_any(*suffixes: str) -> Callable[[str], bool]:
-    lowers = tuple(s.lower() for s in suffixes)
+@dataclass(frozen=True)
+class SuffixGate:
+    """A filename gate that accepts any name ending in one of *suffixes*.
 
-    def _match(filename: str) -> bool:
-        name = filename.lower()
-        return any(name.endswith(s) for s in lowers)
+    A class instead of a closure so tests can read the endings and compare them
+    with the list in `web/lib/instruments/processable-types.ts`.
+    """
 
-    return _match
+    suffixes: tuple[str, ...]
+
+    def __call__(self, filename: str) -> bool:
+        return filename.lower().endswith(self.suffixes)
+
+
+def _ends_with_any(*suffixes: str) -> SuffixGate:
+    return SuffixGate(tuple(s.lower() for s in suffixes))
 
 
 PROCESSORS: dict[str, ProcessorEntry] = {

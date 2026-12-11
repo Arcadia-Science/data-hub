@@ -8,17 +8,33 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from data_hub_lambda.api_client import ApiError, DataHubClient, clear_instrument_cache
+from data_hub_lambda.dishcam.filenames import _RUN_JSON_RE, _TIFF_SUFFIXES
+from data_hub_lambda.dishcam.filenames import matches_filename as dishcam_matches_filename
 from data_hub_lambda.handler import lambda_handler
 from data_hub_lambda.models import FileResponse, InstrumentResponse
 from data_hub_lambda.processors import (
     PROCESSORS,
     ProcessorEntry,
+    SuffixGate,
     get_processor,
     matches_any_processor_gate,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PROCESSABLE_TYPES_TS = REPO_ROOT / "web" / "lib" / "instruments" / "processable-types.ts"
+
+
+def _read_ts_file_endings() -> dict[str, set[str]]:
+    """Parse PROCESSOR_FILE_ENDINGS from the web mirror of the filename gates."""
+    text = PROCESSABLE_TYPES_TS.read_text()
+    match = re.search(
+        r"PROCESSOR_FILE_ENDINGS\s*=\s*\{(.*?)}\s*as const",
+        text,
+        re.DOTALL,
+    )
+    assert match is not None, "Could not find PROCESSOR_FILE_ENDINGS in TS"
+    entries = re.findall(r"(\w+)\s*:\s*\[(.*?)]", match.group(1), re.DOTALL)
+    return {key: set(re.findall(r'"([^"]+)"', endings)) for key, endings in entries}
 
 
 class TestFilenameGates:
@@ -98,6 +114,46 @@ class TestFilenameGates:
         assert match is not None, "Could not find PROCESSABLE_INSTRUMENT_TYPES in TS"
         ts_types = set(re.findall(r'"([^"]+)"', match.group(1)))
         assert ts_types == set(PROCESSORS)
+
+    def test_web_endings_cover_exactly_the_registry_types(self) -> None:
+        """PROCESSOR_FILE_ENDINGS needs an entry for every processable type."""
+        assert set(_read_ts_file_endings()) == set(PROCESSORS)
+
+    def test_web_endings_match_suffix_gates(self) -> None:
+        """Whole-run reprocess skips files the Lambda would mark Failed."""
+        ts_endings = _read_ts_file_endings()
+        checked = 0
+        for instrument_type, entry in PROCESSORS.items():
+            gate = entry.matches_filename
+            if not isinstance(gate, SuffixGate):
+                continue
+            checked += 1
+            assert ts_endings[instrument_type] == set(gate.suffixes), instrument_type
+        assert checked > 0
+
+    def test_web_dishcam_gate_matches_dishcam_filenames(self) -> None:
+        """DishCam reads TIFF stacks and the `run.json` sidecar."""
+        assert PROCESSORS["dishcam"].matches_filename is dishcam_matches_filename
+        assert _read_ts_file_endings()["dishcam"] == set(_TIFF_SUFFIXES)
+
+        text = PROCESSABLE_TYPES_TS.read_text()
+        match = re.search(r"DISHCAM_RUN_JSON_RE\s*=\s*/(.+)/([a-z]*);", text)
+        assert match is not None, "Could not find DISHCAM_RUN_JSON_RE in TS"
+        ts_source, ts_flags = match.groups()
+        assert ts_source == _RUN_JSON_RE.pattern
+        # Only `i`: a `g` or `y` flag makes `RegExp.test` remember where it
+        # stopped, so the same name could pass once and fail the next time.
+        assert ts_flags == "i"
+        assert _RUN_JSON_RE.flags & re.IGNORECASE
+
+    def test_every_gate_is_a_suffix_gate_or_dishcam(self) -> None:
+        """A new kind of gate must teach the web mirror and these tests first."""
+        for instrument_type, entry in PROCESSORS.items():
+            gate = entry.matches_filename
+            assert isinstance(gate, SuffixGate) or instrument_type == "dishcam", (
+                f"{instrument_type} has a gate the web mirror in "
+                "processable-types.ts cannot represent; extend it and this test"
+            )
 
 
 class TestInstrumentCache:

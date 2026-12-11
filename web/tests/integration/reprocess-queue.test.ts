@@ -71,7 +71,9 @@ async function seedRun(
     .insert(files)
     .values(
       Array.from({ length: count }, (_, i) => {
-        const filename = `file-${String(i).padStart(3, "0")}.csv`;
+        // `.pdf` is the one ending the FPLC processor reads, and a whole-run
+        // reprocess leaves out raw files the processor does not read.
+        const filename = `file-${String(i).padStart(3, "0")}.pdf`;
         return {
           instrumentRunId: run.id,
           filename,
@@ -248,6 +250,115 @@ describe("Reprocess queue", () => {
         expect(r.errorMessage).toBeNull();
         expect(r.processedAt).toBeNull();
       }
+    });
+
+    it("leaves out files the instrument type's processor does not read", async () => {
+      // The TapeStation processor reads `.pdf` only. Starting a CSV would make
+      // the Lambda mark it Failed, so a whole-run reprocess must not touch it.
+      const tapeStationId = "queue-test-tapestation";
+      const runId = "tape-run";
+      const db = getTestDb();
+      await db.insert(instruments).values({
+        id: tapeStationId,
+        displayName: "Queue Test TapeStation",
+        status: "active",
+        instrumentType: "tape_station",
+      });
+      const [run] = await db
+        .insert(instrumentRuns)
+        .values({ instrumentId: tapeStationId, runId, source: "lambda" })
+        .returning({ id: instrumentRuns.id });
+      const processedAt = new Date(Date.now() - 60 * MINUTE_MS);
+      const seeded = (
+        [
+          ["report.pdf", "completed", null],
+          ["peaks-a.csv", "completed", null],
+          ["peaks-b.csv", "failed", "parser error"],
+          ["peaks-c.csv", "failed", "another parser error"],
+        ] as const
+      ).map(([filename, status, errorMessage]) => ({
+        instrumentRunId: run.id,
+        filename,
+        relativePath: filename,
+        s3Bucket: "test-bucket",
+        s3Key: `${tapeStationId}/${runId}/${filename}`,
+        category: "raw" as const,
+        status,
+        errorMessage,
+        processedAt,
+      }));
+      const rows = await db
+        .insert(files)
+        .values(seeded)
+        .returning({ id: files.id, filename: files.filename });
+      const pdf = rows.filter((r) => r.filename.endsWith(".pdf"));
+      const csvs = rows.filter((r) => r.filename.endsWith(".csv"));
+      const csvIds = csvs.map((r) => r.id);
+      const csvsBefore = await fileRows(csvIds);
+
+      const res = await lambdaApi(
+        `/api/v1/instruments/${tapeStationId}/runs/${runId}/reprocess`,
+        { method: "POST", token }
+      );
+      expect(res.status).toBe(200);
+      const data = runReprocessed.parse(await res.json());
+      expect(data.files_queued).toBe(1);
+      expect(data.files_failed).toBe(0);
+
+      // Only the PDF is invoked, and nothing else starts later.
+      const invocations = await waitForLambdaInvocations(1);
+      expect(await settleLambdaInvocations()).toHaveLength(1);
+      expect(invocations.map((i) => i.key)).toEqual([
+        `${tapeStationId}/${runId}/report.pdf`,
+      ]);
+
+      const [pdfRow] = await fileRows(pdf.map((r) => r.id));
+      expect(["processing", "queued"]).toContain(pdfRow.status);
+      expect(pdfRow.processedAt).toBeNull();
+      // Status, message, and timestamps of every CSV are exactly as seeded.
+      expect(await fileRows(csvIds)).toEqual(csvsBefore);
+      for (const row of await fileRows(csvIds)) {
+        expect(["completed", "failed"]).toContain(row.status);
+        expect(row.processedAt).toEqual(processedAt);
+        expect(row.queuedAt).toBeNull();
+      }
+    });
+
+    it("answers 0 queued when the run holds only files the processor does not read", async () => {
+      const tapeStationId = "queue-test-tapestation-csv-only";
+      const runId = "csv-only";
+      const db = getTestDb();
+      await db.insert(instruments).values({
+        id: tapeStationId,
+        displayName: "Queue Test TapeStation CSV only",
+        status: "active",
+        instrumentType: "tape_station",
+      });
+      const [run] = await db
+        .insert(instrumentRuns)
+        .values({ instrumentId: tapeStationId, runId, source: "lambda" })
+        .returning({ id: instrumentRuns.id });
+      await db.insert(files).values({
+        instrumentRunId: run.id,
+        filename: "peaks.csv",
+        relativePath: "peaks.csv",
+        s3Bucket: "test-bucket",
+        s3Key: `${tapeStationId}/${runId}/peaks.csv`,
+        category: "raw",
+        status: "failed",
+        errorMessage: "parser error",
+        processedAt: new Date(),
+      });
+
+      const res = await lambdaApi(
+        `/api/v1/instruments/${tapeStationId}/runs/${runId}/reprocess`,
+        { method: "POST", token }
+      );
+      expect(res.status).toBe(200);
+      const data = runReprocessed.parse(await res.json());
+      expect(data.files_queued).toBe(0);
+      expect(data.files_failed).toBe(0);
+      expect(await settleLambdaInvocations()).toHaveLength(0);
     });
 
     it("starts the oldest queued files first, across runs", async () => {
@@ -526,7 +637,7 @@ describe("Reprocess queue", () => {
       // The restored run's file is invoked too.
       const invocations = await waitForLambdaInvocations(LIMIT + 2);
       expect(invocations.map((i) => i.key)).toContain(
-        `${instrumentId}/skip-b/file-000.csv`
+        `${instrumentId}/skip-b/file-000.pdf`
       );
     });
 
@@ -570,9 +681,9 @@ describe("Reprocess queue", () => {
   // -------------------------------------------------------------------------
 
   describe("when the Lambda does not run a file", () => {
-    // The seeded files are named file-000.csv, file-001.csv, and so on.
+    // The seeded files are named file-000.pdf, file-001.pdf, and so on.
     const keyOf = (runId: string, index: number) =>
-      `${instrumentId}/${runId}/file-${String(index).padStart(3, "0")}.csv`;
+      `${instrumentId}/${runId}/file-${String(index).padStart(3, "0")}.pdf`;
 
     it.each([502, 403])(
       "marks the file failed when the Lambda answers HTTP %i, and starts the next queued file",

@@ -15,7 +15,10 @@ import { touchRuns } from "@/lib/api/touch-runs";
 import { db } from "@/lib/db";
 import { hasPgErrorCode, LOCK_NOT_AVAILABLE } from "@/lib/db/pg-error";
 import { files, instrumentRuns, instruments } from "@/lib/db/schema";
-import { isProcessableInstrumentType } from "@/lib/instruments/processable-types";
+import {
+  isProcessableInstrumentType,
+  processorAcceptsFilename,
+} from "@/lib/instruments/processable-types";
 import { hasInvokeCredentials, signLambdaInvoke } from "@/lib/lambda";
 import { requestWasNotSent } from "@/lib/lambda-invoke-error";
 import { processingConcurrencyLimit } from "@/lib/runs/processing-limit";
@@ -287,7 +290,11 @@ export type ReprocessRunResult =
     };
 
 // Queues the run's eligible files together through `queueFilesForReprocessing`
-// so REST and MCP share the same per-file checks.
+// so REST and MCP share the same per-file checks. Files the instrument type's
+// processor does not read, such as the CSVs of a TapeStation run, are left out:
+// the Lambda would mark them Failed. They are not touched and not counted in
+// `filesQueued` or `filesFailed`. Reprocessing one of them on its own still
+// goes through `reprocessFile` and fails in the Lambda.
 export async function reprocessRun(
   instrumentId: string,
   runId: string
@@ -322,7 +329,7 @@ export async function reprocessRun(
   }
 
   const eligible = await db
-    .select({ id: files.id })
+    .select({ id: files.id, filename: files.filename })
     .from(files)
     .where(
       and(
@@ -336,7 +343,11 @@ export async function reprocessRun(
       )
     );
 
-  if (eligible.length === 0) {
+  const accepted = eligible.filter((f) =>
+    processorAcceptsFilename(run.instrumentType, f.filename)
+  );
+
+  if (accepted.length === 0) {
     return {
       ok: true,
       instrumentId: run.instrumentId,
@@ -346,7 +357,7 @@ export async function reprocessRun(
     };
   }
 
-  const results = await queueFilesForReprocessing(eligible.map((f) => f.id));
+  const results = await queueFilesForReprocessing(accepted.map((f) => f.id));
   const filesQueued = [...results.values()].filter((r) => r.ok).length;
 
   return {
