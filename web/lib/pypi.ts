@@ -37,7 +37,7 @@ export async function fetchWatcherVersions(): Promise<WatcherVersionsResult> {
     }
 
     const data = (await res.json()) as PypiPackageJson;
-    const releases = data.releases;
+    const { releases } = data;
     if (!releases || typeof releases !== "object") {
       return { ok: false, versions: [] };
     }

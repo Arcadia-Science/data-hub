@@ -247,7 +247,7 @@ export function seriesForFlavor(
 }
 
 export function tmMarkerValue(values: AuntyWellValues): number | null {
-  const tm1 = values.tm1;
+  const { tm1 } = values;
   if (typeof tm1 !== "number" || tm1 === 0 || !Number.isFinite(tm1)) {
     return null;
   }

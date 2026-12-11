@@ -336,7 +336,7 @@ export const reprocessRunTool = {
   scope: "runs:reprocess",
   title: "Reprocess Run",
   description:
-    "Re-run Lambda processing for every uploaded, completed, failed, or stalled raw file on a run. Processed artifacts are skipped. The instrument must have a Lambda processor. Each file starts as soon as a processing slot is free (at most 10 raw files process at once across Data Hub by default), and a file that does not start right away waits with status 'queued'. filesQueued counts every file accepted, whether it started or is waiting. Prefer this over looping reprocess_file for bulk retries after a parser fix, to kick stuck uploads, or to recover files that never reported back from processing.",
+    "Re-run Lambda processing for every uploaded, completed, failed, or stalled raw file on a run. Processed artifacts are skipped. The instrument must have a Lambda processor. Raw files that processor does not read, such as the CSVs of a TapeStation run (it reads only PDFs), are skipped too: they stay as they are and count toward neither filesQueued nor filesFailed. Each file starts as soon as a processing slot is free (at most 10 raw files process at once across Data Hub by default), and a file that does not start right away waits with status 'queued'. filesQueued counts every file accepted, whether it started or is waiting. Prefer this over looping reprocess_file for bulk retries after a parser fix, to kick stuck uploads, or to recover files that never reported back from processing.",
   inputSchema: {
     instrumentId: z.string().describe("Instrument identifier"),
     runId: z.string().describe("Run identifier within the instrument"),

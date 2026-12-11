@@ -10,12 +10,12 @@ export function RunTimestamps({ run }: { run: RunDetail }) {
 
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 py-3 text-muted-foreground text-xs">
-      {run.acquiredAt && (
+      {run.acquiredAt ? (
         <span className="inline-flex items-center gap-1.5">
           <Play aria-hidden="true" className="size-3.5 shrink-0" />
           Run started {formatDateTimeShort(run.acquiredAt, timeZone)}
         </span>
-      )}
+      ) : null}
       <span className="inline-flex items-center gap-1.5">
         <FileText aria-hidden="true" className="size-3.5 shrink-0" />
         Reported {formatDateTimeShort(run.createdAt, timeZone)}

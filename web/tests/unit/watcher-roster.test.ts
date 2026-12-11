@@ -378,10 +378,8 @@ describe("splitWatcherRoster", () => {
         { id: "middle", deletedAt: at(10) },
       ].map((item) => asItem({ ...base, ...item }))
     );
-    expect(deregistered.map((watcher) => watcher.id)).toEqual([
-      "newest",
-      "middle",
-      "old",
-    ]);
+    expect(
+      deregistered.map((deregisteredWatcher) => deregisteredWatcher.id)
+    ).toEqual(["newest", "middle", "old"]);
   });
 });

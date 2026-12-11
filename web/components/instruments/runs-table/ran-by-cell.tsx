@@ -56,7 +56,7 @@ function AttributionAvatars({
     : "inline-flex items-center gap-2";
 
   if (showName && attributions.length === 1) {
-    const attribution = attributions[0];
+    const [attribution] = attributions;
     const isSelf = attribution.userId === currentUserId;
     return (
       <UserAvatarLink
@@ -73,7 +73,7 @@ function AttributionAvatars({
 
   if (showName && attributions.length > 1) {
     const hiddenCount = attributions.length - 1;
-    const first = attributions[0];
+    const [first] = attributions;
     return (
       <span className={rowClassName}>
         <span className={cn("flex", compact ? "-space-x-1" : "-space-x-1.5")}>

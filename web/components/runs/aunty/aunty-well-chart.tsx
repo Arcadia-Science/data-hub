@@ -120,7 +120,7 @@ export function AuntyWellChart({
                 />
               }
             />
-            {marker != null && (
+            {marker !== null && marker !== undefined && (
               <ReferenceLine
                 ifOverflow="extendDomain"
                 label={{
@@ -146,7 +146,7 @@ export function AuntyWellChart({
         </ChartContainer>
       </figure>
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-        {marker != null && (
+        {marker !== null && marker !== undefined && (
           <LegendItem
             color={TM_MARKER_COLOR}
             label={`${fileName} Tm1 (\u00b0C)`}

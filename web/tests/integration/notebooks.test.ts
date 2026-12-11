@@ -1274,7 +1274,7 @@ describe("Lab notebooks API", () => {
         as
       );
       expect(created.runs?.counts.added).toBe(1);
-      const id = created.lab_notebook.id;
+      const { id } = created.lab_notebook;
       expect(
         (await call(notebookPath(id), "PATCH", { name: "Legacy 2" }, as)).status
       ).toBe(200);
@@ -1328,7 +1328,7 @@ describe("Lab notebooks API", () => {
       for (const [path, method, body] of requests) {
         const res = await call(path, method, body, as);
         expect(res.status).toBe(403);
-        const error = (await res.json()).error;
+        const { error } = await res.json();
         expect(error.code).toBe("FORBIDDEN");
         expect(error.message).toMatch(/can't create or change lab notebooks/);
       }

@@ -146,7 +146,7 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
       let removed: number;
       try {
         const result = await removeRunsFromNotebook(target.id, refs);
-        removed = result.counts.removed;
+        ({ removed } = result.counts);
       } catch {
         toast.error(`Couldn't remove runs from “${target.name}”. Try again?`);
         return;
@@ -196,6 +196,7 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
     void (async () => {
       for (const ref of refs) {
         try {
+          // biome-ignore lint/performance/noAwaitInLoops: starts one download at a time so a large selection doesn't flood the API
           await archiveActions.start({
             archiveUrl: buildArchiveHref(ref.instrumentId, ref.runId),
             runId: ref.runId,
@@ -253,8 +254,8 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
           Remove my attribution
         </Button>
 
-        {meta.allCanLink &&
-          (tooManyToLink ? (
+        {meta.allCanLink ? (
+          tooManyToLink ? (
             <DisabledReasonButton
               className="gap-1.5"
               reason={tooManyReason}
@@ -276,7 +277,8 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
               <NotebookPen className="size-3.5" />
               {addLabel}
             </Button>
-          ))}
+          )
+        ) : null}
 
         {meta.allCanLink && notebook ? (
           <RemoveFromThisNotebookButton
@@ -309,7 +311,7 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
             </Button>
           ))}
 
-        {meta.allCanUpload && (
+        {meta.allCanUpload ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -326,9 +328,9 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
             </TooltipTrigger>
             <TooltipContent>Request upload for selected runs</TooltipContent>
           </Tooltip>
-        )}
+        ) : null}
 
-        {meta.allCanDownload && (
+        {meta.allCanDownload ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -344,9 +346,9 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
             </TooltipTrigger>
             <TooltipContent>Download zip archive for each run</TooltipContent>
           </Tooltip>
-        )}
+        ) : null}
 
-        {meta.allCanReprocess && (
+        {meta.allCanReprocess ? (
           <Button
             className="gap-1.5"
             disabled={isPending}
@@ -358,9 +360,9 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
             <RotateCw className="size-3.5" />
             Reprocess
           </Button>
-        )}
+        ) : null}
 
-        {meta.allCanDelete && (
+        {meta.allCanDelete ? (
           <Button
             className="gap-1.5 text-destructive hover:text-destructive"
             disabled={isPending}
@@ -372,7 +374,7 @@ export function RunBulkActionBar({ notebook }: { notebook?: BulkBarNotebook }) {
             <Trash2 className="size-3.5" />
             Delete
           </Button>
-        )}
+        ) : null}
       </BulkActionBarShell>
 
       <ReprocessRunsDialog

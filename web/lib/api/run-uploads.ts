@@ -78,7 +78,7 @@ async function runWasDeleted(runUuid: string): Promise<boolean> {
     .from(instrumentRuns)
     .where(eq(instrumentRuns.id, runUuid))
     .limit(1);
-  return row?.deletedAt != null;
+  return row?.deletedAt !== null && row?.deletedAt !== undefined;
 }
 
 // Runs when the UPDATE queued fewer files than were asked for. A deleted run

@@ -25,5 +25,11 @@ def matches_filename(filename: str) -> bool:
     `run.json` therefore also passes the handler's union gate for every
     instrument type. The extra instrument lookup is cheap; the per-type
     gate still rejects it on non-DishCam instruments.
+
+    `processorAcceptsFilename` in `web/lib/instruments/processable-types.ts`
+    mirrors this gate to pick the files a whole-run reprocess queues.
+    `lambda/tests/test_processors.py` checks the TIFF endings and the
+    `run.json` pattern against it, but not a new condition added here, so
+    update the mirror by hand too.
     """
     return is_tiff(filename) or is_run_json(filename)

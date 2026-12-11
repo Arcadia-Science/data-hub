@@ -24,7 +24,7 @@ export type SlackWebhookUrl = z.infer<typeof slackWebhookUrlSchema>;
 export function normalizeSlackWebhookUrlInput(
   v: string | null | undefined
 ): string | null {
-  if (v == null) {
+  if (v === null || v === undefined) {
     return null;
   }
   const trimmed = v.trim();

@@ -113,7 +113,7 @@ function keyOf(spec: FixtureSpec): string {
     spec.ageMs === null ? "no heartbeat" : `heartbeat ${spec.ageMs} ms old`;
   const registered = `registered ${spec.registeredAgeMs ?? MINUTE_MS} ms ago`;
   const confirmed =
-    spec.confirmedAgeMs == null
+    spec.confirmedAgeMs === null || spec.confirmedAgeMs === undefined
       ? "never pending"
       : `confirmed ${spec.confirmedAgeMs} ms ago`;
   return `${deregistered}${spec.status} (${spec.reason ?? "no reason"}), ${heartbeat}, ${registered}, ${spec.instrumentStatus ?? "active"} instrument ${confirmed}`;

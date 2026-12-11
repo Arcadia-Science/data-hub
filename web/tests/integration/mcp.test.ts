@@ -14,7 +14,7 @@ import {
 } from "@/tests/integration/helpers";
 
 /** Bump when adding/removing an MCP tool so the change shows up in review. */
-const EXPECTED_MCP_TOOL_COUNT = 52;
+const EXPECTED_MCP_TOOL_COUNT = 51;
 
 function jsonRpc(method: string, params: unknown = {}, id = 1) {
   return {
@@ -197,7 +197,6 @@ describe("MCP Server (HTTP)", () => {
     expect(toolNames).toContain("reprocess_run");
     expect(toolNames).toContain("cancel_queued_files");
     expect(toolNames).toContain("delete_run");
-    expect(toolNames).toContain("dismiss_file");
     expect(toolNames).toContain("delete_files");
     expect(toolNames).toContain("restore_files");
     expect(toolNames).toContain("get_run_report");
@@ -208,6 +207,8 @@ describe("MCP Server (HTTP)", () => {
     expect(toolNames).toContain("search_docs");
     expect(toolNames).toContain("read_doc");
     expect(toolNames).toContain("search_changelog");
+    // Removed after `delete_files` replaced it.
+    expect(toolNames).not.toContain("dismiss_file");
     expect(toolNames).toHaveLength(EXPECTED_MCP_TOOL_COUNT);
   });
 
@@ -226,7 +227,7 @@ describe("MCP Server (HTTP)", () => {
     expect(res.status).toBe(200);
     const data = await parseSseResponse(res);
     expect(data.result.isError).toBeFalsy();
-    const text = data.result.content[0].text;
+    const { text } = data.result.content[0];
     const payload = JSON.parse(text) as { instruments: unknown[] };
     expect(payload.instruments).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: instrumentId })])

@@ -78,7 +78,7 @@ Page IDs are the page's path under `docs/site/content/docs/` (`manage-tokens`, `
 ## Tests
 
 - `tests/unit/mcp-docs-search.test.ts` holds real questions, each with the page that should answer it. The page must be in the top three results, and the search must count at least one answer. It also holds questions the docs don't answer, which must get no answers. Add a question when someone reports a search that missed.
-- `tests/unit/mcp-changelog-search.test.ts` does the same for the changelog, and covers date ranges, ordering, the limit, filler words, and the size of the largest allowed result. If that last test fails, lower `MAX_LIMIT`.
+- `tests/unit/mcp-changelog-search.test.ts` does the same for the changelog, and covers date ranges, ordering, the limit, and filler words.
 - `tests/unit/changelog-links.test.ts` covers the link builder and which entries start open.
 - `tests/unit/mcp-docs-markdown.test.ts` covers section splitting, page references, and page ID suggestions.
 - `tests/mcp/mcp-protocol.test.ts` covers the tools and the resource template over the in-memory transport.

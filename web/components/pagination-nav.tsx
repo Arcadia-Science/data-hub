@@ -33,7 +33,7 @@ function getVisiblePages(
 
   const start = Math.max(2, page - 1);
   const end = Math.min(totalPages - 1, page + 1);
-  for (let i = start; i <= end; i++) {
+  for (let i = start; i <= end; i += 1) {
     pages.push(i);
   }
 

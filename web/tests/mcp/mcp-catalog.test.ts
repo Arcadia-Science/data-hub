@@ -35,7 +35,7 @@ describe("MCP catalog document", () => {
 
   it("publishes outputSchema for every tool", () => {
     const doc = buildMcpCatalogDocument();
-    expect(MCP_TOOL_DEFS).toHaveLength(52);
+    expect(MCP_TOOL_DEFS).toHaveLength(51);
     for (const def of MCP_TOOL_DEFS) {
       expect(def.outputSchema, `${def.name} missing outputSchema`).toBeTruthy();
       const tool = doc.tools.find((t) => t.name === def.name);
@@ -44,9 +44,12 @@ describe("MCP catalog document", () => {
       }
       // Object roots expose `type`; discriminated unions may be `oneOf`/`anyOf`.
       expect(
-        tool.outputSchema.type != null ||
-          tool.outputSchema.oneOf != null ||
-          tool.outputSchema.anyOf != null,
+        (tool.outputSchema.type !== null &&
+          tool.outputSchema.type !== undefined) ||
+          (tool.outputSchema.oneOf !== null &&
+            tool.outputSchema.oneOf !== undefined) ||
+          (tool.outputSchema.anyOf !== null &&
+            tool.outputSchema.anyOf !== undefined),
         `${def.name} catalog outputSchema missing type/oneOf/anyOf`
       ).toBe(true);
     }
@@ -60,7 +63,10 @@ describe("MCP catalog document", () => {
     }
     expect(archive.outputSchema.type).toBe("object");
     expect(
-      archive.outputSchema.oneOf != null || archive.outputSchema.anyOf != null
+      (archive.outputSchema.oneOf !== null &&
+        archive.outputSchema.oneOf !== undefined) ||
+        (archive.outputSchema.anyOf !== null &&
+          archive.outputSchema.anyOf !== undefined)
     ).toBe(true);
   });
 
@@ -103,8 +109,7 @@ describe("MCP catalog document", () => {
     const instruments = (
       list?.outputSchema.properties as Record<string, SchemaNode> | undefined
     )?.instruments.items as SchemaNode;
-    const status = (instruments.properties as Record<string, SchemaNode>)
-      .status;
+    const { status } = instruments.properties as Record<string, SchemaNode>;
     expect(status).toEqual({
       anyOf: [
         { type: "string", enum: instrumentStatusSchema.options },

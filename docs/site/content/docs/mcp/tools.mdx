@@ -10,6 +10,8 @@ Every tool returns JSON in a single text content block. When a tool fails, it se
 
 When the database is busy and the tool saved nothing, the message is "The database is busy. Try again in 10 seconds." Wait that long, then call the tool again with the same arguments.
 
+When something else goes wrong on the server, the message says Data Hub hit an unexpected server error and leaves out the details, which stay in the server logs. If the tool saved nothing, the message says to try again in a minute, and to report the problem with `send_feedback` if it fails again. If the tool may have saved some changes before it failed, the message says so. Check what was saved before you call the tool again.
+
 Connecting needs the `read` scope. Every tool without a `readOnly` annotation also needs `write`. See [MCP overview](/docs/mcp) for sign-in and client setup.
 
 <McpToolCatalog />

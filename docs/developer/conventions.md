@@ -28,7 +28,7 @@ Lambda dispatch and web reprocess eligibility use **`instrument_type`**, not the
 
 1. Set (or add) the appropriate `instrument_type` on the instrument row
 2. Register a processor for that type in `lambda/src/data_hub_lambda/processors.py`
-3. Add the same type to `PROCESSABLE_INSTRUMENT_TYPES` in `web/lib/instruments/processable-types.ts`
+3. Add the same type to `PROCESSABLE_INSTRUMENT_TYPES` in `web/lib/instruments/processable-types.ts`, and the file endings its gate accepts to `PROCESSOR_FILE_ENDINGS` in the same file. A whole-run reprocess queues only files that pass that gate, and `lambda/tests/test_processors.py` fails when the two lists disagree
 
 The shared `Instrument` enum in `packages/shared` is optional legacy naming for watcher/CLI display — it is not the Lambda support gate.
 

@@ -3,6 +3,8 @@ import {
   type AuthInfo,
   InMemoryTransport,
   McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
   ResourceTemplate,
 } from "@modelcontextprotocol/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,12 +29,17 @@ vi.mock("@/lib/mcp/client-name", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/mcp/client-name")>();
   return {
     ...actual,
-    mcpClientLabel: (authInfo: unknown) => mcpClientLabel(authInfo),
+    mcpClientLabel: (info: unknown) => mcpClientLabel(info),
   };
 });
 
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { DATABASE_BUSY_MESSAGE } from "@/lib/api/errors";
+import {
+  guardQuery,
+  type QueryCallback,
+  type QueryTarget,
+} from "@/lib/db/query-guard";
 import { currentDbRequestContext } from "@/lib/db/request-context";
 import {
   DatabaseUnavailableError,
@@ -44,6 +51,8 @@ import {
   trackDocsSearch,
   trackFileDownload,
   trackMcpConnect,
+  UNEXPECTED_ERROR_MESSAGE,
+  UNEXPECTED_ERROR_WROTE_MESSAGE,
   withMcpTracking,
 } from "@/lib/mcp/analytics";
 
@@ -66,6 +75,9 @@ function connectionReset() {
   markUnavailable(error);
   return error;
 }
+
+// Lets queued statements reach a fake query target.
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function trackedServer() {
   const server = new McpServer({ name: "data-hub-test", version: "0.0.0" });
@@ -137,23 +149,33 @@ describe("withMcpTracking", () => {
     });
   });
 
-  it("records an exception and rethrows it", async () => {
+  it("records an exception and answers with a generic tool error", async () => {
     vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValueOnce(31_000);
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const failure = new Error("db down");
     const server = trackedServer();
     const tool = server.registerTool(
       "get_run",
       { inputSchema: z.object({}) },
       () => {
-        throw new Error("db down");
+        throw failure;
       }
     );
-    await expect(tool.executor({}, httpCtx() as never)).rejects.toThrow(
-      "db down"
-    );
+    await expect(tool.executor({}, httpCtx() as never)).resolves.toEqual({
+      content: [{ type: "text", text: UNEXPECTED_ERROR_MESSAGE }],
+      isError: true,
+    });
     await expect(lastProps()).resolves.toMatchObject({
       outcome: "exception",
       duration_bucket: "over_30s",
     });
+    // The error object goes to the log whole, so the stack and cause are kept.
+    expect(consoleError).toHaveBeenCalledWith(
+      "[mcp] tool get_run failed:",
+      failure
+    );
   });
 
   it("answers busy when the database is unavailable and nothing was stored", async () => {
@@ -182,9 +204,12 @@ describe("withMcpTracking", () => {
     );
   });
 
-  it("rethrows an unavailable database error after the tool wrote something", async () => {
-    const server = trackedServer();
+  it("warns that changes may be saved when an unavailable database error follows a write", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
     const failure = new DatabaseUnavailableError("budget ran out");
+    const server = trackedServer();
     const tool = server.registerTool(
       "claim_run",
       { inputSchema: z.object({}) },
@@ -197,20 +222,111 @@ describe("withMcpTracking", () => {
       }
     );
 
-    await expect(tool.executor({}, httpCtx() as never)).rejects.toBe(failure);
+    await expect(tool.executor({}, httpCtx() as never)).resolves.toEqual({
+      content: [{ type: "text", text: UNEXPECTED_ERROR_WROTE_MESSAGE }],
+      isError: true,
+    });
     await expect(lastProps()).resolves.toMatchObject({ outcome: "exception" });
+    expect(consoleError).toHaveBeenCalledWith(
+      "[mcp] tool claim_run failed:",
+      failure
+    );
   });
 
-  it("rethrows a database error that isn't about availability", async () => {
-    const server = trackedServer();
+  it("hides the SQL and values of a database error that isn't about availability", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
     const failure = new DrizzleQueryError(
-      "select 1",
-      [],
+      'select "secret_column" from "secrets" where "id" = $1',
+      ["secret-value-123"],
       Object.assign(new Error("syntax error"), {
         code: "42601",
         severity: "ERROR",
       })
     );
+    const server = trackedServer();
+    const tool = server.registerTool(
+      "get_run",
+      { inputSchema: z.object({}) },
+      () => {
+        throw failure;
+      }
+    );
+
+    const result = await tool.executor({}, httpCtx() as never);
+    expect(result).toEqual({
+      content: [{ type: "text", text: UNEXPECTED_ERROR_MESSAGE }],
+      isError: true,
+    });
+    expect(JSON.stringify(result)).not.toContain("secret_column");
+    expect(JSON.stringify(result)).not.toContain("secret-value-123");
+    expect(consoleError).toHaveBeenCalledWith(
+      "[mcp] tool get_run failed:",
+      failure
+    );
+  });
+
+  // A tool that runs a read and a write side by side: the read fails while the
+  // write is still running, and the write then lands.
+  it("waits for a statement still running before it says nothing was saved", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const pending = new Map<string, QueryCallback>();
+    const target: QueryTarget = {
+      close: () => undefined,
+      dispatch: (config, _values, callback) => {
+        pending.set(String(config.text), callback);
+      },
+      transactionStatus: () => "I",
+    };
+    const run = (text: string) => {
+      const ctx = currentDbRequestContext();
+      if (!ctx) {
+        throw new Error("no request context");
+      }
+      return guardQuery(ctx, target, { text });
+    };
+    const server = trackedServer();
+    const tool = server.registerTool(
+      "claim_runs",
+      { inputSchema: z.object({}) },
+      async () => {
+        await Promise.all([
+          run("select 1"),
+          run("insert into runs (id) values (1)"),
+        ]);
+        return { content: [{ type: "text" as const, text: "ok" }] };
+      }
+    );
+
+    const answer = tool.executor({}, httpCtx() as never);
+    await tick();
+    pending.get("select 1")?.(
+      Object.assign(new Error("syntax error"), {
+        code: "42601",
+        severity: "ERROR",
+      })
+    );
+    await tick();
+    pending.get("insert into runs (id) values (1)")?.(null, {
+      command: "INSERT",
+    });
+
+    await expect(answer).resolves.toEqual({
+      content: [{ type: "text", text: UNEXPECTED_ERROR_WROTE_MESSAGE }],
+      isError: true,
+    });
+  });
+
+  it("rethrows a ProtocolError from a tool unchanged", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const failure = new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      "Bad input"
+    );
+    const server = trackedServer();
     const tool = server.registerTool(
       "get_run",
       { inputSchema: z.object({}) },
@@ -220,6 +336,7 @@ describe("withMcpTracking", () => {
     );
 
     await expect(tool.executor({}, httpCtx() as never)).rejects.toBe(failure);
+    expect(consoleError).not.toHaveBeenCalled();
   });
 
   it("gives each tool call its own database context", async () => {
@@ -311,20 +428,54 @@ describe("withMcpTracking", () => {
     });
   });
 
-  it("records a resource exception", async () => {
+  it("records a resource exception and throws a generic error", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const failure = new Error("nope");
     const server = trackedServer();
     const resource = server.registerResource(
       "me",
       "datahub://me",
       { description: "me" },
       () => {
-        throw new Error("nope");
+        throw failure;
       }
     );
+    const read = async () =>
+      resource.readCallback(new URL("datahub://me"), httpCtx() as never);
+    const thrown = await read().catch((error: unknown) => error);
+
+    expect(thrown).toBeInstanceOf(ProtocolError);
+    expect(thrown).toMatchObject({
+      code: ProtocolErrorCode.InternalError,
+      message: UNEXPECTED_ERROR_MESSAGE,
+    });
+    await expect(lastProps()).resolves.toMatchObject({ outcome: "exception" });
+    expect(consoleError).toHaveBeenCalledWith(
+      "[mcp] resource me failed:",
+      failure
+    );
+  });
+
+  it("rethrows a ProtocolError from a resource unchanged", async () => {
+    const failure = new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      "Bad URI"
+    );
+    const server = trackedServer();
+    const resource = server.registerResource(
+      "me",
+      "datahub://me",
+      { description: "me" },
+      () => {
+        throw failure;
+      }
+    );
+
     await expect(
       resource.readCallback(new URL("datahub://me"), httpCtx() as never)
-    ).rejects.toThrow("nope");
-    await expect(lastProps()).resolves.toMatchObject({ outcome: "exception" });
+    ).rejects.toBe(failure);
   });
 
   it("records a prompt that takes arguments", async () => {
@@ -353,6 +504,52 @@ describe("withMcpTracking", () => {
     await expect(lastProps()).resolves.toMatchObject({
       prompt: "find_my_runs",
     });
+  });
+
+  it("throws a generic error when a prompt fails, and records nothing", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const failure = new Error("prompt broke");
+    const server = trackedServer();
+    const prompt = server.registerPrompt(
+      "find_my_runs",
+      { description: "mine" },
+      () => {
+        throw failure;
+      }
+    );
+    const thrown = await prompt
+      .handler({}, httpCtx() as never)
+      .catch((error: unknown) => error);
+
+    expect(thrown).toBeInstanceOf(ProtocolError);
+    expect(thrown).toMatchObject({
+      code: ProtocolErrorCode.InternalError,
+      message: UNEXPECTED_ERROR_MESSAGE,
+    });
+    expect(trackEvent).not.toHaveBeenCalled();
+    expect(consoleError).toHaveBeenCalledWith(
+      "[mcp] prompt find_my_runs failed:",
+      failure
+    );
+  });
+
+  it("rethrows a ProtocolError from a prompt unchanged", async () => {
+    const failure = new ProtocolError(
+      ProtocolErrorCode.InvalidParams,
+      "Bad argument"
+    );
+    const server = trackedServer();
+    const prompt = server.registerPrompt(
+      "find_my_runs",
+      { description: "mine" },
+      () => {
+        throw failure;
+      }
+    );
+
+    await expect(prompt.handler({}, httpCtx() as never)).rejects.toBe(failure);
   });
 
   it("still serves a schemaless tool over the MCP transport", async () => {

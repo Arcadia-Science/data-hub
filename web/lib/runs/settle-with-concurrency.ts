@@ -23,6 +23,7 @@ export async function settleWithConcurrency<T, R>(
       try {
         results[index] = {
           status: "fulfilled",
+          // biome-ignore lint/performance/noAwaitInLoops: each worker runs its items one at a time; the workers themselves run in parallel
           value: await task(items[index], index),
         };
       } catch (reason) {

@@ -21,7 +21,6 @@ export function toPixel(value: unknown): number | undefined {
   if (typeof value === "string" && PIXEL_DIMENSION.test(value)) {
     return Number.parseInt(value, 10);
   }
-  return;
 }
 
 function getStaticImageData(

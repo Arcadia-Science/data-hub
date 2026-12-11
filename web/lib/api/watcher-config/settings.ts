@@ -138,6 +138,7 @@ export function checkRunDetectionPattern(pattern: string): RegexCheck {
   }
   let match: RegExpExecArray | null;
   try {
+    // biome-ignore lint/correctness/noUnusedInstantiation: compiling the pattern throws when its syntax is invalid
     new RegExp(pattern);
     match = new RegExp(`${pattern}|`).exec("");
   } catch (err) {

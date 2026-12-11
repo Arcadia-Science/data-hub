@@ -15,14 +15,14 @@
       "!lib/mcp/docs/docs-bundle.snapshot.json"
     ]
   },
-  // ultracite 7.12 turned on the rules marked "ultracite 7.12" below and the
-  // `useSortedKeys` and `useSortedPackageJson` assists. The code doesn't follow
-  // them yet, so they stay off until a cleanup turns each one on.
   "assist": {
     "actions": {
       "source": {
-        "useSortedKeys": "off",
-        "useSortedPackageJson": "off"
+        // Sorting would reorder object keys alphabetically, which changes the
+        // order of fields in API responses and the API and MCP docs, and the
+        // order of lists built with `Object.keys`. It also breaks up keys
+        // whose order means something, such as `{ r, g, b }`.
+        "useSortedKeys": "off"
       }
     }
   },
@@ -37,35 +37,28 @@
       },
       "complexity": {
         "noExcessiveCognitiveComplexity": "off",
-        "noRedundantDefaultExport": "off", // ultracite 7.12
-        "noUselessReturn": "off", // ultracite 7.12
         "noVoid": "off"
       },
-      "correctness": {
-        "noUnusedInstantiation": "off" // ultracite 7.12
-      },
       "performance": {
-        "noAwaitInLoops": "off", // ultracite 7.12
-        "noJsxPropsBind": "off", // ultracite 7.12
+        // An inline handler such as `onClick={() => …}` only costs a render
+        // when the child is memoized. Wrapping every one in `useCallback`
+        // adds code without making the app faster.
+        "noJsxPropsBind": "off",
         "useTopLevelRegex": "off"
       },
       "style": {
-        "noIncrementDecrement": "off", // ultracite 7.12
-        "noNestedTernary": "off",
-        "useConsistentMethodSignatures": "off", // ultracite 7.12
-        "useDestructuring": "off", // ultracite 7.12
-        "useErrorCause": "off" // ultracite 7.12
+        "noNestedTernary": "off"
       },
       "suspicious": {
         // TODO: replace index-based React keys in skeleton rows, pagination,
         // and static lists with stable identifiers, then re-enable this rule.
         "noArrayIndexKey": "off",
         "noControlCharactersInRegex": "off",
-        "noEqualsToNull": "off", // ultracite 7.12
-        "noLeakedRender": "off", // ultracite 7.12
-        "noNestedPromises": "off", // ultracite 7.12
-        "noShadow": "off", // ultracite 7.12
-        "noUnnecessaryConditions": "off" // ultracite 7.12
+        // Biome reads types too narrowly here. It calls a check always true
+        // or always false for refs and component state that change later,
+        // and for index lookups and CSV fields that can be missing at
+        // runtime. Following it would remove checks the code needs.
+        "noUnnecessaryConditions": "off"
       }
     }
   },
@@ -74,6 +67,18 @@
       "includes": ["components/ui/**"],
       "linter": {
         "enabled": false
+      }
+    },
+    {
+      // Tests, scripts, and the local seed await in loops to keep setup,
+      // seeding, and assertions in order.
+      "includes": ["tests/**", "scripts/**", "lib/db/seed.ts"],
+      "linter": {
+        "rules": {
+          "performance": {
+            "noAwaitInLoops": "off"
+          }
+        }
       }
     }
   ]

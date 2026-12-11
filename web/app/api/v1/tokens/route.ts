@@ -86,7 +86,7 @@ export const POST = withApiRoute(async (request: NextRequest) => {
   if (!validation.ok) {
     return apiError(400, VALIDATION_ERROR, validation.error);
   }
-  const scopes = validation.scopes;
+  const { scopes } = validation;
 
   let expiresAt: Date | null = null;
   if (body.expires_at) {

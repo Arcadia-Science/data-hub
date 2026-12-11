@@ -33,8 +33,8 @@ export function uploadFailedNotificationText(
   failedCount: number,
   reason: UploadFailureReason
 ): string {
-  const files = failedCount === 1 ? "1 file" : `${failedCount} files`;
-  return `${files} couldn't upload: ${UPLOAD_FAILURE_SUMMARY[reason]}.`;
+  const failedFiles = failedCount === 1 ? "1 file" : `${failedCount} files`;
+  return `${failedFiles} couldn't upload: ${UPLOAD_FAILURE_SUMMARY[reason]}.`;
 }
 
 // Files of one run that failed for the same reason in the same folder, as the

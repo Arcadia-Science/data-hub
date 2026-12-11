@@ -147,7 +147,7 @@ describe("Slack app settings", () => {
   });
 
   it("keeps both changes when two admins save different fields at once", async () => {
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0; round < 5; round += 1) {
       const [first, second] = await Promise.all([
         api("/api/v1/settings/integrations/slack", {
           method: "PUT",

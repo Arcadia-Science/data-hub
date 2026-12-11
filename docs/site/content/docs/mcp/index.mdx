@@ -115,8 +115,6 @@ The assistant reads the guides and the changelog. It doesn’t read the generate
 
 A deleted file stays in storage and records who deleted it. `list_run_files` leaves deleted files out unless you pass `includeDeleted: true`, and then shows when each was deleted and by whom. `get_file` still finds a deleted file by its ID. A file that’s still being processed can’t be deleted until it finishes.
 
-`dismiss_file` is deprecated. It deletes one file by its ID, and it will be removed. Use `delete_files` instead.
-
 ## Interactive run reports [#interactive-run-reports]
 
 Clients that support MCP Apps, an extension of the Model Context Protocol, show the same interactive run report as the web app when the assistant calls `get_run_report`. The report includes image carousels, plate maps, and the Aunty plate with its well charts. Clients without MCP Apps support get the same data as text and describe it instead.

@@ -18,7 +18,7 @@ const NO_LINES: readonly QpcrMeltingSparklineLine[] = [];
 
 // Memoized so opening or closing the well dialog does not re-render up to 384
 // sparklines behind it.
-export const QpcrMeltingPlateGrid = memo(function QpcrMeltingPlateGrid({
+export const QpcrMeltingPlateGrid = memo(function QpcrMeltingPlateGridView({
   channel,
   onWellClick,
   seriesIds,

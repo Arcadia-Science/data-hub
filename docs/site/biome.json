@@ -26,15 +26,9 @@
     "enabled": true,
     "rules": {
       "complexity": {
-        "noImportantStyles": "off",
-        "noUselessReturn": "off"
-      },
-      "style": {
-        "useDestructuring": "off"
+        "noImportantStyles": "off"
       },
       "suspicious": {
-        "noEqualsToNull": "off",
-        "noShadow": "off",
         "noUnnecessaryConditions": "off"
       }
     },
@@ -47,8 +41,7 @@
     "actions": {
       "source": {
         "organizeImports": "on",
-        "useSortedKeys": "off",
-        "useSortedPackageJson": "off"
+        "useSortedKeys": "off"
       }
     }
   },

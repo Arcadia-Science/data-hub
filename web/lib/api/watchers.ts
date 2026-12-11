@@ -164,7 +164,7 @@ export async function enforceWatcherBinding(
   const claimable =
     verdict === "tofu" ||
     isBoundToOtherToken(authResult, watcher.registeredByToken);
-  const tokenId = authResult.tokenId;
+  const { tokenId } = authResult;
   if (!(claimable && tokenId)) {
     return apiError(403, FORBIDDEN, "Token is not authorized for this watcher");
   }
@@ -493,21 +493,21 @@ export async function cancelRunUploadRequests(
     return revertedIds.length;
   }
 
-  const count = revertedIds.length;
+  const revertedCount = revertedIds.length;
   await executor.insert(watcherEvents).values({
     watcherId: watcher.id,
     eventType: "upload_requests_cancelled",
-    message: `Cancelled ${count} requested ${count === 1 ? "upload" : "uploads"} because run ${run.runId} was deleted`,
+    message: `Cancelled ${revertedCount} requested ${revertedCount === 1 ? "upload" : "uploads"} because run ${run.runId} was deleted`,
     details: {
       kind: "upload_requests_cancelled",
       reason: "run_deleted",
       run_id: run.runId,
-      cancelled_count: count,
+      cancelled_count: revertedCount,
     },
     timestamp: new Date(),
   });
 
-  return count;
+  return revertedCount;
 }
 
 type UploadRevertReason =
@@ -629,6 +629,7 @@ export async function deregisterInstrumentWatchers(
     );
 
   for (const watcher of active) {
+    // biome-ignore lint/performance/noAwaitInLoops: the executor can be a transaction, which runs one query at a time
     await deregisterWatcherRow(watcher, "instrument_retired", actor, executor);
   }
 
@@ -803,7 +804,7 @@ export type WatcherDetail = WatcherListItem & {
 
 // React.cache() deduplicates calls within a single request — used by both
 // generateMetadata (for the page title) and the page body (for rendering).
-export const getWatcherById = cache(async function getWatcherById(
+export const getWatcherById = cache(async function loadWatcherById(
   watcherId: string
 ): Promise<WatcherDetail | null> {
   const [row] = await db

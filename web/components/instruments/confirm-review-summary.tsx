@@ -40,6 +40,12 @@ export function ConfirmReviewSummary({
     ? presetRunDetectionName(detection.pattern)
     : null;
 
+  const uploadModeLabel = watcher
+    ? watcher.uploadMode === "manual"
+      ? "Manual"
+      : "Automatic"
+    : EMPTY;
+
   return (
     <dl className="m-0">
       <SummaryRow label="Registered from">
@@ -94,13 +100,7 @@ export function ConfirmReviewSummary({
           EMPTY
         )}
       </SummaryRow>
-      <SummaryRow label="Upload mode">
-        {watcher
-          ? watcher.uploadMode === "manual"
-            ? "Manual"
-            : "Automatic"
-          : EMPTY}
-      </SummaryRow>
+      <SummaryRow label="Upload mode">{uploadModeLabel}</SummaryRow>
     </dl>
   );
 }

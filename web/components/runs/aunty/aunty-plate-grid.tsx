@@ -19,7 +19,7 @@ import {
 
 // Memoized so opening or closing the well dialog does not re-render up to 384
 // sparklines behind it.
-export const AuntyPlateGrid = memo(function AuntyPlateGrid({
+export const AuntyPlateGrid = memo(function AuntyPlateGridView({
   experiment,
   onWellClick,
   seriesId,

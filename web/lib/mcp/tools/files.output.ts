@@ -88,13 +88,6 @@ export const reprocessFileOutputSchema = z.object({
   fileId: z.number().int(),
 });
 
-export const dismissFileOutputSchema = z.object({
-  id: z.number().int(),
-  filename: z.string(),
-  deletedAt: isoDateTime,
-  alreadyApplied: z.boolean(),
-});
-
 // One file's result when several are deleted or restored. A failure that stops
 // one file leaves the others alone, so it sits in the list, not in an error.
 const fileFailureSchema = z.object({

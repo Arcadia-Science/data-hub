@@ -33,7 +33,9 @@ export function RunSectionHeading({
   const resolved = actions ?? injected;
   const heading = (
     <h2 className="min-w-0 font-semibold text-sm">
-      {countLabel == null ? title : `${title} (${countLabel})`}
+      {countLabel === null || countLabel === undefined
+        ? title
+        : `${title} (${countLabel})`}
     </h2>
   );
   if (!resolved) {

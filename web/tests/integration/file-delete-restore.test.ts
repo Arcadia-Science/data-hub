@@ -1879,25 +1879,32 @@ describe("Deleting and restoring files", () => {
       const dataLine = text
         .split("\n")
         .find((line) => line.startsWith("data: "));
-      const result = JSON.parse((dataLine ?? "").slice("data: ".length)).result;
+      const { result } = JSON.parse((dataLine ?? "").slice("data: ".length));
       return {
         isError: result.isError as boolean | undefined,
         text: result.content[0].text as string,
       };
     }
 
-    it("dismiss_file deletes an uploaded file, and the run's file list no longer shows it", async () => {
+    it("delete_files deletes an uploaded file, and the run's file list no longer shows it", async () => {
       const run = await seedRun();
       const kept = await seedRaw(run, "kept.tif");
       const gone = await seedRaw(run, "gone.tif");
 
-      const deleted = await callTool("dismiss_file", { fileId: gone.id });
-      expect(deleted.isError).toBeFalsy();
-      expect(JSON.parse(deleted.text)).toMatchObject({
-        id: gone.id,
-        filename: "gone.tif",
-        alreadyApplied: false,
+      const deleted = await callTool("delete_files", {
+        instrumentId,
+        runId: run.runId,
+        fileIds: [gone.id],
       });
+      expect(deleted.isError).toBeFalsy();
+      expect(JSON.parse(deleted.text).results).toEqual([
+        expect.objectContaining({
+          ok: true,
+          id: gone.id,
+          filename: "gone.tif",
+          alreadyApplied: false,
+        }),
+      ]);
       const row = await readFile(gone.id);
       expect(row.deletedAt).not.toBeNull();
       expect(row.deletedBy).toBe(personId);
@@ -1927,20 +1934,6 @@ describe("Deleting and restoring files", () => {
       expect(link.isError).toBeFalsy();
       expect(JSON.parse(link.text).downloadUrl).toContain(gone.s3Key);
     });
-
-    it("dismiss_file says why a file that is processing can't be deleted", async () => {
-      const run = await seedRun();
-      const busy = await seedRaw(run, "busy.tif", {
-        status: "processing",
-        processingStartedAt: new Date(),
-      });
-
-      const refused = await callTool("dismiss_file", { fileId: busy.id });
-
-      expect(refused.isError).toBe(true);
-      expect(refused.text).toContain("Wait for processing to finish");
-      expect((await readFile(busy.id)).deletedAt).toBeNull();
-    });
   });
 
   // -------------------------------------------------------------------------
@@ -1962,7 +1955,7 @@ describe("Deleting and restoring files", () => {
       ]);
 
       const applied = [first, second].map((outcome) => {
-        const result = outcome.results[0];
+        const [result] = outcome.results;
         return result?.ok ? result.alreadyApplied : null;
       });
       expect(applied.sort()).toEqual([false, true]);
@@ -2025,7 +2018,7 @@ describe("Deleting and restoring files", () => {
 
 // Resolves once another connection waits for a row lock on `files`.
 async function waitForLockWait() {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
     const waiting = await getTestDb().execute(
       sql`select 1 from pg_stat_activity
           where datname = current_database()

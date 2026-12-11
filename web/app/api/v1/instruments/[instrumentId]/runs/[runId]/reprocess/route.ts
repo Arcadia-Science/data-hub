@@ -17,8 +17,10 @@ interface RouteContext {
 // Run-level convenience endpoint that queues every `uploaded`, `completed`,
 // `failed`, or stalled `processing` raw file on the run for reprocessing.
 // Each file starts as soon as a processing slot is free, and a file that does
-// not start right away waits as `queued`. Processed artifacts are skipped. Used
-// by the runs list row/bulk actions.
+// not start right away waits as `queued`. Processed artifacts are skipped. So
+// are raw files the instrument type's processor does not read, such as the
+// CSVs of a TapeStation run: they are left as they are and counted in neither
+// `files_queued` nor `files_failed`. Used by the runs list row/bulk actions.
 // ---------------------------------------------------------------------------
 
 export const POST = withApiRoute(

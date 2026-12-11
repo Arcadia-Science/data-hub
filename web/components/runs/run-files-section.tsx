@@ -331,7 +331,7 @@ function RunFilesSectionContent({
         <div className="flex items-center justify-between gap-2 border-t px-3 py-2 text-muted-foreground text-sm tabular-nums">
           <span className="flex flex-wrap items-center gap-x-1.5">
             <span>{footer.summary}</span>
-            {footer.link && (
+            {footer.link ? (
               <>
                 <span aria-hidden="true">&middot;</span>
                 <button
@@ -350,7 +350,7 @@ function RunFilesSectionContent({
                   {footer.link.label}
                 </button>
               </>
-            )}
+            ) : null}
           </span>
           <span>
             {stats.pending} waiting on the instrument PC &middot;{" "}

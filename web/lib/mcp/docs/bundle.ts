@@ -122,9 +122,9 @@ function sharesWordStem(a: string, b: string): boolean {
 /** Levenshtein distance: the fewest single-letter edits from `a` to `b`. */
 function editDistance(a: string, b: string): number {
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
-  for (let i = 1; i <= a.length; i++) {
+  for (let i = 1; i <= a.length; i += 1) {
     const current = [i];
-    for (let j = 1; j <= b.length; j++) {
+    for (let j = 1; j <= b.length; j += 1) {
       const substitution = a[i - 1] === b[j - 1] ? 0 : 1;
       current[j] = Math.min(
         previous[j] + 1,

@@ -25,7 +25,7 @@ export const WATCHER_FEATURES = {
 export type WatcherFeature = keyof typeof WATCHER_FEATURES;
 
 export interface WatcherClient {
-  supports(feature: WatcherFeature): boolean;
+  supports: (feature: WatcherFeature) => boolean;
   version: string | null;
 }
 

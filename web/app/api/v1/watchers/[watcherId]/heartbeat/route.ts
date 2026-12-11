@@ -66,7 +66,7 @@ export const POST = withApiRoute(
     if (body instanceof Response) {
       return body;
     }
-    const status = body.status;
+    const { status } = body;
 
     const timestamp = body.timestamp ? new Date(body.timestamp) : new Date();
     if (Number.isNaN(timestamp.getTime())) {

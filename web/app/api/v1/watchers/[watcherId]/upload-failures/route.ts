@@ -60,7 +60,7 @@ export const POST = withApiRoute(
     // Tell the people who requested the files, after the response. Only files
     // this call moved count, so a retried report notifies nobody twice.
     if (result.groups.length > 0) {
-      const origin = new URL(request.url).origin;
+      const { origin } = new URL(request.url);
       after(() =>
         notifyUploadFailed({
           groups: result.groups,

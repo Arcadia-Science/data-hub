@@ -41,7 +41,7 @@ export default async function Page(props: PageProps<"/docs/[...slug]">) {
   const markdownUrl = getPageMarkdownUrl(page).url;
   const mcpCatalogToc = getMcpPageToc(params.slug);
   const cliCatalogToc = getCliPageToc(params.slug);
-  let toc = page.data.toc;
+  let { toc } = page.data;
   if (mcpCatalogToc) {
     toc = [...toc, ...mcpCatalogToc];
   }

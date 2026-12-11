@@ -434,7 +434,7 @@ export async function getWatcherHealth(
   dayList.forEach((day, dayIndex) => {
     const edges = edgesByDay[dayIndex];
     const blocks: HealthBlock[] = [];
-    for (let slot = 0; slot < BLOCKS_PER_DAY; slot++) {
+    for (let slot = 0; slot < BLOCKS_PER_DAY; slot += 1) {
       const bounds = { start: edges[slot], end: edges[slot + 1] };
       const seen = heartbeatsByBlock.get(dayIndex * BLOCKS_PER_DAY + slot);
       const heartbeats = seen?.heartbeats ?? 0;

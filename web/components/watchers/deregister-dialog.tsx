@@ -84,13 +84,13 @@ export function DeregisterDialog({
           <AlertDialogTitle>Deregister watcher?</AlertDialogTitle>
           <AlertDialogDescription>
             Stop the watcher service on the instrument PC before deregistering.
-            {hostname && (
+            {hostname ? (
               <>
                 {" "}
                 The watcher on <strong>{hostname}</strong> will no longer be
                 able to send heartbeats or events.
               </>
-            )}
+            ) : null}
             {!hostname &&
               " The watcher will no longer be able to send heartbeats or events."}
           </AlertDialogDescription>
@@ -102,7 +102,7 @@ export function DeregisterDialog({
             onClick={handleDeregister}
             variant="destructive"
           >
-            {isPending && <Loader2 className="size-4 animate-spin" />}
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Deregister
           </AlertDialogAction>
         </AlertDialogFooter>

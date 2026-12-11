@@ -26,10 +26,10 @@ type AnyTransaction = NodePgTransaction<
 >;
 
 interface TransactionClient {
-  getTransactionStatus(): TransactionStatus;
-  off(event: "error", listener: (error: Error) => void): unknown;
-  on(event: "error", listener: (error: Error) => void): unknown;
-  release(error?: Error): void;
+  getTransactionStatus: () => TransactionStatus;
+  off: (event: "error", listener: (error: Error) => void) => unknown;
+  on: (event: "error", listener: (error: Error) => void) => unknown;
+  release: (error?: Error) => void;
 }
 
 // Mirrors Drizzle's internal `PgTransaction.getTransactionConfigSQL`.

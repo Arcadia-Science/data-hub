@@ -1352,7 +1352,7 @@ describe("Deleting and restoring files over REST and MCP", () => {
       const dataLine = text
         .split("\n")
         .find((line) => line.startsWith("data: "));
-      const result = JSON.parse((dataLine ?? "").slice("data: ".length)).result;
+      const { result } = JSON.parse((dataLine ?? "").slice("data: ".length));
       return {
         isError: result.isError as boolean | undefined,
         text: result.content[0].text as string,
@@ -1464,6 +1464,7 @@ describe("Deleting and restoring files over REST and MCP", () => {
         status: 404,
         filename: null,
       });
+      expect(await isDeleted(busy.id)).toBe(false);
       expect(await isDeleted(elsewhere.id)).toBe(false);
     });
 
@@ -1639,40 +1640,6 @@ describe("Deleting and restoring files over REST and MCP", () => {
         deletedBy: null,
         deletedByToken: null,
       });
-    });
-
-    it("dismiss_file still deletes one file, says it is deprecated, and names delete_files", async () => {
-      const run = await seedRun();
-      const file = await seedRaw(run, "a.tif");
-      const other = await seedRaw(run, "b.tif");
-      const video = await seedProcessed(run, "a.mp4", file.id);
-
-      const deleted = await callTool("dismiss_file", { fileId: file.id });
-
-      expect(deleted.isError).toBeFalsy();
-      expect(JSON.parse(deleted.text)).toMatchObject({
-        id: file.id,
-        alreadyApplied: false,
-      });
-      expect((await readFile(file.id)).deletedBy).toBe(personId);
-      // It never took the files linked to the one it deleted.
-      expect(await isDeleted(video.id)).toBe(false);
-      expect(await isDeleted(other.id)).toBe(false);
-
-      const list = await api("/mcp/v1", {
-        method: "POST",
-        token: mcpToken,
-        headers: { Accept: "application/json, text/event-stream" },
-        body: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-      });
-      const text = await list.text();
-      const line = text.split("\n").find((l) => l.startsWith("data: "));
-      const tools = JSON.parse((line ?? "").slice("data: ".length)).result
-        .tools as { name: string; description: string }[];
-      const description = tools.find(
-        (tool) => tool.name === "dismiss_file"
-      )?.description;
-      expect(description).toMatch(/^Deprecated: use delete_files/);
     });
   });
 });

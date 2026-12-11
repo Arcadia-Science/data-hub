@@ -8,7 +8,7 @@ import { watcherReleaseConfig } from "@/lib/db/schema";
  * version with it.
  */
 export const getLatestWatcherVersion = cache(
-  async function getLatestWatcherVersion(): Promise<string | null> {
+  async function loadLatestWatcherVersion(): Promise<string | null> {
     const [row] = await db
       .select({ latestVersion: watcherReleaseConfig.latestVersion })
       .from(watcherReleaseConfig)

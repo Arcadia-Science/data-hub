@@ -87,6 +87,7 @@ export async function runInstrumentOfflineAlerts(
         case "none":
           break;
         case "start":
+          // biome-ignore lint/performance/noAwaitInLoops: handles one instrument at a time; each step runs its own transaction and sends Slack DMs
           await startClock(instrument.instrumentId, now);
           summary.started += 1;
           break;
@@ -150,7 +151,7 @@ async function sendOfflineAlert(
   now: Date,
   origin: string
 ): Promise<boolean> {
-  const reason = instrument.connection.reason;
+  const { reason } = instrument.connection;
   if (reason === null) {
     return false;
   }

@@ -5,7 +5,6 @@ import {
   createContext,
   type ReactNode,
   use,
-  useRef,
   useState,
   useTransition,
 } from "react";
@@ -143,7 +142,7 @@ function SignInSubmit({
       type="submit"
       variant="outline"
     >
-      {pending ? SIGNING_IN_LABEL : children}
+      {pending ? SIGNING_IN_LABEL : (children ?? null)}
     </Button>
   );
 }
@@ -169,15 +168,12 @@ export function useClientSignIn(
   const [error, setError] = useState<string | null>(null);
   const [handoff, setHandoff] = useState(false);
   const [isPending, startTransition] = useTransition();
-  const runRef = useRef(run);
-  runRef.current = run;
-
   const submit = (formData?: FormData) => {
     setError(null);
     setHandoff(false);
     startTransition(async () => {
       try {
-        const message = await runRef.current(formData);
+        const message = await run(formData);
         if (message) {
           setError(message);
           return;

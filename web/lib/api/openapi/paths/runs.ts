@@ -145,7 +145,7 @@ registry.registerPath({
   path: "/instruments/{instrumentId}/runs/{runId}/reprocess",
   operationId: "reprocessInstrumentRun",
   summary: "Reprocess a run",
-  description: `${scoped("runs:reprocess")} Queues every \`uploaded\`, \`failed\`, \`completed\`, or stalled \`processing\` raw file on the run for reprocessing. Each file starts as soon as a processing slot is free (at most 10 raw files process at once by default), and a file that does not start right away waits as \`queued\`. \`files_queued\` counts every file accepted, whether it started or is waiting. Processed artifacts are skipped. The instrument must have a Lambda processor. ${WATCHER_TOKEN_OWN_INSTRUMENT}`,
+  description: `${scoped("runs:reprocess")} Queues every \`uploaded\`, \`failed\`, \`completed\`, or stalled \`processing\` raw file on the run for reprocessing. Each file starts as soon as a processing slot is free (at most 10 raw files process at once by default), and a file that does not start right away waits as \`queued\`. \`files_queued\` counts every file accepted, whether it started or is waiting. Processed artifacts are skipped. The instrument must have a Lambda processor. Raw files that processor does not read, such as the CSVs of a TapeStation run (it reads only PDFs), are skipped too: they stay as they are and count toward neither \`files_queued\` nor \`files_failed\`. ${WATCHER_TOKEN_OWN_INSTRUMENT}`,
   tags: tag,
   security: bearerSecurity,
   request: { params: runParams },

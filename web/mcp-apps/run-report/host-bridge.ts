@@ -151,7 +151,7 @@ export function useOpenLinkInterceptor(
     }
 
     const onClick = (event: MouseEvent) => {
-      const target = event.target;
+      const { target } = event;
       if (!(target instanceof Element)) {
         return;
       }
@@ -204,6 +204,6 @@ export function readPersistedFileId(key: string): number | undefined {
   try {
     return parsePersistedFileId(window.localStorage.getItem(key));
   } catch {
-    return;
+    // Reading localStorage throws when storage is blocked, so there is no saved file id.
   }
 }

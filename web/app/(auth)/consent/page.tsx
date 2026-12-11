@@ -14,7 +14,7 @@ function redirectHostsFromUris(uris: string[] | null | undefined): string[] {
   const hosts = new Set<string>();
   for (const uri of uris) {
     try {
-      const host = new URL(uri).host;
+      const { host } = new URL(uri);
       if (host) {
         hosts.add(host);
       }

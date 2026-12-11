@@ -11,7 +11,7 @@ import { isValidTimeZone, TIMEZONE_COOKIE_NAME } from "@/lib/date";
  * Last resort is UTC.
  */
 export const getViewerTimeZone = cache(
-  async function getViewerTimeZone(): Promise<string> {
+  async function resolveViewerTimeZone(): Promise<string> {
     const value = (await cookies()).get(TIMEZONE_COOKIE_NAME)?.value;
     if (value && isValidTimeZone(value)) {
       return value;

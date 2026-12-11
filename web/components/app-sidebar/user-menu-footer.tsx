@@ -88,11 +88,11 @@ export function UserMenuFooter({
                 <span className="truncate font-medium">
                   {avatarUser.displayName}
                 </span>
-                {user.email && (
+                {user.email ? (
                   <span className="truncate text-muted-foreground text-xs">
                     {user.email}
                   </span>
-                )}
+                ) : null}
               </div>
               {unseen ? (
                 <span className="sr-only">New changelog entries</span>

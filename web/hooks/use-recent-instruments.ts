@@ -107,7 +107,7 @@ export function useRecentInstruments() {
   const recordVisit = useCallback((instrument: RecentInstrument) => {
     setRecent((current) => {
       const existing = current.find(
-        (entry) => entry.instrumentId === instrument.instrumentId
+        (candidate) => candidate.instrumentId === instrument.instrumentId
       );
       const entry: RecentInstrument = {
         instrumentId: instrument.instrumentId,

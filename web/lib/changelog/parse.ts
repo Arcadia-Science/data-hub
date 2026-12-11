@@ -46,7 +46,7 @@ export function parseChangelogFile(
     doc = YAML.parse(split.frontmatter);
   } catch (error) {
     const message = error instanceof Error ? error.message : "invalid YAML";
-    throw new Error(`${filename}: ${message}`);
+    throw new Error(`${filename}: ${message}`, { cause: error });
   }
 
   const parsed = frontmatterSchema.safeParse(doc ?? {});

@@ -1,4 +1,9 @@
-import type { AuthInfo, McpServer } from "@modelcontextprotocol/server";
+import {
+  type AuthInfo,
+  type McpServer,
+  ProtocolError,
+  ProtocolErrorCode,
+} from "@modelcontextprotocol/server";
 import {
   type AnalyticsEvents,
   durationBucket,
@@ -8,11 +13,11 @@ import {
 } from "@/lib/analytics/track";
 import { DATABASE_BUSY_MESSAGE } from "@/lib/api/errors";
 import {
-  canAnswerNothingStored,
+  canPromiseNothingStored,
   createDbRequestContext,
   runWithDbRequestContext,
 } from "@/lib/db/request-context";
-import { describeForLog } from "@/lib/db/unavailable";
+import { describeForLog, isDatabaseUnavailable } from "@/lib/db/unavailable";
 import { mcpClientLabel } from "@/lib/mcp/client-name";
 
 // What a tool returns when it failed because the database was unavailable and
@@ -22,6 +27,37 @@ function databaseBusyToolResult() {
     content: [{ type: "text" as const, text: DATABASE_BUSY_MESSAGE }],
     isError: true,
   };
+}
+
+// What the client sees when something unexpected fails on the server. The real
+// error can carry SQL text and bound values, so it goes to the server log only.
+// A client may call the tool again only when nothing could have been stored.
+export const UNEXPECTED_ERROR_MESSAGE =
+  "Data Hub couldn't complete this request because of an unexpected server error. Try again in a minute. If it fails again, report it with send_feedback.";
+export const UNEXPECTED_ERROR_WROTE_MESSAGE =
+  "Data Hub couldn't complete this request because of an unexpected server error, and some changes may already be saved. Check what was saved before you try again.";
+
+function unexpectedErrorToolResult(mayHaveStored: boolean) {
+  return {
+    content: [
+      {
+        type: "text" as const,
+        text: mayHaveStored
+          ? UNEXPECTED_ERROR_WROTE_MESSAGE
+          : UNEXPECTED_ERROR_MESSAGE,
+      },
+    ],
+    isError: true,
+  };
+}
+
+// What a resource read or prompt fetch throws in place of the real error. The
+// SDK sends a thrown error's message to the client as the JSON-RPC error.
+function unexpectedProtocolError() {
+  return new ProtocolError(
+    ProtocolErrorCode.InternalError,
+    UNEXPECTED_ERROR_MESSAGE
+  );
 }
 
 function mcpUserId(authInfo: AuthInfo | undefined): string | undefined {
@@ -215,11 +251,6 @@ export function trackMcpConnect(req: Request): void {
     });
 }
 
-/**
- * Wraps tool, resource, and prompt registration so every call is counted
- * once, without editing each handler. Resource URIs are not recorded: template
- * URIs contain instrument ids.
- */
 type AnyFn = (...args: unknown[]) => unknown;
 
 // The SDK overloads `register*` on schema generics. A loose view keeps the
@@ -235,6 +266,20 @@ interface LooseServer {
   registerTool: (name: string, config: unknown, cb: AnyFn) => unknown;
 }
 
+/**
+ * Wraps tool, resource, and prompt registration so every call is counted
+ * once, without editing each handler. Resource URIs are not recorded: template
+ * URIs contain instrument ids.
+ *
+ * It also keeps server internals away from the client. Handlers return
+ * expected failures as values and never throw on purpose, so a throw is a bug
+ * or an outage, and its message can hold SQL text and bound values. The wrapper
+ * logs the error in full and answers with a fixed message instead: a tool
+ * error for a tool, a JSON-RPC internal error for a resource or prompt. A tool
+ * that failed while the database was unavailable and stored nothing answers
+ * "busy". A `ProtocolError` is the SDK's own deliberate error type, so it
+ * passes through unchanged.
+ */
 export function withMcpTracking(server: McpServer): McpServer {
   const loose = server as unknown as LooseServer;
   const registerTool = loose.registerTool.bind(loose);
@@ -261,7 +306,11 @@ export function withMcpTracking(server: McpServer): McpServer {
         });
         return result;
       } catch (error) {
-        if (await canAnswerNothingStored(dbContext, error)) {
+        // Waits for statements still running, such as the other half of a
+        // `Promise.all`, so the answer only invites a retry when nothing was
+        // stored.
+        const nothingStored = await canPromiseNothingStored(dbContext);
+        if (nothingStored && isDatabaseUnavailable(error)) {
           console.error(
             `[db] database unavailable, answered busy to ${name}: ${describeForLog(error)}`
           );
@@ -277,7 +326,11 @@ export function withMcpTracking(server: McpServer): McpServer {
           outcome: "exception",
           duration_bucket: durationBucket(Date.now() - started),
         });
-        throw error;
+        if (error instanceof ProtocolError) {
+          throw error;
+        }
+        console.error(`[mcp] tool ${name} failed:`, error);
+        return unexpectedErrorToolResult(!nothingStored);
       }
     });
 
@@ -302,7 +355,11 @@ export function withMcpTracking(server: McpServer): McpServer {
             resource: name,
             outcome: "exception",
           });
-          throw error;
+          if (error instanceof ProtocolError) {
+            throw error;
+          }
+          console.error(`[mcp] resource ${name} failed:`, error);
+          throw unexpectedProtocolError();
         }
       }
     );
@@ -310,7 +367,16 @@ export function withMcpTracking(server: McpServer): McpServer {
   loose.registerPrompt = (name, config, cb) =>
     registerPrompt(name, config, async (...args: unknown[]) => {
       const ctx = args.at(-1);
-      const result = await cb(...args);
+      let result: unknown;
+      try {
+        result = await cb(...args);
+      } catch (error) {
+        if (error instanceof ProtocolError) {
+          throw error;
+        }
+        console.error(`[mcp] prompt ${name} failed:`, error);
+        throw unexpectedProtocolError();
+      }
       trackForCaller("mcp_prompt_get", ctx, { prompt: name });
       return result;
     });

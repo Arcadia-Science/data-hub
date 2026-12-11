@@ -57,7 +57,7 @@ export function compareVersions(
   if (!(left && right)) {
     return null;
   }
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 3; i += 1) {
     if (left.core[i] !== right.core[i]) {
       return left.core[i] < right.core[i] ? -1 : 1;
     }

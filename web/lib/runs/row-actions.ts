@@ -39,7 +39,9 @@ export function canDownloadRun(row: RunRow): boolean {
 // Mirrors the server-side file filter in `reprocessRun`, which queues raw
 // files in REPROCESSABLE_STATUSES plus any whose `processing` has passed the
 // stall window. Keeping the buckets in one place stops the bulk action bar
-// from disagreeing with what the endpoint would actually do.
+// from disagreeing with what the endpoint would actually do. A row carries
+// counts and no filenames, so this cannot tell which files the processor
+// reads. `reprocessRun` skips the others, so the count is an upper bound.
 export function reprocessableFileCount(row: RunRow): number {
   return (
     row.files_uploaded +

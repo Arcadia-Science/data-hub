@@ -24,7 +24,10 @@ function structuredPayload<T>(result: CallToolResult): T {
       .join("\n");
     throw new Error(text || "Tool call failed");
   }
-  if (result.structuredContent != null) {
+  if (
+    result.structuredContent !== null &&
+    result.structuredContent !== undefined
+  ) {
     return result.structuredContent as T;
   }
   const textBlock = result.content?.find((block) => block.type === "text");

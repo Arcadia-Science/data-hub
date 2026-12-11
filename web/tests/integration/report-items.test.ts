@@ -285,9 +285,9 @@ describe("Report Items API", () => {
     const anchorName = "WellB01_Point0137_ChannelFITC.png";
     const [anchor] = await api(path(`kind=image&search=${anchorName}`), {
       token,
-    }).then((res) =>
-      res.json().then((body: { data: { id: number }[] }) => body.data)
-    );
+    })
+      .then((response) => response.json())
+      .then((payload: { data: { id: number }[] }) => payload.data);
 
     const res = await api(path(`kind=image&anchor=${anchor.id}`), { token });
     expect(res.status).toBe(200);
@@ -299,9 +299,9 @@ describe("Report Items API", () => {
   });
 
   it("reports a null anchor index when the anchor is not in the kind", async () => {
-    const [csv] = await api(path("kind=spectrum&search=peaks"), { token }).then(
-      (res) => res.json().then((body: { data: { id: number }[] }) => body.data)
-    );
+    const [csv] = await api(path("kind=spectrum&search=peaks"), { token })
+      .then((response) => response.json())
+      .then((payload: { data: { id: number }[] }) => payload.data);
 
     const res = await api(path(`kind=image&anchor=${csv.id}`), { token });
     expect(res.status).toBe(200);

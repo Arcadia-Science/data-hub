@@ -20,6 +20,7 @@ export async function requestFileUploads(
 ): Promise<RequestUploadsResult> {
   for (let start = 0; start < fileIds.length; start += MAX_UPLOAD_FILE_IDS) {
     const batch = fileIds.slice(start, start + MAX_UPLOAD_FILE_IDS);
+    // biome-ignore lint/performance/noAwaitInLoops: sends one batch at a time and stops at the first refusal
     const res = await fetch(
       `/api/v1/instruments/${instrumentId}/runs/${encodeURIComponent(runId)}/request-upload`,
       {

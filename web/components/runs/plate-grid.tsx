@@ -24,7 +24,7 @@ const TILE_CLASS =
 // tiles behind it. Only the two tiles that gain or lose the tab stop update.
 // The grid position goes in as two numbers, not a style object, so a tile's
 // props stay equal between renders and the memo holds.
-const WellTile = memo(function WellTile<W extends { well: string }>({
+const WellTile = memo(function WellTileView<W extends { well: string }>({
   className,
   gridColumn,
   gridRow,
@@ -89,8 +89,8 @@ export function PlateGrid<W extends { well: string }>({
   const hintId = useId();
 
   const firstPlaced = useMemo(() => {
-    for (let row = 0; row < layout.rows; row++) {
-      for (let col = 0; col < layout.cols; col++) {
+    for (let row = 0; row < layout.rows; row += 1) {
+      for (let col = 0; col < layout.cols; col += 1) {
         const well = layout.byPos.get(plateCellKey(row, col));
         if (well) {
           return well.well;

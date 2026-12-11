@@ -3516,7 +3516,7 @@
     {
       "name": "reprocess_run",
       "title": "Reprocess Run",
-      "description": "Re-run Lambda processing for every uploaded, completed, failed, or stalled raw file on a run. Processed artifacts are skipped. The instrument must have a Lambda processor. Each file starts as soon as a processing slot is free (at most 10 raw files process at once across Data Hub by default), and a file that does not start right away waits with status 'queued'. filesQueued counts every file accepted, whether it started or is waiting. Prefer this over looping reprocess_file for bulk retries after a parser fix, to kick stuck uploads, or to recover files that never reported back from processing.",
+      "description": "Re-run Lambda processing for every uploaded, completed, failed, or stalled raw file on a run. Processed artifacts are skipped. The instrument must have a Lambda processor. Raw files that processor does not read, such as the CSVs of a TapeStation run (it reads only PDFs), are skipped too: they stay as they are and count toward neither filesQueued nor filesFailed. Each file starts as soon as a processing slot is free (at most 10 raw files process at once across Data Hub by default), and a file that does not start right away waits with status 'queued'. filesQueued counts every file accepted, whether it started or is waiting. Prefer this over looping reprocess_file for bulk retries after a parser fix, to kick stuck uploads, or to recover files that never reported back from processing.",
       "group": "runs",
       "scope": "runs:reprocess",
       "annotations": {
@@ -7649,62 +7649,6 @@
           "results",
           "linked",
           "counts"
-        ]
-      }
-    },
-    {
-      "name": "dismiss_file",
-      "title": "Dismiss File (Deprecated)",
-      "description": "Deprecated: use delete_files, which takes up to 100 files of a run, can delete their linked files too, and has restore_files to undo it. It still works, for one file by its ID, and will be removed. Soft-delete a file from a run, whether or not it has been uploaded. The file stays in storage and records who deleted it. It is refused while the file is queued or still processing (a stalled file can be deleted), and for a file of a deleted run. Idempotent: deleting an already-deleted file succeeds as a no-op. Deletes only that file, never its linked files.",
-      "group": "files",
-      "scope": "files:delete",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": true
-      },
-      "inputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "fileId": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991,
-            "description": "Numeric file ID"
-          }
-        },
-        "required": [
-          "fileId"
-        ],
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "integer",
-            "minimum": -9007199254740991,
-            "maximum": 9007199254740991
-          },
-          "filename": {
-            "type": "string"
-          },
-          "deletedAt": {
-            "type": "string",
-            "format": "date-time",
-            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
-          },
-          "alreadyApplied": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id",
-          "filename",
-          "deletedAt",
-          "alreadyApplied"
         ]
       }
     },

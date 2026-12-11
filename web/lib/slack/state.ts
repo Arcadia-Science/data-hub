@@ -45,8 +45,8 @@ export function verifyState(state: string): { userId: string } {
   let decoded: string;
   try {
     decoded = Buffer.from(state, "base64url").toString("utf8");
-  } catch {
-    throw new Error("Invalid state encoding");
+  } catch (error) {
+    throw new Error("Invalid state encoding", { cause: error });
   }
 
   const parts = decoded.split(".");

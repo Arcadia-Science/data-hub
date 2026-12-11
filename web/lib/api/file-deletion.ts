@@ -544,6 +544,7 @@ export async function deleteFiles(
         }
       }
       for (const [instrumentId, instrumentFileIds] of byInstrument) {
+        // biome-ignore lint/performance/noAwaitInLoops: every query runs in one transaction, and a transaction runs one query at a time
         await revertPendingUploadRequests(
           instrumentId,
           tx,
@@ -812,6 +813,7 @@ export async function restoreFiles(
     // files in the batch both want goes to the first.
     const restoredRuns: string[] = [];
     for (const row of toRestore) {
+      // biome-ignore lint/performance/noAwaitInLoops: restores one file at a time, in the order asked, so a name two files want goes to the first
       const result = await restoreOne(tx, row);
       results.set(row.id, result);
       if (result.ok) {
@@ -820,6 +822,7 @@ export async function restoreFiles(
     }
     const linked: RestoredLinkedFile[] = [];
     for (const row of linkedRows) {
+      // biome-ignore lint/performance/noAwaitInLoops: restores one file at a time, in the order asked, so a name two files want goes to the first
       const result = await restoreOne(tx, row);
       if (result.ok) {
         restoredRuns.push(row.instrumentRunId);

@@ -296,6 +296,7 @@ export const authInstance = betterAuth({
 
 export type Session = typeof authInstance.$Infer.Session;
 
+// biome-ignore lint/complexity/noRedundantDefaultExport: `npx auth generate` loads the config from the default export
 export default authInstance;
 
 // Drop-in replacement for Auth.js's `auth()`. Returns Better Auth's

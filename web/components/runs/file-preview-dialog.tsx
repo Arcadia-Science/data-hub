@@ -309,7 +309,7 @@ export function FilePreviewDialog({
               {current?.filename}
             </DialogTitle>
             <div className="flex shrink-0 items-center gap-1.5">
-              {current?.downloadable && (
+              {current?.downloadable ? (
                 <Button asChild size="sm" variant="outline">
                   <a
                     download={current.filename}
@@ -320,7 +320,7 @@ export function FilePreviewDialog({
                     Download
                   </a>
                 </Button>
-              )}
+              ) : null}
               {row !== null &&
                 target !== null &&
                 !isRunDeleted &&
@@ -491,11 +491,11 @@ export function FilePreviewDialog({
           )}
           {state?.status === "ready" && (
             <>
-              {state.preview.truncated && (
+              {state.preview.truncated ? (
                 <p className="text-muted-foreground text-xs">
                   Showing the first part of this file.
                 </p>
-              )}
+              ) : null}
               <PreviewBody
                 onPageChange={setPage}
                 page={page}
@@ -577,9 +577,9 @@ function LinkedFileItem({
   const label = linkedFileLabel(relation, deleted);
   return (
     <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-      {label.lead && (
+      {label.lead ? (
         <span className="text-muted-foreground">{label.lead}</span>
-      )}
+      ) : null}
       <button
         className={cn(
           "rounded-sm text-left font-mono text-[13px] underline decoration-border underline-offset-4 outline-none hover:decoration-foreground focus-visible:ring-2 focus-visible:ring-ring",

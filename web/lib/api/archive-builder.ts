@@ -139,7 +139,9 @@ export async function invokeBuildArchive(
       source_bucket: f.sourceBucket,
       // Snake-cased to match the Lambda payload contract. Omitted when null so
       // the builder treats it as "unknown" and streams the file inline.
-      ...(f.sizeBytes == null ? {} : { size_bytes: f.sizeBytes }),
+      ...(f.sizeBytes === null || f.sizeBytes === undefined
+        ? {}
+        : { size_bytes: f.sizeBytes }),
     })),
   };
   if (input.jobId) {

@@ -209,7 +209,7 @@ describe("Deleting a run cancels its requested uploads", () => {
   beforeAll(async () => {
     await resetDb();
     const user = await seedTestUser();
-    token = user.token;
+    ({ token } = user);
     ({ token: watcherToken } = await seedTestUser());
     mcpToken = await getMcpAccessToken(user.userId);
   });
@@ -538,7 +538,7 @@ describe("Dashboard runs needing attention after a run is deleted", () => {
   beforeAll(async () => {
     await resetDb();
     const user = await seedTestUser();
-    token = user.token;
+    ({ token } = user);
     cookie = await seedSessionCookie(user.userId);
   });
 

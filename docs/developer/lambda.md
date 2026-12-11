@@ -26,7 +26,7 @@ Slack notifications are sent by the **web app**, not the Lambda — see [Slack n
 
 When a raw file fails processing (or needs to be re-run), users can trigger reprocessing from the run detail page in the web app. Processed artifacts (preview CSVs, posters, MP4s) are not eligible — they often share extensions with the watcher's raw patterns, and Lambda only ingests the original instrument files. This invokes the Lambda's Function URL instead of going through S3:
 
-1. The user clicks **Reprocess** on an uploaded, failed, completed, or stalled raw file in the web dashboard, selects several files and clicks **Reprocess**, or clicks **Reprocess** on one or more runs (which queues every eligible raw file). The REST routes and the MCP tools `reprocess_file` and `reprocess_run` take the same path.
+1. The user clicks **Reprocess** on an uploaded, failed, completed, or stalled raw file in the web dashboard, selects several files and clicks **Reprocess**, or clicks **Reprocess** on one or more runs (which queues every eligible raw file whose name the processor's gate accepts; see [Supported instrument types](#supported-instrument-types)). The REST routes and the MCP tools `reprocess_file` and `reprocess_run` take the same path.
 2. The web app checks each file, then moves every eligible file to `queued` status with one UPDATE. The UPDATE sets `queued_at`, clears the previous error, `processed_at`, `processing_started_at`, and `dispatch_id`, and resets `stall_requeues` to 0. A file that is already `queued` is rejected with a 409.
 3. The web app then runs the dispatcher, which moves queued files to `processing` while fewer than the processing limit are in flight. See [The reprocess queue](#the-reprocess-queue).
 4. For each file the dispatcher started, the web app sends a POST request to the Lambda Function URL. This happens in `after()`, once the HTTP response has been sent. See [When the invocation fails](#when-the-invocation-fails) for what the web app does with the response.
@@ -152,7 +152,7 @@ See [Run archives](run-archives.md) for the full flow, S3 bucket layout, cache s
 
 ## Supported instrument types
 
-Dispatch is by `instrument_type` (Postgres/TS enum), not instrument ID. The registry lives in `lambda/src/data_hub_lambda/processors.py`; the web reprocess gate mirrors the same keys in `web/lib/instruments/processable-types.ts`.
+Dispatch is by `instrument_type` (Postgres/TS enum), not instrument ID. The registry lives in `lambda/src/data_hub_lambda/processors.py`; the web reprocess gate mirrors the same keys in `web/lib/instruments/processable-types.ts`, and its `PROCESSOR_FILE_ENDINGS` map mirrors the filename gates in the table below. A whole-run reprocess queues only the files whose name passes that gate, because the Lambda marks any other file Failed. `lambda/tests/test_processors.py` fails when the keys, the endings, or DishCam's `run.json` pattern disagree.
 
 | `instrument_type` | Module | Filename gate |
 | --- | --- | --- |
@@ -205,9 +205,9 @@ Slack channel notifications are sent by the **web app** (`web/lib/slack.ts`), no
        ...
    ```
 
-3. **Register it** in `lambda/src/data_hub_lambda/processors.py` (type → `process_file` + `matches_filename`) and add the same type string to `PROCESSABLE_INSTRUMENT_TYPES` in `web/lib/instruments/processable-types.ts`.
+3. **Register it** in `lambda/src/data_hub_lambda/processors.py` (type → `process_file` + `matches_filename`). Add the same type string to `PROCESSABLE_INSTRUMENT_TYPES` in `web/lib/instruments/processable-types.ts`, and the file endings its gate accepts to `PROCESSOR_FILE_ENDINGS` in the same file. Build the gate with `_ends_with_any` when endings are enough. A gate of another kind needs its own mirror in `processable-types.ts` and a new case in the sync test, which fails until then.
 
-4. **Add tests** for the processor and for the new registry gate.
+4. **Add tests** for the processor and for the new registry gate. `lambda/tests/test_processors.py` already checks the gate against the web list, and `web/tests/unit/processable-types.test.ts` covers `processorAcceptsFilename`.
 
 5. **Deploy the Lambda image.** The raw bucket already notifies on all `ObjectCreated:*` events — no new S3 trigger entry is required.
 
