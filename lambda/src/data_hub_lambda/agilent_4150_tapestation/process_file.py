@@ -1,8 +1,8 @@
 from __future__ import annotations
 import logging
 
-from data_hub_lambda.agilent_4150_tapestation.utils import parse_tape_type
-from data_hub_lambda.api_client import get_client
+from data_hub_lambda.agilent_4150_tapestation.utils import find_tape_type
+from data_hub_lambda.api_client import DataHubClient, get_client
 from data_hub_shared.config import config
 
 logger = logging.getLogger(__name__)
@@ -13,8 +13,8 @@ def process_file(instrument_id: str, run_id: str, filename: str) -> None:
 
     Args:
         instrument_id: The instrument ID from the S3 key / event.
-        run_id: The run ID (`YYYY-MM-DD - HH-MM-SS` prefix).
-        filename: The original filename (e.g. `2026-02-18 - 18-00-04-gDNA_peakTable.csv`).
+        run_id: The run ID, usually the run folder (`YYYY-MM-DD - HH-MM-SS-<TapeType>`).
+        filename: The original filename (e.g. `2026-02-18 - 18.00.04.pdf`).
     """
     logger.info("Processing Agilent 4150 TapeStation file: %s (run: %s)", filename, run_id)
 
@@ -33,13 +33,14 @@ def process_file(instrument_id: str, run_id: str, filename: str) -> None:
     )
     file_id = file_record.id
 
-    # The tape type comes from the filename. Nothing reads the file, so it is
-    # never fetched.
+    # The tape type comes from the run's filenames and run ID. Nothing reads
+    # the file, so it is never fetched.
     try:
         client.update_file(file_id, status="processing")
 
         metadata: dict[str, str] = {}
-        tape_type = parse_tape_type(filename)
+        run_filenames = _raw_filenames(client, instrument_id, run_id)
+        tape_type = find_tape_type(run_id, [filename, *run_filenames])
         if tape_type:
             metadata["Tape Type"] = tape_type
         logger.info("Parsed metadata: %s", metadata)
@@ -52,3 +53,11 @@ def process_file(instrument_id: str, run_id: str, filename: str) -> None:
         logger.error("Error processing file: %s", e)
         client.update_file(file_id, status="failed", error_message=str(e))
         raise
+
+
+def _raw_filenames(client: DataHubClient, instrument_id: str, run_id: str) -> list[str]:
+    """Names of the run's raw files, including ones the watcher hasn't uploaded yet."""
+    detail = client.get_run(instrument_id, run_id)
+    return [
+        row.filename for row in detail.files if row.category == "raw" and row.deleted_at is None
+    ]
