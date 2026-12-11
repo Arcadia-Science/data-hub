@@ -88,13 +88,14 @@ export const POST = withApiRoute(
       return body;
     }
 
-    const filename = body.filename;
+    const { filename } = body;
     const contentType = body.content_type;
     const sizeBytes = body.size_bytes;
     const watcher = watcherClientFrom(request);
     if (
       !watcher.supports("multipartUpload") &&
-      sizeBytes != null &&
+      sizeBytes !== null &&
+      sizeBytes !== undefined &&
       sizeBytes > SINGLE_PUT_MAX_BYTES
     ) {
       return apiError(
@@ -205,7 +206,8 @@ export const POST = withApiRoute(
 
     if (
       watcher.supports("multipartUpload") &&
-      sizeBytes != null &&
+      sizeBytes !== null &&
+      sizeBytes !== undefined &&
       sizeBytes >= multipartThresholdBytes()
     ) {
       const started = await beginMultipartUpload({
@@ -310,7 +312,11 @@ async function findOrCreateByPath(
   if (decision?.action === "dismissed") {
     return null;
   }
-  if (decision?.action === "existing" && decision.fileId != null) {
+  if (
+    decision?.action === "existing" &&
+    decision.fileId !== null &&
+    decision.fileId !== undefined
+  ) {
     return await loadActiveFile(decision.fileId);
   }
 
@@ -322,7 +328,11 @@ async function findOrCreateByPath(
   }
 
   [decision] = await resolveRunFiles(db, instrumentRunId, [incoming]);
-  if (decision?.action === "existing" && decision.fileId != null) {
+  if (
+    decision?.action === "existing" &&
+    decision.fileId !== null &&
+    decision.fileId !== undefined
+  ) {
     return await loadActiveFile(decision.fileId);
   }
   if (decision?.action === "insert") {

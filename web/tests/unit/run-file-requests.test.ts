@@ -225,8 +225,8 @@ function jsonResponse(body: unknown, status = 200) {
 
 describe("deleteRunFiles", () => {
   it("sends one request a batch", async () => {
-    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
-      const { file_ids } = JSON.parse(String(init?.body));
+    const fetchMock = vi.fn((_url: string, requestInit?: RequestInit) => {
+      const { file_ids } = JSON.parse(String(requestInit?.body));
       return Promise.resolve(
         jsonResponse({
           results: file_ids.map((id: number) => ({

@@ -109,7 +109,7 @@ describe("extractPlateMaps", () => {
     ];
 
     const groups = extractPlateMaps(rows, "kinetic");
-    const group = groups[0];
+    const [group] = groups;
     expect(group?.mode).toBe("kinetic");
     if (group?.mode !== "kinetic") {
       return;

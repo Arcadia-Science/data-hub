@@ -237,13 +237,13 @@ export function NotificationsProvider({
     let intervalId: ReturnType<typeof setInterval> | null = null;
 
     const start = () => {
-      if (intervalId != null) {
+      if (intervalId !== null && intervalId !== undefined) {
         return;
       }
       intervalId = setInterval(refresh, POLL_INTERVAL_MS);
     };
     const stop = () => {
-      if (intervalId == null) {
+      if (intervalId === null || intervalId === undefined) {
         return;
       }
       clearInterval(intervalId);

@@ -62,7 +62,7 @@ export function EventLogToolbar({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {hasFilters && (
+      {hasFilters ? (
         <Button
           className="h-9 gap-1 text-xs"
           onClick={clearFilters}
@@ -72,7 +72,7 @@ export function EventLogToolbar({
           <X className="size-3" />
           Clear
         </Button>
-      )}
+      ) : null}
 
       <Popover>
         <PopoverTrigger asChild>

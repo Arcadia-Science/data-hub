@@ -1879,7 +1879,7 @@ describe("Deleting and restoring files", () => {
       const dataLine = text
         .split("\n")
         .find((line) => line.startsWith("data: "));
-      const result = JSON.parse((dataLine ?? "").slice("data: ".length)).result;
+      const { result } = JSON.parse((dataLine ?? "").slice("data: ".length));
       return {
         isError: result.isError as boolean | undefined,
         text: result.content[0].text as string,
@@ -1955,7 +1955,7 @@ describe("Deleting and restoring files", () => {
       ]);
 
       const applied = [first, second].map((outcome) => {
-        const result = outcome.results[0];
+        const [result] = outcome.results;
         return result?.ok ? result.alreadyApplied : null;
       });
       expect(applied.sort()).toEqual([false, true]);
@@ -2018,7 +2018,7 @@ describe("Deleting and restoring files", () => {
 
 // Resolves once another connection waits for a row lock on `files`.
 async function waitForLockWait() {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
     const waiting = await getTestDb().execute(
       sql`select 1 from pg_stat_activity
           where datname = current_database()

@@ -807,7 +807,7 @@ describe("same-named files from different folders", () => {
 
     // True once a statement on `files` waits for a row lock.
     async function waitForBlockedStatement() {
-      for (let attempt = 0; attempt < 100; attempt++) {
+      for (let attempt = 0; attempt < 100; attempt += 1) {
         const waiting = await getTestDb().execute(
           sql`select 1 from pg_stat_activity
               where datname = current_database()

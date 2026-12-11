@@ -26,13 +26,13 @@ function translateBracket(
   const n = pat.length;
   let j = start;
   if (j < n && pat[j] === "!") {
-    j++;
+    j += 1;
   }
   if (j < n && pat[j] === "]") {
-    j++;
+    j += 1;
   }
   while (j < n && pat[j] !== "]") {
-    j++;
+    j += 1;
   }
   if (j >= n) {
     return null;
@@ -58,7 +58,7 @@ function translateBracket(
       chunks[chunks.length - 1] += "-";
     }
     // Drop empty ranges such as `z-a`, which are invalid in a regex.
-    for (let m = chunks.length - 1; m > 0; m--) {
+    for (let m = chunks.length - 1; m > 0; m -= 1) {
       const prev = chunks[m - 1];
       if (prev.slice(-1) > chunks[m][0]) {
         chunks[m - 1] = prev.slice(0, -1) + chunks[m].slice(1);
@@ -97,7 +97,7 @@ export function translateGlob(pat: string): string {
   let lastWasStar = false;
   while (i < pat.length) {
     const c = pat[i];
-    i++;
+    i += 1;
     if (c === "*") {
       // Runs of `*` collapse into one.
       if (!lastWasStar) {

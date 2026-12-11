@@ -223,7 +223,7 @@ function NotificationsHeader({
             aria-label={`${unreadCount} unread`}
             className="bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
           >
-            {unreadCount > 99 ? "99+" : unreadCount} new
+            {unreadCount > 99 ? "99+" : String(unreadCount)} new
           </Badge>
         ) : null}
       </div>

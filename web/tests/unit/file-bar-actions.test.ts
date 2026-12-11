@@ -14,8 +14,8 @@ const none: FileCaps = {
   restore: false,
 };
 
-function ref(caps: Partial<FileCaps>, deleted = false) {
-  return { caps: { ...none, ...caps }, deleted };
+function ref(caps: Partial<FileCaps>, isDeleted = false) {
+  return { caps: { ...none, ...caps }, deleted: isDeleted };
 }
 
 const pending = ref({ upload: true, delete: true });

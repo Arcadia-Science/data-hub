@@ -64,7 +64,7 @@ export function NotificationBell() {
                 aria-hidden
                 className="absolute -top-1 -right-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 font-semibold text-[10px] text-white tabular-nums leading-none"
               >
-                {unreadCount > 99 ? "99+" : unreadCount}
+                {unreadCount > 99 ? "99+" : String(unreadCount)}
               </span>
             ) : null}
           </Button>

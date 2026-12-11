@@ -85,7 +85,12 @@ export function sparklineGeometry(
     .join(" ");
 
   const marker =
-    markerX == null || markerX < minX || markerX > maxX ? null : sx(markerX);
+    markerX === null ||
+    markerX === undefined ||
+    markerX < minX ||
+    markerX > maxX
+      ? null
+      : sx(markerX);
   return { d, markerX: marker };
 }
 

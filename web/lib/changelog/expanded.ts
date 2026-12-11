@@ -27,6 +27,6 @@ export function initialExpandedIds({
     return unseen;
   }
 
-  const newest = ids[0];
+  const [newest] = ids;
   return newest === undefined ? [] : [newest];
 }

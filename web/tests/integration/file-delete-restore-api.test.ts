@@ -1352,7 +1352,7 @@ describe("Deleting and restoring files over REST and MCP", () => {
       const dataLine = text
         .split("\n")
         .find((line) => line.startsWith("data: "));
-      const result = JSON.parse((dataLine ?? "").slice("data: ".length)).result;
+      const { result } = JSON.parse((dataLine ?? "").slice("data: ".length));
       return {
         isError: result.isError as boolean | undefined,
         text: result.content[0].text as string,

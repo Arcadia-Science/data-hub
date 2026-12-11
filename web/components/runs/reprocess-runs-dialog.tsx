@@ -129,7 +129,7 @@ export function ReprocessRunsDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction disabled={isPending} onClick={handleConfirm}>
-            {isPending && <Loader2 className="size-4 animate-spin" />}
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Reprocess
           </AlertDialogAction>
         </AlertDialogFooter>

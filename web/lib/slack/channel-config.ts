@@ -38,8 +38,9 @@ export async function getSlackChannelConfigForAdmin(): Promise<SlackChannelConfi
     return { configured: false, lastUpdated: null };
   }
 
+  const webhookUrl = readMaybeEncryptedSecret(row.webhookUrl);
   return {
-    configured: readMaybeEncryptedSecret(row.webhookUrl) != null,
+    configured: webhookUrl !== null && webhookUrl !== undefined,
     lastUpdated: toLastUpdated(row),
   };
 }
@@ -52,7 +53,9 @@ export async function upsertSlackChannelWebhookUrl(
   // Null clears the webhook. A URL is encrypted before it is written so a
   // database backup does not contain a working Slack webhook.
   const stored =
-    webhookUrl == null ? null : encryptIntegrationSecret(webhookUrl);
+    webhookUrl === null || webhookUrl === undefined
+      ? null
+      : encryptIntegrationSecret(webhookUrl);
   await db
     .insert(slackChannelConfig)
     .values({

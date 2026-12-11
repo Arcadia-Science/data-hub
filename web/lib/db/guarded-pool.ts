@@ -16,7 +16,7 @@ import {
 
 // `getTransactionStatus` exists on pg's Client but `@types/pg` leaves it out.
 interface WithTransactionStatus {
-  getTransactionStatus(): TransactionStatus;
+  getTransactionStatus: () => TransactionStatus;
 }
 
 const baseQuery = Client.prototype.query;
@@ -36,7 +36,8 @@ function guardedClientQuery(
   const ctx = currentDbRequestContext();
   if (
     !ctx ||
-    config == null ||
+    config === null ||
+    config === undefined ||
     typeof (config as { submit?: unknown }).submit === "function"
   ) {
     return Reflect.apply(baseQuery, this, [config, values, callback]);

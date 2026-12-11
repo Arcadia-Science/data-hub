@@ -199,6 +199,7 @@ export async function recordUploadFailures(
       byMessage.set(key, batch);
     }
     for (const batch of byMessage.values()) {
+      // biome-ignore lint/performance/noAwaitInLoops: every update runs in one transaction, and a transaction runs one query at a time
       await tx
         .update(files)
         .set({

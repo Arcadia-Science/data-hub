@@ -73,8 +73,8 @@ function zoneName(timeZone: string): string {
 
 /** The newest block that has started: where the keyboard enters the grid. */
 function initialCell(days: HealthDay[]): Cell {
-  for (let row = days.length - 1; row >= 0; row--) {
-    for (let col = BLOCKS_PER_DAY - 1; col >= 0; col--) {
+  for (let row = days.length - 1; row >= 0; row -= 1) {
+    for (let col = BLOCKS_PER_DAY - 1; col >= 0; col -= 1) {
       if (days[row].blocks[col].noData !== "future") {
         return { row, col };
       }
@@ -87,7 +87,7 @@ function initialCell(days: HealthDay[]): Cell {
  * The rows of blocks. A component of its own, so that moving the pointer or the
  * focus, which changes only the tooltip, doesn't draw a month of blocks again.
  */
-const GridRows = memo(function GridRows({
+const GridRows = memo(function GridRowsBody({
   days,
   stop,
   timeZone,
@@ -324,7 +324,7 @@ export function ConnectivityGrid({ days }: { days: HealthDay[] }) {
               <>
                 <p className="font-medium">{activeText.title}</p>
                 <p className="opacity-80">{activeText.when}</p>
-                {activeText.detail && <p>{activeText.detail}</p>}
+                {activeText.detail ? <p>{activeText.detail}</p> : null}
               </>
             )}
           </TooltipContent>

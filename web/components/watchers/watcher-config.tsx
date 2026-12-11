@@ -59,7 +59,7 @@ export function WatcherConfig({
   /** Puts the cursor in this field of the edit form on load. */
   focusField?: "watch_directory";
 }) {
-  const running = state.running;
+  const { running } = state;
   const isPast = watcher.deletedAt !== null;
   const canEdit = isAdmin && !isPast;
   // A past watcher will never pick a change up or restart, so a notice about

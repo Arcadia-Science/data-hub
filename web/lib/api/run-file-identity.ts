@@ -119,8 +119,10 @@ export function isSameAsDismissed(
   dismissed: Pick<DismissedRunFile, "fileCreatedAt" | "sizeBytes">
 ): boolean {
   if (
-    incoming.sizeBytes != null &&
-    dismissed.sizeBytes != null &&
+    incoming.sizeBytes !== null &&
+    incoming.sizeBytes !== undefined &&
+    dismissed.sizeBytes !== null &&
+    dismissed.sizeBytes !== undefined &&
     incoming.sizeBytes !== dismissed.sizeBytes
   ) {
     return false;
@@ -140,7 +142,7 @@ function groupDismissedByPath(
 ): Map<string, DismissedRunFile[]> {
   const byPath = new Map<string, DismissedRunFile[]>();
   for (const row of dismissed) {
-    if (row.relativePath == null) {
+    if (row.relativePath === null || row.relativePath === undefined) {
       continue;
     }
     const atPath = byPath.get(row.relativePath);
@@ -158,7 +160,9 @@ function groupDismissedByPath(
 // these names would collide on it the moment its file is stored.
 function namesHeldByDismissed(dismissed: DismissedRunFile[]): Set<string> {
   return new Set(
-    dismissed.filter((row) => row.s3Key != null).map((row) => row.filename)
+    dismissed
+      .filter((row) => row.s3Key !== null && row.s3Key !== undefined)
+      .map((row) => row.filename)
   );
 }
 

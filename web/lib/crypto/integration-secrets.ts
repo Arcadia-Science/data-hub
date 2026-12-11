@@ -98,7 +98,7 @@ export type SavedValue =
 // open it" kept apart, so a missing or rotated key shows as a warning instead
 // of an empty field. Ciphertext is never returned as a value.
 export function inspectSavedSecret(stored: string | null): SavedValue {
-  if (stored == null || stored.length === 0) {
+  if (stored === null || stored === undefined || stored.length === 0) {
     return { state: "empty" };
   }
   if (!isEncryptedIntegrationSecret(stored)) {

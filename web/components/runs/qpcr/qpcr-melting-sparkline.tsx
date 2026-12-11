@@ -13,7 +13,7 @@ export interface QpcrMeltingSparklineLine {
 
 // Memoized because one channel renders up to 384 of these and the grid above
 // re-renders whenever the series toggle changes or the well dialog opens.
-export const QpcrMeltingSparkline = memo(function QpcrMeltingSparkline({
+export const QpcrMeltingSparkline = memo(function QpcrMeltingSparklineView({
   lines,
 }: {
   lines: readonly QpcrMeltingSparklineLine[];

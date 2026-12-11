@@ -83,12 +83,17 @@ function socketError(code: string) {
 
 // Runs one statement in promise form and returns its settled outcome.
 function run(
-  ctx: DbRequestContext,
+  requestCtx: DbRequestContext,
   target: FakeTarget,
   text: string,
   values?: unknown[]
 ) {
-  const promise = guardQuery(ctx, target, { text }, values) as Promise<unknown>;
+  const promise = guardQuery(
+    requestCtx,
+    target,
+    { text },
+    values
+  ) as Promise<unknown>;
   return promise.then(
     (result) => ({ result, error: undefined }),
     (error: Error) => ({ result: undefined, error })

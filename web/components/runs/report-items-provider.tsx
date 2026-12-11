@@ -126,7 +126,7 @@ export function ReportItemsProvider({
 
   useEffect(() => {
     const fileId = state.selectedItem?.id;
-    if (!persistKey || fileId == null) {
+    if (!persistKey || fileId === null || fileId === undefined) {
       return;
     }
     try {

@@ -85,11 +85,11 @@ export function TablePendingBoundary({
       aria-busy={isPending}
       className={cn("relative min-w-0", isPending && "cursor-wait", className)}
     >
-      {isPendingVisible && (
+      {isPendingVisible ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5 overflow-hidden rounded-t-lg">
           <div className="h-full w-1/3 animate-[table-pending-slide_1.1s_ease-in-out_infinite] bg-primary/60" />
         </div>
-      )}
+      ) : null}
       <div
         className={cn(
           "transition-opacity duration-150",

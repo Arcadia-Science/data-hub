@@ -9,7 +9,7 @@ import {
 
 // Memoized because one plate renders up to 384 of these and the grid above it
 // re-renders whenever the series toggle changes.
-export const AuntySparkline = memo(function AuntySparkline({
+export const AuntySparkline = memo(function AuntySparklineView({
   geometry,
   meta,
 }: {
@@ -37,7 +37,7 @@ export const AuntySparkline = memo(function AuntySparkline({
         strokeWidth="1.75"
         vectorEffect="non-scaling-stroke"
       />
-      {geometry.markerX != null && (
+      {geometry.markerX !== null && geometry.markerX !== undefined && (
         <line
           stroke={TM_MARKER_COLOR}
           strokeDasharray="3 2"

@@ -32,7 +32,7 @@ describe("runReportUiMeta", () => {
     vi.stubEnv("S3_RAW_DATA_BUCKET", "raw-bucket");
     vi.stubEnv("S3_PROCESSED_BUCKET", "processed-bucket");
 
-    const csp = runReportUiMeta().ui.csp;
+    const { csp } = runReportUiMeta().ui;
     expect(csp.resourceDomains).toEqual([
       "https://raw-bucket.s3.us-west-1.amazonaws.com",
       "https://processed-bucket.s3.us-west-1.amazonaws.com",

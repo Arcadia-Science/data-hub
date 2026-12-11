@@ -207,9 +207,11 @@ export function WatcherConfigForm({
     setPreview(null);
   }
 
-  function updatePattern(id: number, value: string) {
+  function updatePattern(patternId: number, value: string) {
     update({
-      patterns: state.patterns.map((p) => (p.id === id ? { ...p, value } : p)),
+      patterns: state.patterns.map((p) =>
+        p.id === patternId ? { ...p, value } : p
+      ),
     });
   }
 
@@ -219,8 +221,8 @@ export function WatcherConfigForm({
     update({ patterns: [...state.patterns, { id, value: "" }] });
   }
 
-  function removePattern(id: number) {
-    update({ patterns: state.patterns.filter((p) => p.id !== id) });
+  function removePattern(patternId: number) {
+    update({ patterns: state.patterns.filter((p) => p.id !== patternId) });
   }
 
   function choosePreset(key: string) {

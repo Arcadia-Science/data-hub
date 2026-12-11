@@ -157,19 +157,19 @@ describe("isSameAsDismissed", () => {
   it("compares creation times as the stored value comes back", () => {
     // The watcher reports microseconds. `new Date` keeps the first three
     // digits, so the stored value and the new report agree.
-    const stored = new Date("2026-09-21T17:00:00.123456+00:00");
+    const storedAt = new Date("2026-09-21T17:00:00.123456+00:00");
     const reported = new Date("2026-09-21T17:00:00.123999+00:00");
-    expect(stored.getTime()).toBe(reported.getTime());
+    expect(storedAt.getTime()).toBe(reported.getTime());
     expect(
       isSameAsDismissed(
         { sizeBytes: 5, fileCreatedAt: reported },
-        { sizeBytes: 5, fileCreatedAt: stored }
+        { sizeBytes: 5, fileCreatedAt: storedAt }
       )
     ).toBe(true);
     expect(
       isSameAsDismissed(
         { sizeBytes: 5, fileCreatedAt: new Date("2026-09-21T17:00:00.124Z") },
-        { sizeBytes: 5, fileCreatedAt: stored }
+        { sizeBytes: 5, fileCreatedAt: storedAt }
       )
     ).toBe(false);
   });
@@ -391,7 +391,11 @@ function fakeExecutor(answers: unknown[][]) {
   const executor = {
     select: () => ({
       from: () => ({
-        where: () => Promise.resolve(answers[calls.selects++] ?? []),
+        where: () => {
+          const index = calls.selects;
+          calls.selects += 1;
+          return Promise.resolve(answers[index] ?? []);
+        },
       }),
     }),
     insert: () => ({

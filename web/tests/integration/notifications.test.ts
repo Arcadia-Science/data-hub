@@ -933,7 +933,7 @@ describe("Notifications", () => {
       await seedNotificationFixture("run-mark-targeted");
 
       const rows = await listNotifications(userA);
-      const target = rows[0];
+      const [target] = rows;
 
       await markRead(userA, [target.id]);
 

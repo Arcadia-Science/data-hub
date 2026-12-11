@@ -23,10 +23,16 @@ export function useResolvedFileUrl(
   } | null>(null);
 
   const syncUrl =
-    fileId == null ? undefined : peekSyncFileUrl(dataSource, fileId);
+    fileId === null || fileId === undefined
+      ? undefined
+      : peekSyncFileUrl(dataSource, fileId);
 
   useEffect(() => {
-    if (fileId == null || syncUrl != null) {
+    if (
+      fileId === null ||
+      fileId === undefined ||
+      (syncUrl !== null && syncUrl !== undefined)
+    ) {
       return;
     }
     let cancelled = false;
@@ -51,10 +57,10 @@ export function useResolvedFileUrl(
     };
   }, [dataSource, fileId, syncUrl]);
 
-  if (fileId == null) {
+  if (fileId === null || fileId === undefined) {
     return null;
   }
-  if (syncUrl != null) {
+  if (syncUrl !== null && syncUrl !== undefined) {
     return syncUrl;
   }
   if (asyncResult?.fileId === fileId) {

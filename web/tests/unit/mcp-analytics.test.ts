@@ -29,7 +29,7 @@ vi.mock("@/lib/mcp/client-name", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/mcp/client-name")>();
   return {
     ...actual,
-    mcpClientLabel: (authInfo: unknown) => mcpClientLabel(authInfo),
+    mcpClientLabel: (info: unknown) => mcpClientLabel(info),
   };
 });
 

@@ -91,7 +91,7 @@ export function CancelQueuedDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Keep queued</AlertDialogCancel>
           <AlertDialogAction aria-disabled={isPending} onClick={handleConfirm}>
-            {isPending && <Loader2 className="size-4 animate-spin" />}
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Cancel queued
           </AlertDialogAction>
         </AlertDialogFooter>

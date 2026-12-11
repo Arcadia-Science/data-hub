@@ -479,7 +479,8 @@ export function extractHinaChannels(metadata: unknown): HinaChannel[] {
   const raw = getMetadataObjectArray(metadata, "channels");
   return raw
     .map((c) => {
-      const name = c.name == null ? "" : String(c.name);
+      const name =
+        c.name === null || c.name === undefined ? "" : String(c.name);
       const color = typeof c.color === "string" ? c.color : null;
       return { name, color };
     })
@@ -511,10 +512,10 @@ export function formatHinaSizes(sizes: Record<string, unknown>): string {
   // Separate spatial dimensions (Y x X) into a compact "HxW" group so the
   // badge reads like "C=4 · 256x256" rather than "C=4 · Y=256 · X=256".
   const spatial: string[] = [];
-  if (sizeMap.Y != null) {
+  if (sizeMap.Y !== null && sizeMap.Y !== undefined) {
     spatial.push(String(sizeMap.Y));
   }
-  if (sizeMap.X != null) {
+  if (sizeMap.X !== null && sizeMap.X !== undefined) {
     spatial.push(String(sizeMap.X));
   }
 
@@ -545,13 +546,13 @@ function ChannelBadge({ name, color }: HinaChannel) {
   const { badge, dot } = getHinaChannelBadgeStyle(color);
   return (
     <Badge className="bg-slate-100 font-mono dark:bg-slate-950" style={badge}>
-      {color && (
+      {color ? (
         <span
           aria-hidden="true"
           className="inline-block size-2 rounded-full"
           style={dot}
         />
-      )}
+      ) : null}
       {name}
     </Badge>
   );
@@ -565,13 +566,13 @@ function ChannelBadge({ name, color }: HinaChannel) {
 function TooltipChannelBadge({ name, color }: HinaChannel) {
   return (
     <Badge className="bg-background/15 font-mono text-current">
-      {color && (
+      {color ? (
         <span
           aria-hidden="true"
           className="inline-block size-2 rounded-full"
           style={{ backgroundColor: color }}
         />
-      )}
+      ) : null}
       {name}
     </Badge>
   );
@@ -658,7 +659,7 @@ export function HinaRunBadges({
           <FilterBadgeList param="hina_dimension" values={dimensions} />
         </MetadataRow>
       )}
-      {sizes && sizesLabel && (
+      {sizes && sizesLabel ? (
         <MetadataRow label="Sizes">
           <FilterBadge
             label={sizesLabel}
@@ -666,7 +667,7 @@ export function HinaRunBadges({
             value={JSON.stringify(sizes)}
           />
         </MetadataRow>
-      )}
+      ) : null}
     </>
   );
 }
@@ -765,7 +766,7 @@ export function AuntyRunBadges({
           <FilterBadge param="aunty_analysis_mode" value={analysisMode} />
         </MetadataRow>
       )}
-      {tempRange && tempFilter && (
+      {tempRange && tempFilter ? (
         <MetadataRow label="Temperature">
           <FilterBadge
             label={tempRange}
@@ -773,7 +774,7 @@ export function AuntyRunBadges({
             value={tempFilter}
           />
         </MetadataRow>
-      )}
+      ) : null}
       {rate && (
         <MetadataRow label="Ramp rate">
           <FilterBadge

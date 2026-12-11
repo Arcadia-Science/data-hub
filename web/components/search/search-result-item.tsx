@@ -86,7 +86,7 @@ function ResultRowShell({
     <>
       {leading}
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">{children}</div>
-      {stat == null ? null : (
+      {stat === null || stat === undefined ? null : (
         <div className="ml-auto shrink-0 whitespace-nowrap pl-2 text-muted-foreground text-xs">
           {stat}
         </div>

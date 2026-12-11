@@ -192,7 +192,7 @@ function EventRow({
           </span>
         </div>
       </div>
-      {open && (
+      {open ? (
         <div
           className="flex flex-col gap-3 px-4 pb-3.5 text-[13px] text-muted-foreground"
           id={panelId}
@@ -212,7 +212,7 @@ function EventRow({
             </span>
           </div>
         </div>
-      )}
+      ) : null}
     </li>
   );
 }
@@ -280,7 +280,7 @@ export function EventLog({
         <span aria-live="polite">
           Showing {rows.length} of {total}
         </span>
-        {canShowMore && (
+        {canShowMore ? (
           <Button
             onClick={() => {
               if (isPending) {
@@ -299,7 +299,7 @@ export function EventLog({
           >
             Show more
           </Button>
-        )}
+        ) : null}
       </div>
     </div>
   );

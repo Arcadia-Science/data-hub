@@ -68,20 +68,20 @@ export function RunHeader({
         </BreadcrumbList>
       </Breadcrumb>
 
-      {run.deletedAt && (
+      {run.deletedAt ? (
         <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2.5 text-destructive text-sm">
           <Trash2 className="size-4 shrink-0" />
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <span>Deleted {formatDateTime(run.deletedAt, timeZone)}</span>
-            {run.deletedBy && (
+            {run.deletedBy ? (
               <span className="flex items-center gap-1.5">
                 <span>by</span>
                 <ActorLabel actor={run.deletedBy} />
               </span>
-            )}
+            ) : null}
           </span>
         </div>
-      )}
+      ) : null}
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-1.5">

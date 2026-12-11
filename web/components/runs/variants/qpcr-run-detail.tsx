@@ -26,7 +26,7 @@ export function QpcrRunDetail(props: RunDetailProps) {
         hasQpcrMetadata(metadata) ? <QpcrRunBadges metadata={metadata} /> : null
       }
     >
-      {qpcrMeltingPlate != null && (
+      {qpcrMeltingPlate !== null && qpcrMeltingPlate !== undefined && (
         <QpcrMeltingReport
           derivativesCsvFileId={qpcrMeltingPlate.derivativesCsvFileId}
           plate={qpcrMeltingPlate.plate}

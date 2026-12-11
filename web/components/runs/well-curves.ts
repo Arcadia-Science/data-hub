@@ -77,13 +77,13 @@ export function useWellCurves<T>({
   );
 
   useEffect(() => {
-    if (open && fileId != null) {
+    if (open && fileId !== null && fileId !== undefined) {
       start(fileId);
     }
   }, [fileId, open, start]);
 
   const retry = useCallback(() => {
-    if (fileId != null) {
+    if (fileId !== null && fileId !== undefined) {
       start(fileId);
     }
   }, [fileId, start]);

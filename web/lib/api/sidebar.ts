@@ -30,7 +30,7 @@ const SIDEBAR_LIST_LIMIT = 5;
 // Wrapped in `cache()` so the layout and any descendants share a single
 // result per request.
 export const getSidebarInstruments = cache(
-  async function getSidebarInstruments(): Promise<SidebarInstrument[]> {
+  async function loadSidebarInstruments(): Promise<SidebarInstrument[]> {
     const lastRunSq = db
       .select({
         instrumentId: instrumentRuns.instrumentId,
@@ -66,7 +66,7 @@ export const getSidebarInstruments = cache(
 //
 // Wrapped in `cache()` like `getSidebarInstruments`.
 export const getSidebarNotebooks = cache(
-  async function getSidebarNotebooks(): Promise<SidebarNotebook[]> {
+  async function loadSidebarNotebooks(): Promise<SidebarNotebook[]> {
     const lastAdded = sql`max(${runNotebookLinks.createdAt})`;
     return await db
       .select({ id: notebooks.id, name: notebooks.name })

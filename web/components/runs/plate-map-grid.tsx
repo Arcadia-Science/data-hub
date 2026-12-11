@@ -101,7 +101,7 @@ function heatmapColor(
 // One well. Every prop is a string, number, or boolean, so the memo skips the
 // cells that did not change when focus moves and a 384-well plate does not
 // re-render 384 tooltips on each key press.
-const PlateMapCell = memo(function PlateMapCell({
+const PlateMapCell = memo(function PlateMapCellView({
   background,
   col,
   display,
@@ -249,8 +249,8 @@ function PlateMapGridView({
   const hasValueAt = (row: number, col: number) =>
     formatCellValue(cellMap.get(`${row}-${col}`)) !== "";
   let firstValueCell: string | null = null;
-  for (let row = 0; row <= maxRow && firstValueCell === null; row++) {
-    for (let col = 0; col <= maxCol; col++) {
+  for (let row = 0; row <= maxRow && firstValueCell === null; row += 1) {
+    for (let col = 0; col <= maxCol; col += 1) {
       if (hasValueAt(row, col)) {
         firstValueCell = `${row}-${col}`;
         break;
@@ -312,7 +312,7 @@ function PlateMapGridView({
     <div
       className={cn("@container flex w-full min-w-0 flex-col gap-3", className)}
     >
-      {(plateName || wavelength) && (
+      {plateName || wavelength ? (
         <div className="flex min-w-0 items-baseline justify-between gap-4">
           <h4
             className={cn(
@@ -322,7 +322,7 @@ function PlateMapGridView({
           >
             {plateName}
           </h4>
-          {wavelength && (
+          {wavelength ? (
             <span
               className={cn(
                 "shrink-0 font-mono text-muted-foreground",
@@ -331,9 +331,9 @@ function PlateMapGridView({
             >
               {wavelength} nm
             </span>
-          )}
+          ) : null}
         </div>
-      )}
+      ) : null}
       {/* `hidden` keeps it out of browsing; it still describes the plate. */}
       <p hidden id={hintId}>
         Use the arrow keys to move between wells.
@@ -422,7 +422,7 @@ function PlateMapGridView({
             Color bar shares the plate grid so the rectangle aligns with wells
             A…H; max/min sit in the header row and a trailing row.
           */}
-          {heatmap && hasRange && (
+          {heatmap && hasRange ? (
             <>
               <div
                 className={cn(
@@ -456,7 +456,7 @@ function PlateMapGridView({
                 </span>
               </div>
             </>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

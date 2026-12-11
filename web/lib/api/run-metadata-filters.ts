@@ -184,7 +184,7 @@ export function parseRunMetadataFilters(
   const out: RunMetadataFilterArgs = {};
   for (const def of RUN_METADATA_FILTER_DEFS) {
     const value = searchParams.get(def.queryParam);
-    if (value != null) {
+    if (value !== null && value !== undefined) {
       out[def.key] = value;
     }
   }

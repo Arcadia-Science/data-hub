@@ -117,10 +117,10 @@ export function RunReportSection({
     processedImages,
     processedVideos,
   } = useMemo(() => {
-    const processedCsvs: ReportSectionFile[] = [];
-    const processedVideos: ReportSectionFile[] = [];
-    const processedImages: ReportSectionFile[] = [];
-    const pdfFiles: ReportSectionFile[] = [];
+    const csvFiles: ReportSectionFile[] = [];
+    const videoFiles: ReportSectionFile[] = [];
+    const imageFiles: ReportSectionFile[] = [];
+    const pdfList: ReportSectionFile[] = [];
     const videoStems = new Set<string>();
 
     for (const file of files) {
@@ -128,7 +128,7 @@ export function RunReportSection({
         continue;
       }
       if (file.category === "processed" && isVideoFile(file)) {
-        processedVideos.push(file);
+        videoFiles.push(file);
         videoStems.add(fileStem(file.filename));
       }
     }
@@ -137,25 +137,25 @@ export function RunReportSection({
         continue;
       }
       if (file.category === "processed" && isCsvFile(file)) {
-        processedCsvs.push(file);
+        csvFiles.push(file);
       } else if (
         file.category === "processed" &&
         isImageFile(file) &&
         !videoStems.has(fileStem(file.filename))
       ) {
-        processedImages.push(file);
+        imageFiles.push(file);
       }
       if (isPdfFile(file)) {
-        pdfFiles.push(file);
+        pdfList.push(file);
       }
     }
 
     return {
-      pdfFiles,
+      pdfFiles: pdfList,
       posterFileIds: posterFileIdsByVideoFilename(files),
-      processedCsvs,
-      processedImages,
-      processedVideos,
+      processedCsvs: csvFiles,
+      processedImages: imageFiles,
+      processedVideos: videoFiles,
     };
   }, [files]);
 

@@ -62,7 +62,7 @@ function extractTable(source: string, exportName: string): string {
   let i = start + `export const ${exportName} = pgTable`.length;
   let depth = 0;
   let inString: string | null = null;
-  for (; i < source.length; i++) {
+  for (; i < source.length; i += 1) {
     const ch = source[i];
     const prev = source[i - 1];
     if (inString) {
@@ -76,14 +76,14 @@ function extractTable(source: string, exportName: string): string {
       continue;
     }
     if (ch === "(") {
-      depth++;
+      depth += 1;
     } else if (ch === ")") {
-      depth--;
+      depth -= 1;
       if (depth === 0) {
         // include trailing `;\n`
         let end = i + 1;
         if (source[end] === ";") {
-          end++;
+          end += 1;
         }
         return source.slice(start, end);
       }

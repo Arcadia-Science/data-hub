@@ -54,7 +54,7 @@ async function fetchSpectrum(
   if (rows.length === 0) {
     throw new Error("Spectrum CSV is empty");
   }
-  const first = rows[0];
+  const [first] = rows;
   if (
     !(
       CSV_HEADER_WAVENUMBER in first &&
@@ -249,7 +249,7 @@ export function RamanSpectrumViewer() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce retriggers loading state after cache clear on retry
   const state: LoadState = useMemo(() => {
-    if (selectedId == null) {
+    if (selectedId === null || selectedId === undefined) {
       return { status: "idle" };
     }
     const cached = cacheRef.current.get(selectedId);
@@ -266,7 +266,7 @@ export function RamanSpectrumViewer() {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce retriggers fetch when the user retries after an error
   useEffect(() => {
-    if (selectedId == null) {
+    if (selectedId === null || selectedId === undefined) {
       return;
     }
     if (cacheRef.current.has(selectedId)) {
@@ -301,7 +301,7 @@ export function RamanSpectrumViewer() {
   }, [dataSource, selectedId, retryNonce]);
 
   function handleRetry() {
-    if (selectedId == null) {
+    if (selectedId === null || selectedId === undefined) {
       return;
     }
     cacheRef.current.delete(selectedId);

@@ -81,6 +81,7 @@ export function RunCommentItem({
 
   // An admin removing someone else's comment sees whose it is.
   const authorPossessive = `${actorDisplayName(comment.author)}'s comment`;
+  const deleteTarget = canEdit ? "your comment" : authorPossessive;
 
   const trimmed = draft.trim();
   const tooLong = draft.length > MAX_BODY_LENGTH;
@@ -143,11 +144,11 @@ export function RunCommentItem({
               nameClassName="font-medium text-foreground"
             />
             <RelativeTime date={toIsoString(comment.created_at)} />
-            {comment.edited_at && (
+            {comment.edited_at ? (
               <span>
                 (edited <RelativeTime date={toIsoString(comment.edited_at)} />)
               </span>
-            )}
+            ) : null}
           </div>
           {(canEdit || canDelete) && !isEditing && (
             <DropdownMenu>
@@ -164,13 +165,13 @@ export function RunCommentItem({
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="min-w-32">
-                {canEdit && (
+                {canEdit ? (
                   <DropdownMenuItem onSelect={() => setIsEditing(true)}>
                     Edit
                   </DropdownMenuItem>
-                )}
-                {canEdit && canDelete && <DropdownMenuSeparator />}
-                {canDelete && (
+                ) : null}
+                {canEdit && canDelete ? <DropdownMenuSeparator /> : null}
+                {canDelete ? (
                   <DropdownMenuItem
                     onSelect={(e) => {
                       e.preventDefault();
@@ -180,7 +181,7 @@ export function RunCommentItem({
                   >
                     Delete
                   </DropdownMenuItem>
-                )}
+                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
           )}
@@ -240,9 +241,8 @@ export function RunCommentItem({
               {canEdit ? "Delete comment?" : `Remove ${authorPossessive}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently remove{" "}
-              {canEdit ? "your comment" : authorPossessive}. This action cannot
-              be undone.
+              This will permanently remove {deleteTarget}. This action cannot be
+              undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -252,7 +252,7 @@ export function RunCommentItem({
               onClick={handleDelete}
               variant="destructive"
             >
-              {isDeleting && <Loader2 className="size-4 animate-spin" />}
+              {isDeleting ? <Loader2 className="size-4 animate-spin" /> : null}
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

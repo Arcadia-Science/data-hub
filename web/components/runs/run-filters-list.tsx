@@ -56,12 +56,12 @@ export function RunFiltersList({
             );
           })}
         </CommandGroup>
-        {showStatus && (
+        {showStatus ? (
           <>
             <CommandSeparator />
             <CommandGroup heading="Status">
               {RUN_STATUS_OPTIONS.map((status) => {
-                const Icon = status.Icon;
+                const { Icon } = status;
                 const active = selectedStatuses?.includes(status.value);
                 return (
                   <CommandItem
@@ -77,7 +77,7 @@ export function RunFiltersList({
               })}
             </CommandGroup>
           </>
-        )}
+        ) : null}
       </CommandList>
     </Command>
   );

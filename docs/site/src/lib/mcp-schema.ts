@@ -29,7 +29,12 @@ export interface SchemaTree {
 }
 
 function isSchemaObject(value: unknown): value is Record<string, unknown> {
-  return value != null && typeof value === "object" && !Array.isArray(value);
+  return (
+    value !== null &&
+    value !== undefined &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  );
 }
 
 function requiredNames(schema: Record<string, unknown>): Set<string> {
@@ -195,8 +200,6 @@ function collectFields(
   if (schema.type === "array" && isSchemaObject(schema.items)) {
     return collectFields(peelNullish(schema.items).schema);
   }
-
-  return;
 }
 
 function collectVariants(
@@ -243,9 +246,10 @@ export function isEmptyObjectSchema(schema: Record<string, unknown>): boolean {
   if (schema.type !== "object") {
     return false;
   }
-  const properties = schema.properties;
+  const { properties } = schema;
   return (
-    properties == null ||
+    properties === null ||
+    properties === undefined ||
     (typeof properties === "object" &&
       Object.keys(properties as object).length === 0)
   );
@@ -254,7 +258,7 @@ export function isEmptyObjectSchema(schema: Record<string, unknown>): boolean {
 export function getSchemaTree(
   schema: Record<string, unknown> | undefined
 ): SchemaTree {
-  if (schema == null || isEmptyObjectSchema(schema)) {
+  if (schema === null || schema === undefined || isEmptyObjectSchema(schema)) {
     return { empty: true, fields: [] };
   }
 

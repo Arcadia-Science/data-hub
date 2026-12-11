@@ -73,7 +73,7 @@ export function RunsTable({
   if (data.length === 0) {
     return (
       <EmptyState icon={SearchX}>
-        {hasFilters ? "No runs match your filters." : emptyLabel}
+        {hasFilters ? "No runs match your filters." : (emptyLabel ?? null)}
       </EmptyState>
     );
   }

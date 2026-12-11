@@ -59,7 +59,7 @@ export const POST = withApiRoute(
     const received: (typeof watcherEvents.$inferInsert & {
       timestamp: Date;
     })[] = [];
-    for (let i = 0; i < body.events.length; i++) {
+    for (let i = 0; i < body.events.length; i += 1) {
       const evt = body.events[i];
       const ts = new Date(evt.timestamp);
       if (Number.isNaN(ts.getTime())) {

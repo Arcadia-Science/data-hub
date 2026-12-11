@@ -65,6 +65,7 @@ async function drizzleQuery(target: FakeTarget, text: string) {
   try {
     return await guardQuery(ctx, target, { text }, ["a-parameter"]);
   } catch (error) {
+    // biome-ignore lint/style/useErrorCause: DrizzleQueryError takes the cause as its third argument
     throw new DrizzleQueryError(text, ["a-parameter"], error as Error);
   }
 }

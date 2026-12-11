@@ -219,7 +219,7 @@ export function stampNewStopEvents<
     .filter((event) => event.eventType === "watcher_started")
     .map((event) => event.timestamp.getTime());
   let target = -1;
-  for (let i = 0; i < events.length; i++) {
+  for (let i = 0; i < events.length; i += 1) {
     const event = events[i];
     const stoppedAt = event.timestamp.getTime();
     if (

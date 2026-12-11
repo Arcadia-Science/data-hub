@@ -185,7 +185,7 @@ export function instrumentProblemNotice(
   if (instrumentBadgeState(status, connection) !== "offline") {
     return null;
   }
-  const reason = connection.reason;
+  const { reason } = connection;
   if (reason === null) {
     return null;
   }

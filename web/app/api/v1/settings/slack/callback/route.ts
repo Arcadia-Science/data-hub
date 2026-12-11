@@ -87,7 +87,7 @@ export const GET = withApiRoute(async (request: NextRequest) => {
     );
   }
 
-  const origin = new URL(request.url).origin;
+  const { origin } = new URL(request.url);
   const redirectUri = getSlackRedirectUri(origin);
 
   // Exchange the code for the OIDC token response.

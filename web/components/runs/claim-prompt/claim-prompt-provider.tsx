@@ -66,7 +66,7 @@ export function ClaimPromptProvider({
         dismissed: readDismissedClaimPrompts(),
         userId,
       });
-      const current = runsRef.current;
+      const { current } = runsRef;
       const merged = mergeClaimPromptRuns(current, toAsk);
       const added = merged.length - current.length;
       if (added === 0) {

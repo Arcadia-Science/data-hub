@@ -218,6 +218,7 @@ export async function deleteRunFiles(
     removedIds: [],
   };
   for (const batch of batches) {
+    // biome-ignore lint/performance/noAwaitInLoops: sends one batch at a time so a large selection doesn't flood the API
     const answer = await postBatch(
       runFilesUrl(instrumentId, runId, "delete"),
       batch,
@@ -247,6 +248,7 @@ export async function restoreRunFiles(
 ): Promise<FileActionTally> {
   const total: FileActionTally = { done: 0, failed: 0, message: null };
   for (const batch of batches) {
+    // biome-ignore lint/performance/noAwaitInLoops: sends one batch at a time so a large selection doesn't flood the API
     const answer = await postBatch(
       runFilesUrl(instrumentId, runId, "restore"),
       batch,
@@ -320,6 +322,7 @@ export async function fetchLinkedFiles(
   const found = new Map<number, LinkedFileInfo>();
   try {
     for (const batch of batches) {
+      // biome-ignore lint/performance/noAwaitInLoops: looks up one batch at a time and stops at the first failure
       const res = await fetch(
         `${runFilesUrl(instrumentId, runId, "linked")}?file_ids=${batch.join(",")}&for=${mode}`,
         { signal }
@@ -327,7 +330,8 @@ export async function fetchLinkedFiles(
       if (!res.ok) {
         return null;
       }
-      for (const file of linkedFilesFromResponse(await res.json())) {
+      const body = await res.json();
+      for (const file of linkedFilesFromResponse(body)) {
         if (!found.has(file.id)) {
           found.set(file.id, file);
         }

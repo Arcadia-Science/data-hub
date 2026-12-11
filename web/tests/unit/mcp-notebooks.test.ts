@@ -56,9 +56,9 @@ function tool(name: string): ToolHandler {
     registerTool: (
       toolName: string,
       _config: unknown,
-      handler: ToolHandler
+      toolHandler: ToolHandler
     ) => {
-      tools.set(toolName, handler);
+      tools.set(toolName, toolHandler);
     },
   };
   registerNotebookTools(server as unknown as McpServer);

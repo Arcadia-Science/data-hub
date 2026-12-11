@@ -68,7 +68,7 @@ describe("buildNotificationFeed", () => {
 
     expect(feed).toHaveLength(1);
     expect(feed[0].entries).toHaveLength(1);
-    const group = feed[0].entries[0];
+    const [group] = feed[0].entries;
     expect(group.kind).toBe("run_group");
     if (group.kind !== "run_group") {
       return;

@@ -142,7 +142,7 @@ function SignInSubmit({
       type="submit"
       variant="outline"
     >
-      {pending ? SIGNING_IN_LABEL : children}
+      {pending ? SIGNING_IN_LABEL : (children ?? null)}
     </Button>
   );
 }
