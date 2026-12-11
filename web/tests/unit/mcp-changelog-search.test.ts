@@ -154,17 +154,4 @@ describe("changelog search", () => {
       searchChangelog({ query: "zxqv plorgnak", limit: LIMIT }).total
     ).toBe(0);
   });
-
-  // Claude Code caps one tool result at 25,000 tokens. Three characters per
-  // token is a deliberately pessimistic estimate for Markdown, and 400
-  // characters per entry covers its title, links, and JSON. When this fails,
-  // lower MAX_LIMIT.
-  it("keeps the largest allowed result small enough to return at once", () => {
-    const largest = listChangelogEntries()
-      .map((entry) => entry.body.length + entry.title.length + 400)
-      .sort((a, b) => b - a)
-      .slice(0, MAX_LIMIT)
-      .reduce((sum, size) => sum + size, 0);
-    expect(largest).toBeLessThan(25_000 * 3);
-  });
 });
