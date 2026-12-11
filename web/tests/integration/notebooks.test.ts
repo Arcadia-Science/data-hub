@@ -11,6 +11,7 @@ import {
 import type { GlobalSearchResult } from "@/lib/api/search";
 import { instruments } from "@/lib/db/schema";
 import {
+  NOTEBOOK_LINK_URL_SPACE_MESSAGE,
   NOTEBOOK_RUNS_PER_REQUEST_MAX,
   NOTEBOOKS_PER_RUN_MAX,
 } from "@/lib/notebook-links/url";
@@ -357,6 +358,31 @@ describe("Lab notebooks API", () => {
 
       // None of those saved anything, so the page is still free.
       await createNotebook({ url, name: "Accepted" });
+    });
+
+    it("refuses a link with whitespace inside it, on create and on edit", async () => {
+      const id = notionId(6);
+      const { lab_notebook: notebook } = await createNotebook({
+        url: notionUrl("Split-link", 6),
+        name: "Split link",
+      });
+
+      // A stray space in the page ID used to be saved as %20, so the link
+      // didn't open the page or match the notebook that already had it.
+      for (const gap of [" ", "\t", "\n"]) {
+        const url = `https://www.notion.so/lab/Split-link-${id.slice(0, 14)}${gap}${id.slice(14)}`;
+        const created = await postNotebook({ url, name: "Broken copy" });
+        expect(created.status).toBe(400);
+        expect((await created.json()).error.message).toBe(
+          `url: ${NOTEBOOK_LINK_URL_SPACE_MESSAGE}`
+        );
+
+        const edited = await call(notebookPath(notebook.id), "PATCH", { url });
+        expect(edited.status).toBe(400);
+        expect((await edited.json()).error.message).toBe(
+          `url: ${NOTEBOOK_LINK_URL_SPACE_MESSAGE}`
+        );
+      }
     });
 
     it(`adds at most ${NOTEBOOK_RUNS_PER_REQUEST_MAX} runs per request`, async () => {

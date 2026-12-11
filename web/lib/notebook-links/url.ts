@@ -24,16 +24,28 @@ export interface ParsedNotebookLinkUrl {
   urlKey: string;
 }
 
+// The URL parser turns a space into `%20` and silently drops tabs and
+// newlines, so a link with one inside it would be saved as something other
+// than what was pasted, and its key could miss the notebook that already has
+// the page. `trim()` removes exactly what `\s` matches, so after it this finds
+// only whitespace inside the link.
+const WHITESPACE = /\s/;
+
 /**
  * Parses a pasted link. Returns null unless it is an http or https URL with
- * a host and no username or password, at most
- * {@link NOTEBOOK_LINK_URL_MAX_LENGTH} characters long.
+ * a host, no username or password, and no whitespace inside it, at most
+ * {@link NOTEBOOK_LINK_URL_MAX_LENGTH} characters long. Whitespace at either
+ * end is dropped.
  */
 export function parseNotebookLinkUrl(
   input: string
 ): ParsedNotebookLinkUrl | null {
   const trimmed = input.trim();
-  if (trimmed.length === 0 || trimmed.length > NOTEBOOK_LINK_URL_MAX_LENGTH) {
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > NOTEBOOK_LINK_URL_MAX_LENGTH ||
+    WHITESPACE.test(trimmed)
+  ) {
     return null;
   }
   let url: URL;
@@ -195,6 +207,19 @@ function hasControlCharacter(value: string): boolean {
 export const NOTEBOOK_LINK_URL_MESSAGE =
   "Enter a link that starts with http:// or https://.";
 
+export const NOTEBOOK_LINK_URL_SPACE_MESSAGE = "Links can't contain spaces.";
+
+/**
+ * What to tell the person who pasted a link that {@link parseNotebookLinkUrl}
+ * refused. Whitespace inside the link gets its own message, because the link
+ * can look fine on screen.
+ */
+export function invalidNotebookLinkMessage(input: string): string {
+  return WHITESPACE.test(input.trim())
+    ? NOTEBOOK_LINK_URL_SPACE_MESSAGE
+    : NOTEBOOK_LINK_URL_MESSAGE;
+}
+
 /** A pasted link. Parse it with {@link parseNotebookLinkUrl} before saving. */
 export const notebookLinkUrlSchema = z
   .string()
@@ -204,8 +229,13 @@ export const notebookLinkUrlSchema = z
     NOTEBOOK_LINK_URL_MAX_LENGTH,
     `Links can be at most ${NOTEBOOK_LINK_URL_MAX_LENGTH} characters.`
   )
-  .refine((value) => notebookUrlKey(value) !== null, {
-    message: NOTEBOOK_LINK_URL_MESSAGE,
+  .superRefine((value, ctx) => {
+    if (parseNotebookLinkUrl(value) === null) {
+      ctx.addIssue({
+        code: "custom",
+        message: invalidNotebookLinkMessage(value),
+      });
+    }
   });
 
 /** A notebook's name: required, one line. */

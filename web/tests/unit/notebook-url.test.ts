@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   blankToNull,
   NOTEBOOK_LINK_URL_MAX_LENGTH,
+  NOTEBOOK_LINK_URL_MESSAGE,
+  NOTEBOOK_LINK_URL_SPACE_MESSAGE,
   NOTEBOOK_NAME_MAX_LENGTH,
   notebookDescriptionSchema,
   notebookLinkUrlSchema,
@@ -97,6 +99,49 @@ describe("parseNotebookLinkUrl", () => {
   });
 });
 
+describe("a link with whitespace inside it", () => {
+  // The URL parser turns a space into %20 and drops tabs and newlines, so
+  // these would otherwise be saved as links to some other page.
+  it.each([
+    [
+      "a space in a Notion page ID",
+      `https://app.notion.com/p/${NOTION_ID.slice(0, 14)} ${NOTION_ID.slice(14)}`,
+    ],
+    ["a space in the path", "https://example.com/eln/entry 4"],
+    ["a space in the query", "https://example.com/eln?page=entry 4"],
+    ["a tab", "https://example.com/eln/entry\t4"],
+    ["a newline", "https://example.com/eln/entry\n4"],
+    ["a non-breaking space", "https://example.com/eln/entry\u00a04"],
+  ])("is rejected with one clear message: %s", (_name, input) => {
+    expect(parseNotebookLinkUrl(input)).toBeNull();
+    expect(notebookSearchKey(input)).toBeNull();
+    const result = notebookLinkUrlSchema.safeParse(input);
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      NOTEBOOK_LINK_URL_SPACE_MESSAGE,
+    ]);
+  });
+
+  it("is fine at either end, where it is trimmed", () => {
+    const padded = "\t \n https://example.com/eln/entry-4 \u00a0\n";
+    expect(parseNotebookLinkUrl(padded)).toEqual({
+      url: "https://example.com/eln/entry-4",
+      urlKey: "example.com/eln/entry-4",
+    });
+    expect(notebookLinkUrlSchema.parse(padded)).toBe(
+      "https://example.com/eln/entry-4"
+    );
+  });
+
+  it("is fine when already written as %20", () => {
+    const encoded = "https://example.com/eln/entry%204";
+    expect(parseNotebookLinkUrl(encoded)).toEqual({
+      url: encoded,
+      urlKey: "example.com/eln/entry%204",
+    });
+    expect(notebookLinkUrlSchema.parse(encoded)).toBe(encoded);
+  });
+});
+
 describe("notebookSearchKey", () => {
   it("normalizes a full URL", () => {
     expect(
@@ -161,9 +206,10 @@ describe("lab notebook form schemas", () => {
   });
 
   it("rejects a link without http or https", () => {
-    expect(
-      notebookLinkUrlSchema.safeParse("mailto:a@example.com").success
-    ).toBe(false);
+    const result = notebookLinkUrlSchema.safeParse("mailto:a@example.com");
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual([
+      NOTEBOOK_LINK_URL_MESSAGE,
+    ]);
   });
 
   it("requires a one-line name and trims it", () => {
