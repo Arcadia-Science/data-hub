@@ -1,7 +1,9 @@
-// The one notice at the top of a watcher's Settings tab. No database imports,
-// so the page and its tests share one definition.
+// The one notice at the top of a watcher's Settings tab, and when the watcher
+// picks up a saved change. No database imports, so the page and its tests
+// share one definition.
 
 import { type Actor, actorDisplayName } from "@/lib/api/actor";
+import type { EffectiveStatus } from "@/lib/api/watcher-status";
 import {
   deriveConfigState,
   type InstrumentWatcherConfigState,
@@ -26,6 +28,21 @@ export function configNoticeKind(
   return state === "pending" || state === "rejected" || state === "edited_on_pc"
     ? state
     : null;
+}
+
+/**
+ * When a watcher picks up a saved change, as a phrase to end a sentence such
+ * as "The watcher applies it {phrase}." The watcher learns of a change from its
+ * heartbeat reply, so only one that is heartbeating gets "within about a
+ * minute": `watching`, and `waiting` (watch folder missing), which still checks
+ * in. A `registered`, `stopped` (including a restart) or `stale` watcher gets
+ * "when it next checks in". A `watching` or `waiting` watcher whose last
+ * heartbeat is old already reads `stale`, so no time check is needed here.
+ */
+export function changePickupTime(status: EffectiveStatus): string {
+  return status === "watching" || status === "waiting"
+    ? "within about a minute"
+    : "when it next checks in";
 }
 
 /**

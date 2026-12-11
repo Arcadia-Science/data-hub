@@ -115,6 +115,7 @@ export function WatcherConfigHistory({
   savedSettings,
   restartPendingRevision,
   canRestore,
+  pickupTime,
 }: {
   watcherId: string;
   revisions: ConfigRevision[];
@@ -126,6 +127,8 @@ export function WatcherConfigHistory({
    */
   savedSettings: WatcherConfigSettings | null;
   canRestore: boolean;
+  /** When the watcher picks up a restored change (`changePickupTime`). */
+  pickupTime: string;
 }) {
   const [restoring, setRestoring] = useState<ConfigRevision | null>(null);
 
@@ -208,6 +211,7 @@ export function WatcherConfigHistory({
             setRestoring(null);
           }
         }}
+        pickupTime={pickupTime}
         revision={restoring}
         watcherId={watcherId}
       />
@@ -224,11 +228,13 @@ function RestoreDialog({
   latestRevision,
   revision,
   onOpenChange,
+  pickupTime,
 }: {
   watcherId: string;
   latestRevision: number;
   revision: ConfigRevision | null;
   onOpenChange: (open: boolean) => void;
+  pickupTime: string;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -260,7 +266,7 @@ function RestoreDialog({
         return;
       }
       toast.success(`Restoring revision ${revision.revision}`, {
-        description: "The watcher applies it within about a minute.",
+        description: `The watcher applies it ${pickupTime}.`,
       });
       onOpenChange(false);
       router.refresh();
@@ -276,8 +282,7 @@ function RestoreDialog({
           </AlertDialogTitle>
           <AlertDialogDescription>
             This saves revision {revision?.revision}&apos;s settings as a new
-            change. The watcher applies it within about a minute of its next
-            check-in.
+            change. The watcher applies it {pickupTime}.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

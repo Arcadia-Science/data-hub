@@ -136,6 +136,7 @@ export function WatcherConfigForm({
   watcherId,
   baseRevision,
   initialSettings,
+  pickupTime,
   savedSettings,
   editable,
   watcherVersion,
@@ -146,6 +147,8 @@ export function WatcherConfigForm({
   /** The latest revision number, sent back so stale saves are refused. */
   baseRevision: number | null;
   initialSettings: WatcherConfigSettings;
+  /** When the watcher picks up a saved change (`changePickupTime`). */
+  pickupTime: string;
   /**
    * Saving these settings is refused as "No changes": what the watcher runs
    * or is about to run. Null after a rejection, when the form starts from
@@ -276,7 +279,7 @@ export function WatcherConfigForm({
         return;
       }
       toast.success("Change saved", {
-        description: "The watcher applies it within about a minute.",
+        description: `The watcher applies it ${pickupTime}.`,
       });
       onSaved?.();
       router.refresh();
