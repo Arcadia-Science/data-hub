@@ -195,12 +195,12 @@ function ItemPicker({
               {state.error ??
                 (state.isLoading ? "Loading\u2026" : labels.empty)}
             </CommandEmpty>
-            {state.hasPrevious && (
+            {state.hasPrevious ? (
               <LoadSentinel
                 listRef={listRef}
                 onVisible={actions.loadPrevious}
               />
-            )}
+            ) : null}
             <CommandGroup>
               {state.items.map((item) => (
                 <CommandItem
@@ -223,9 +223,9 @@ function ItemPicker({
                 </CommandItem>
               ))}
             </CommandGroup>
-            {state.hasMore && (
+            {state.hasMore ? (
               <LoadSentinel listRef={listRef} onVisible={actions.loadMore} />
-            )}
+            ) : null}
           </CommandList>
         </Command>
       </PopoverContent>

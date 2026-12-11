@@ -269,12 +269,12 @@ export function RunsDateFilter({
     setOpen(false);
   }
 
-  function applyCustom(range: { from: Date; to: Date }) {
+  function applyCustom(selected: { from: Date; to: Date }) {
     setPinnedPreset(null);
     // Snap start to 00:00 and end to 23:59:59.999 of the selected local day.
-    const start = new Date(range.from);
+    const start = new Date(selected.from);
     start.setHours(0, 0, 0, 0);
-    const end = new Date(range.to);
+    const end = new Date(selected.to);
     end.setHours(23, 59, 59, 999);
     onChange({ from: start.toISOString(), to: end.toISOString() });
     setOpen(false);

@@ -166,9 +166,9 @@ export function EditInstrumentDialog({
             disabled={!name.trim() || isUnchanged || isPending}
             onClick={handleSave}
           >
-            {isPending && (
+            {isPending ? (
               <Loader2 className="animate-spin" data-icon="inline-start" />
-            )}
+            ) : null}
             Save changes
           </Button>
         </DialogFooter>

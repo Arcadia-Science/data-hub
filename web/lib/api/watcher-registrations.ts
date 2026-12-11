@@ -16,7 +16,7 @@ import type { WatcherRegistration } from "@/lib/watchers/registrations";
  * included. `cache()` shares one read within a request.
  */
 export const listWatcherRegistrations = cache(
-  async function listWatcherRegistrations(
+  async function loadWatcherRegistrations(
     instrumentId: string
   ): Promise<WatcherRegistration[]> {
     const rows = await db

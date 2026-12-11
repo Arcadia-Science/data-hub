@@ -13,7 +13,7 @@ export async function readJsonBody<T>(
   }
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
-    const issue = parsed.error.issues[0];
+    const [issue] = parsed.error.issues;
     const message = issue
       ? `${issue.path.length ? `${issue.path.join(".")}: ` : ""}${issue.message}`
       : "Invalid request body";

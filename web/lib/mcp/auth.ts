@@ -49,6 +49,4 @@ export async function verifyMcpToken(
       console.debug("[mcp] JWT verification failed", error);
     }
   }
-
-  return;
 }

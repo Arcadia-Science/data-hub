@@ -113,7 +113,7 @@ export const POST = withApiRoute(
 
     const s3Bucket = body.s3_bucket;
     const s3Key = body.s3_key;
-    const filename = body.filename;
+    const { filename } = body;
     const contentType = body.content_type ?? null;
     const sizeBytes = body.size_bytes ?? null;
     const category = body.category ?? "raw";

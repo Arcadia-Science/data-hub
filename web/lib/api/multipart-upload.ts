@@ -192,7 +192,7 @@ export async function signPartUrls(
       `Request between 1 and ${PART_URL_BATCH_LIMIT} part numbers`
     );
   }
-  if (file.sizeBytes == null) {
+  if (file.sizeBytes === null || file.sizeBytes === undefined) {
     return apiError(409, CONFLICT, "This file has no recorded size");
   }
   const { partCount } = planMultipartUpload(file.sizeBytes);
@@ -284,7 +284,7 @@ export async function finishMultipartUpload(
   if (file.multipartUploadId !== uploadId || !PRE_UPLOAD.has(file.status)) {
     return apiError(409, CONFLICT, "This upload is no longer in progress");
   }
-  if (file.sizeBytes == null) {
+  if (file.sizeBytes === null || file.sizeBytes === undefined) {
     return apiError(409, CONFLICT, "This file has no recorded size");
   }
 
@@ -318,7 +318,8 @@ export async function finishMultipartUpload(
     if (err instanceof MultipartUploadError && err.code === "NoSuchUpload") {
       const head = await headObjectChecksum(file.bucket, file.key);
       const recovered =
-        head != null &&
+        head !== null &&
+        head !== undefined &&
         head.sizeBytes === file.sizeBytes &&
         head.checksumCrc64nvme === checksumCrc64nvme;
       if (!recovered) {

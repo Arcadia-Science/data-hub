@@ -136,7 +136,7 @@ describe("readChangelogEntries", () => {
       "---\ntitle: Feedback\n---\n\nSend feedback.\n"
     );
 
-    expect(readChangelogEntries(directory).map((entry) => entry.id)).toEqual([
+    expect(readChangelogEntries(directory).map((item) => item.id)).toEqual([
       "2026-09-25-comments",
       "2026-09-25-feedback",
       "2026-08-13-plates",
@@ -155,7 +155,7 @@ describe("readChangelogEntries", () => {
 describe("listChangelogEntries", () => {
   it("parses every file in content/changelog", () => {
     const entries = listChangelogEntries();
-    for (let index = 1; index < entries.length; index++) {
+    for (let index = 1; index < entries.length; index += 1) {
       const previous = entries[index - 1];
       const current = entries[index];
       if (!(previous && current)) {

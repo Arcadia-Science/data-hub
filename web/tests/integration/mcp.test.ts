@@ -226,7 +226,7 @@ describe("MCP Server (HTTP)", () => {
     expect(res.status).toBe(200);
     const data = await parseSseResponse(res);
     expect(data.result.isError).toBeFalsy();
-    const text = data.result.content[0].text;
+    const { text } = data.result.content[0];
     const payload = JSON.parse(text) as { instruments: unknown[] };
     expect(payload.instruments).toEqual(
       expect.arrayContaining([expect.objectContaining({ id: instrumentId })])

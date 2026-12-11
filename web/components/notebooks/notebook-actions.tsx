@@ -60,8 +60,10 @@ export function NotebookActions({
   const deleted = notebook.deleted_at !== null;
 
   async function copyPageLink() {
-    const href = new URL(notebookPageHref(notebook.id), window.location.origin)
-      .href;
+    const { href } = new URL(
+      notebookPageHref(notebook.id),
+      window.location.origin
+    );
     try {
       await navigator.clipboard.writeText(href);
       toast.success("Link copied");

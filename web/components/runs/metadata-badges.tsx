@@ -17,7 +17,7 @@ export function getMetadataField(
     return null;
   }
   const value = (metadata as Record<string, unknown>)[key];
-  return value == null ? null : String(value);
+  return value === null || value === undefined ? null : String(value);
 }
 
 export function getMetadataArray(metadata: unknown, key: string): string[] {
@@ -28,7 +28,7 @@ export function getMetadataArray(metadata: unknown, key: string): string[] {
   if (Array.isArray(value)) {
     return value.map(String);
   }
-  if (value != null) {
+  if (value !== null && value !== undefined) {
     return [String(value)];
   }
   return [];

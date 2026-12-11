@@ -82,7 +82,7 @@ export const POST = withApiRoute(
       return body;
     }
     const runId = body.run_id;
-    const source = body.source;
+    const { source } = body;
 
     const watcherId = body.watcher_id ?? null;
 
@@ -186,7 +186,7 @@ export const POST = withApiRoute(
     // Send Slack channel notification and fan out per-user notifications.
     if (isNew) {
       after(async () => {
-        const origin = new URL(request.url).origin;
+        const { origin } = new URL(request.url);
         await sendSlackMessage(
           `*${escapeMrkdwn(instrument.displayName)}*\n` +
             `New instrument run reported: \`${escapeMrkdwn(runId)}\`.\n` +

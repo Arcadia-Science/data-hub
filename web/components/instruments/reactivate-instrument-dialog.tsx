@@ -70,7 +70,7 @@ export function ReactivateInstrumentDialog({
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction disabled={isPending} onClick={handleReactivate}>
-            {isPending && <Loader2 className="size-4 animate-spin" />}
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Reactivate instrument
           </AlertDialogAction>
         </AlertDialogFooter>

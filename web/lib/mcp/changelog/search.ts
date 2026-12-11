@@ -91,7 +91,7 @@ export interface ChangelogSearchOutcome {
 /** Day of the oldest and newest entry, or null when there are none. */
 export function changelogSpan(): { newest: string; oldest: string } | null {
   const { entries } = getIndex();
-  const newest = entries[0];
+  const [newest] = entries;
   const oldest = entries.at(-1);
   return newest && oldest ? { newest: newest.date, oldest: oldest.date } : null;
 }

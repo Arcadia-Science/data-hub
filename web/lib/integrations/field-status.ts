@@ -48,7 +48,10 @@ export function resolveIntegrationField(
 }
 
 export function secretFieldStatus(resolved: ResolvedField): SecretFieldStatus {
-  return { set: resolved.value != null, source: resolved.source };
+  return {
+    set: resolved.value !== null && resolved.value !== undefined,
+    source: resolved.source,
+  };
 }
 
 export function plainFieldStatus(resolved: ResolvedField): PlainFieldStatus {

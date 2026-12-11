@@ -25,10 +25,10 @@ const {
   MOCK_RUN_UUID_2,
 } = vi.hoisted(() => {
   // Zod's uuid() checks RFC variant bits — all-ones / sequential hex fails.
-  const MOCK_RUN_UUID_1 = "11111111-1111-4111-a111-111111111111";
-  const MOCK_RUN_UUID_2 = "22222222-2222-4222-b222-222222222222";
-  const MOCK_RUN_LIST_ROW = {
-    id: MOCK_RUN_UUID_1,
+  const runUuid1 = "11111111-1111-4111-a111-111111111111";
+  const runUuid2 = "22222222-2222-4222-b222-222222222222";
+  const runListRow = {
+    id: runUuid1,
     instrument_id: "test-plate-reader",
     instrument_display_name: "Test Plate Reader",
     instrument_type: "plate_reader" as const,
@@ -61,7 +61,7 @@ const {
       avatarUrl: string | null;
     }>,
   };
-  function mockRunDetail(instrumentId: string, runId: string, id: string) {
+  function buildRunDetail(instrumentId: string, runId: string, id: string) {
     return {
       id,
       instrumentId,
@@ -122,7 +122,7 @@ const {
     updatedAt: new Date("2024-06-01"),
     lastWatcherHeartbeatAt: new Date("2025-01-01"),
   };
-  const MOCK_INSTRUMENT = {
+  const plateReaderInstrument = {
     id: "test-plate-reader",
     displayName: "Test Plate Reader",
     status: "active" as const,
@@ -136,7 +136,7 @@ const {
     ...listBase,
     runsThisWeek: 1,
   };
-  const MOCK_GEL_DOC_INSTRUMENT = {
+  const gelDocInstrument = {
     id: "test-gel-doc",
     displayName: "Test Gel Doc",
     status: "active" as const,
@@ -166,30 +166,30 @@ const {
     connection: { state: "offline" as const, reason: "no_watcher" as const },
   };
   return {
-    MOCK_INSTRUMENT,
-    MOCK_GEL_DOC_INSTRUMENT,
+    MOCK_INSTRUMENT: plateReaderInstrument,
+    MOCK_GEL_DOC_INSTRUMENT: gelDocInstrument,
     MOCK_INSTRUMENT_DETAIL: {
-      id: MOCK_INSTRUMENT.id,
-      displayName: MOCK_INSTRUMENT.displayName,
-      status: MOCK_INSTRUMENT.status,
-      instrumentType: MOCK_INSTRUMENT.instrumentType,
-      filePatterns: MOCK_INSTRUMENT.filePatterns,
-      runCount: MOCK_INSTRUMENT.runCount,
-      watcherCount: MOCK_INSTRUMENT.watcherCount,
-      watchersOnline: MOCK_INSTRUMENT.watchersOnline,
-      createdAt: MOCK_INSTRUMENT.createdAt,
+      id: plateReaderInstrument.id,
+      displayName: plateReaderInstrument.displayName,
+      status: plateReaderInstrument.status,
+      instrumentType: plateReaderInstrument.instrumentType,
+      filePatterns: plateReaderInstrument.filePatterns,
+      runCount: plateReaderInstrument.runCount,
+      watcherCount: plateReaderInstrument.watcherCount,
+      watchersOnline: plateReaderInstrument.watchersOnline,
+      createdAt: plateReaderInstrument.createdAt,
       ...detailBase,
     },
     MOCK_GEL_DOC_INSTRUMENT_DETAIL: {
-      id: MOCK_GEL_DOC_INSTRUMENT.id,
-      displayName: MOCK_GEL_DOC_INSTRUMENT.displayName,
-      status: MOCK_GEL_DOC_INSTRUMENT.status,
-      instrumentType: MOCK_GEL_DOC_INSTRUMENT.instrumentType,
-      filePatterns: MOCK_GEL_DOC_INSTRUMENT.filePatterns,
-      runCount: MOCK_GEL_DOC_INSTRUMENT.runCount,
-      watcherCount: MOCK_GEL_DOC_INSTRUMENT.watcherCount,
-      watchersOnline: MOCK_GEL_DOC_INSTRUMENT.watchersOnline,
-      createdAt: MOCK_GEL_DOC_INSTRUMENT.createdAt,
+      id: gelDocInstrument.id,
+      displayName: gelDocInstrument.displayName,
+      status: gelDocInstrument.status,
+      instrumentType: gelDocInstrument.instrumentType,
+      filePatterns: gelDocInstrument.filePatterns,
+      runCount: gelDocInstrument.runCount,
+      watcherCount: gelDocInstrument.watcherCount,
+      watchersOnline: gelDocInstrument.watchersOnline,
+      createdAt: gelDocInstrument.createdAt,
       ...detailBase,
     },
     MOCK_GENERIC_INSTRUMENT_DETAIL: {
@@ -211,7 +211,7 @@ const {
     },
     MOCK_FILE: {
       id: 42,
-      instrumentRunId: MOCK_RUN_UUID_1,
+      instrumentRunId: runUuid1,
       filename: "data.csv",
       relativePath: "data.csv",
       status: "completed",
@@ -238,10 +238,10 @@ const {
       deletedBy: null,
       deletedByToken: null,
     },
-    MOCK_RUN_LIST_ROW,
-    mockRunDetail,
-    MOCK_RUN_UUID_1,
-    MOCK_RUN_UUID_2,
+    MOCK_RUN_LIST_ROW: runListRow,
+    mockRunDetail: buildRunDetail,
+    MOCK_RUN_UUID_1: runUuid1,
+    MOCK_RUN_UUID_2: runUuid2,
   };
 });
 
@@ -1243,7 +1243,9 @@ describe("MCP Protocol (in-memory)", () => {
         | { type?: string; oneOf?: unknown; anyOf?: unknown }
         | undefined;
       expect(
-        schema?.type != null || schema?.oneOf != null || schema?.anyOf != null,
+        (schema?.type !== null && schema?.type !== undefined) ||
+          (schema?.oneOf !== null && schema?.oneOf !== undefined) ||
+          (schema?.anyOf !== null && schema?.anyOf !== undefined),
         `${tool.name} missing outputSchema`
       ).toBe(true);
     }
@@ -2148,8 +2150,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { fileId: 2 },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("Wait for processing to finish");
   });
 
@@ -2294,8 +2297,9 @@ describe("MCP Protocol (in-memory)", () => {
     });
 
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("Run 'no-such-run' not found");
   });
 
@@ -2539,8 +2543,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "nonexistent" },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("not found");
   });
 
@@ -2627,8 +2632,9 @@ describe("MCP Protocol (in-memory)", () => {
               },
       });
       expect(result.isError).toBe(true);
-      const text = (result.content as Array<{ type: string; text: string }>)[0]
-        .text;
+      const { text } = (
+        result.content as Array<{ type: string; text: string }>
+      )[0];
       expect(text).toBe("Authenticated user not available on this session.");
     }
   });
@@ -2719,8 +2725,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { fileId: 99 },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("not been uploaded");
   });
 
@@ -2730,8 +2737,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { fileId: 123 },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("not found");
     // The error payload prefixes the structured code so clients can branch
     // on NOT_FOUND vs CONFLICT vs INTERNAL_ERROR without parsing the message.
@@ -2942,8 +2950,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "test-plate-reader", runId: "no-such-run" },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("not found");
   });
 
@@ -3034,8 +3043,9 @@ describe("MCP Protocol (in-memory)", () => {
     ] as const) {
       const result = await client.callTool(call);
       expect(result.isError).toBe(true);
-      const text = (result.content as Array<{ type: string; text: string }>)[0]
-        .text;
+      const { text } = (
+        result.content as Array<{ type: string; text: string }>
+      )[0];
       expect(text).toContain("Authenticated user not available");
       expect(result.structuredContent).toBeUndefined();
     }
@@ -3050,8 +3060,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "test-plate-reader", runId: "run-1" },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("Authenticated user not available");
   });
 
@@ -3064,8 +3075,9 @@ describe("MCP Protocol (in-memory)", () => {
       },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("Authenticated user not available");
   });
 
@@ -3075,8 +3087,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "test-plate-reader", runId: "run-1" },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("Authenticated user not available");
   });
 
@@ -3101,8 +3114,9 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "does-not-exist" },
     });
     expect(result.isError).toBe(true);
-    const text = (result.content as Array<{ type: string; text: string }>)[0]
-      .text;
+    const { text } = (
+      result.content as Array<{ type: string; text: string }>
+    )[0];
     expect(text).toContain("not found");
   });
 
@@ -3344,7 +3358,7 @@ describe("MCP Protocol (in-memory)", () => {
     });
     expect(result.messages).toHaveLength(1);
     expect(result.messages[0].role).toBe("user");
-    const text = (result.messages[0].content as { text: string }).text;
+    const { text } = result.messages[0].content as { text: string };
     expect(text).toContain("2025-06-01 (UTC)");
   });
 
@@ -3354,7 +3368,7 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "my-inst" },
     });
     expect(result.messages).toHaveLength(1);
-    const text = (result.messages[0].content as { text: string }).text;
+    const { text } = result.messages[0].content as { text: string };
     expect(text).toContain("my-inst");
     expect(text).toContain("get_watcher_heartbeats");
   });
@@ -3364,7 +3378,7 @@ describe("MCP Protocol (in-memory)", () => {
       name: "compare_runs",
       arguments: { instrumentId: "my-inst", runId1: "run-1", runId2: "run-2" },
     });
-    const text = (result.messages[0].content as { text: string }).text;
+    const { text } = result.messages[0].content as { text: string };
     expect(text).toContain("run-1");
     expect(text).toContain("run-2");
   });
@@ -3374,7 +3388,7 @@ describe("MCP Protocol (in-memory)", () => {
       name: "claim_unattributed_runs",
       arguments: { instrumentId: "my-inst" },
     });
-    const text = (result.messages[0].content as { text: string }).text;
+    const { text } = result.messages[0].content as { text: string };
     expect(text).toContain("claim_runs");
   });
 
@@ -3493,7 +3507,7 @@ describe("MCP download analytics (signed in)", () => {
       .mockResolvedValueOnce(BUILDING);
 
     const statuses: string[] = [];
-    for (let call = 0; call < 3; call++) {
+    for (let call = 0; call < 3; call += 1) {
       const result = await client.callTool({
         name: "get_run_archive",
         arguments: { instrumentId: "test-plate-reader", runId: "run-1" },

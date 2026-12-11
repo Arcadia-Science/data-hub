@@ -54,7 +54,7 @@ export const POST = withApiRoute(async (request: NextRequest) => {
   if (body instanceof Response) {
     return body;
   }
-  const id = body.id;
+  const { id } = body;
 
   const existing = await db
     .select({ id: instruments.id })

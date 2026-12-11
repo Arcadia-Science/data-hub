@@ -160,7 +160,7 @@ export function normalizeRunId(runId: string): string {
 // `runId` is the real run ID. Route handlers and the run page get it from
 // `readRunIdParam`. Spaces at the start or end are ignored (see
 // `normalizeRunId`), and an ID that is only spaces finds nothing.
-export const lookupRunByNaturalKey = cache(async function lookupRunByNaturalKey(
+export const lookupRunByNaturalKey = cache(async function loadRunByNaturalKey(
   instrumentId: string,
   runId: string
 ) {
@@ -430,7 +430,7 @@ export function runsNeedingAttentionColumns(now: Date) {
 // excluded to mirror the table's default. Wrapped in `cache()` like
 // `lookupRunByNaturalKey` so a single request reuses the result.
 export const getAdjacentRunIds = cache(
-  async function getAdjacentRunIds(current: {
+  async function loadAdjacentRunIds(current: {
     acquiredAt: Date | null;
     createdAt: Date;
     id: string;
@@ -1638,12 +1638,13 @@ export async function getProcessedCsvSummary(
     }
     let stream: import("node:stream").Readable | undefined;
     try {
+      // biome-ignore lint/performance/noAwaitInLoops: reads one file at a time so it can stop once the sample is full
       stream = await getS3ObjectStream(s3Bucket, s3Key);
       const parser = stream.pipe(
         parseCsvStream({ columns: true, skip_empty_lines: true, trim: true })
       );
       for await (const record of parser) {
-        rowCount++;
+        rowCount += 1;
         if (sampleRows.length < sampleLimit) {
           sampleRows.push(record as RawWellRow);
         }

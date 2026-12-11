@@ -55,7 +55,7 @@ export const PATCH = withApiRoute(
     if (body instanceof Response) {
       return body;
     }
-    const status = body.status;
+    const { status } = body;
 
     if (status === "ready" && !(body.archive_bucket && body.archive_key)) {
       return apiError(

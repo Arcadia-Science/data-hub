@@ -264,7 +264,7 @@ export function registerFileTools(server: McpServer) {
         actorOf(getMcpUserId(authInfo)),
         { includeLinked: false }
       );
-      const result = results[0];
+      const [result] = results;
       if (!result?.ok) {
         return errorResult(result?.message ?? `File '${fileId}' not found.`);
       }

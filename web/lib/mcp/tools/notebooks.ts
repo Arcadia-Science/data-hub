@@ -110,7 +110,7 @@ export function registerNotebookTools(server: McpServer) {
     listNotebooksTool.name,
     toolRegistrationConfig(listNotebooksTool),
     async (args, ctx) => {
-      let ownerId = args.ownerId;
+      let { ownerId } = args;
       if (ownerId === OWNER_ME) {
         ownerId = getMcpUserId(ctx.http?.authInfo);
         if (!ownerId) {

@@ -62,7 +62,7 @@ export function FileBulkActionBar({
 
   const refs = Array.from(state.selected.values());
   const ids = refs.map((r) => r.id);
-  const count = meta.count;
+  const { count } = meta;
   const noun = count === 1 ? "file" : "files";
   const offered = new Set(meta.bar.actions);
   const targets: FileTarget[] = refs.map((ref) => ({

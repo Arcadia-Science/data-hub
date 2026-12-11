@@ -438,7 +438,10 @@ export async function headObjectChecksum(
         ChecksumMode: "ENABLED",
       })
     );
-    if (response.ContentLength == null) {
+    if (
+      response.ContentLength === null ||
+      response.ContentLength === undefined
+    ) {
       return null;
     }
     return {

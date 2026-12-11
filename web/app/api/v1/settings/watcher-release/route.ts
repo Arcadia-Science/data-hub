@@ -18,7 +18,7 @@ import { users, watcherReleaseConfig } from "@/lib/db/schema";
 // means unset" everywhere — operators don't have to remember to send
 // `null` instead of `""`. Shared by both version fields.
 function normalizeVersionInput(v: string | null | undefined): string | null {
-  if (v == null) {
+  if (v === null || v === undefined) {
     return null;
   }
   const trimmed = v.trim();

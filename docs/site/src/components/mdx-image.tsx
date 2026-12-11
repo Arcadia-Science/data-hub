@@ -17,7 +17,6 @@ function resolveMdxSrc(src: unknown): ImageProps["src"] | undefined {
   if ("default" in src || "src" in src) {
     return src as ImageProps["src"];
   }
-  return;
 }
 
 type MdxImageProps = ImgHTMLAttributes<HTMLImageElement> &

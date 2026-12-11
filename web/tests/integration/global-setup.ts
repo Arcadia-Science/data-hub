@@ -69,7 +69,7 @@ function getFreePort(): Promise<number> {
     srv.listen(0, () => {
       const addr = srv.address();
       if (addr && typeof addr === "object") {
-        const port = addr.port;
+        const { port } = addr;
         srv.close(() => resolve(port));
       } else {
         reject(new Error("Failed to get free port"));

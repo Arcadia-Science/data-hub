@@ -40,7 +40,7 @@ describe("blockEdges", () => {
     });
 
     it("never goes backwards", () => {
-      for (let i = 1; i < edges.length; i++) {
+      for (let i = 1; i < edges.length; i += 1) {
         expect(edges[i].getTime()).toBeGreaterThanOrEqual(
           edges[i - 1].getTime()
         );
@@ -93,7 +93,7 @@ describe("blockEdges", () => {
     });
 
     it("never goes backwards, and covers the day without a gap", () => {
-      for (let i = 1; i < edges.length; i++) {
+      for (let i = 1; i < edges.length; i += 1) {
         expect(edges[i].getTime()).toBeGreaterThan(edges[i - 1].getTime());
       }
       expect(lengths(edges).reduce((sum, minutes) => sum + minutes, 0)).toBe(
@@ -115,7 +115,7 @@ describe("blockEdges", () => {
     // Lord Howe Island moves its clocks by 30 minutes; its day is 23.5 hours.
     const edges = blockEdges("2026-10-04", "Australia/Lord_Howe");
     expect(edges).toHaveLength(BLOCKS_PER_DAY + 1);
-    for (let i = 1; i < edges.length; i++) {
+    for (let i = 1; i < edges.length; i += 1) {
       expect(edges[i].getTime()).toBeGreaterThanOrEqual(edges[i - 1].getTime());
     }
     expect((edges[48].getTime() - edges[0].getTime()) / HOUR).toBe(23.5);

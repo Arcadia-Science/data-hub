@@ -72,7 +72,8 @@ export function IntegrationField({
   // Stays available while the field is disabled for a missing key. Removing
   // a saved secret needs no key, and it is the fix for one that can't be read.
   const canClear =
-    onClear != null &&
+    onClear !== null &&
+    onClear !== undefined &&
     (status.source === "database" || status.source === "unreadable");
 
   return (

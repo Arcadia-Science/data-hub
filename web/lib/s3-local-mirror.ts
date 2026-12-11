@@ -129,8 +129,7 @@ export function parseByteRange(
   if (!match) {
     return { kind: "full" };
   }
-  const startToken = match[1];
-  const endToken = match[2];
+  const [, startToken, endToken] = match;
   if (startToken === "" && endToken === "") {
     return { kind: "full" };
   }
@@ -252,8 +251,13 @@ export class MirrorMultipartError extends Error {
   readonly code: string;
   readonly httpStatus: number;
 
-  constructor(code: string, message: string, httpStatus = 400) {
-    super(message);
+  constructor(
+    code: string,
+    message: string,
+    httpStatus = 400,
+    options?: ErrorOptions
+  ) {
+    super(message, options);
     this.name = code;
     this.code = code;
     this.httpStatus = httpStatus;
@@ -345,7 +349,13 @@ async function readMeta(
     if (err instanceof MirrorMultipartError) {
       throw err;
     }
-    throw new MirrorMultipartError("NoSuchUpload", "Unknown multipart upload");
+    // biome-ignore lint/style/useErrorCause: MirrorMultipartError takes the cause in its last argument
+    throw new MirrorMultipartError(
+      "NoSuchUpload",
+      "Unknown multipart upload",
+      400,
+      { cause: err }
+    );
   }
 }
 
@@ -442,11 +452,15 @@ export async function localCompleteMultipartUpload(
       const partPath = path.join(dir, "parts", String(part.partNumber));
       let bytes: Buffer;
       try {
+        // biome-ignore lint/performance/noAwaitInLoops: writes the parts to one stream in order
         bytes = await readFile(partPath);
-      } catch {
+      } catch (error) {
+        // biome-ignore lint/style/useErrorCause: MirrorMultipartError takes the cause in its last argument
         throw new MirrorMultipartError(
           "InvalidPart",
-          `Part ${part.partNumber} was not uploaded`
+          `Part ${part.partNumber} was not uploaded`,
+          400,
+          { cause: error }
         );
       }
       const hash = createHash("md5").update(bytes).digest("hex");

@@ -98,7 +98,7 @@ export function VersionCombobox({
           variant="outline"
         >
           <span className={cn(value.length === 0 && "text-muted-foreground")}>
-            {value.length > 0 ? value : placeholder}
+            {value.length > 0 ? value : (placeholder ?? null)}
           </span>
           <ChevronsUpDown className="size-3.5 opacity-50" />
         </Button>

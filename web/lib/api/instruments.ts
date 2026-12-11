@@ -169,7 +169,7 @@ function hydrateInstrumentRow(
 // Wrapped in `cache()` so concurrent server components on the same request
 // (e.g. layout + page) share a single result.
 export const getInstrumentListWithCounts = cache(
-  async function getInstrumentListWithCounts(): Promise<InstrumentListItem[]> {
+  async function loadInstrumentListWithCounts(): Promise<InstrumentListItem[]> {
     const weekStart = startOfWeekISO(await getViewerTimeZone());
     const runCountSq = buildRunCountSubquery(weekStart);
 
@@ -209,7 +209,7 @@ export interface DashboardInstrumentSummary {
  * resolves; this keeps the focused query truly bounded.
  */
 export const getRecentActiveInstrumentsForDashboard = cache(
-  async function getRecentActiveInstrumentsForDashboard(
+  async function loadRecentActiveInstrumentsForDashboard(
     limit: number
   ): Promise<DashboardInstrumentSummary> {
     const weekStart = startOfWeekISO(await getViewerTimeZone());
@@ -331,7 +331,7 @@ export interface InstrumentDetail {
   watchersOnline: number;
 }
 
-export const getInstrumentById = cache(async function getInstrumentById(
+export const getInstrumentById = cache(async function loadInstrumentById(
   instrumentId: string
 ): Promise<InstrumentDetail | null> {
   const [instrument] = await db

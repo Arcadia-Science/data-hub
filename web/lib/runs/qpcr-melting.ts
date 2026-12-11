@@ -77,7 +77,7 @@ export function meltPeakTemperature(
   if (!points || points.length === 0) {
     return null;
   }
-  let peak = points[0];
+  let [peak] = points;
   let lowest = points[0].y;
   for (const point of points) {
     if (point.y > peak.y) {
@@ -230,8 +230,7 @@ export function indexQpcrMeltingCurves(
 ): QpcrMeltingCurveIndex {
   const index: QpcrMeltingCurveIndex = new Map();
   for (const row of rows) {
-    const channel = row.channel;
-    const well = row.well;
+    const { channel, well } = row;
     const x = finiteNumber(row.temperature_c);
     if (!(channel && well) || x === null) {
       continue;

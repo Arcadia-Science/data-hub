@@ -75,7 +75,7 @@ export function registerRunTools(server: McpServer) {
     async (args, ctx) => {
       const authInfo = ctx.http?.authInfo;
 
-      let ranBy = args.ranBy;
+      let { ranBy } = args;
       if (ranBy === RAN_BY_ME_SENTINEL) {
         const userId = getMcpUserId(authInfo);
         if (!userId) {

@@ -23,6 +23,6 @@ export function parsePersistedFileId(raw: string | null): number | undefined {
     }
     return typeof parsed.fileId === "number" ? parsed.fileId : undefined;
   } catch {
-    return;
+    // Text that is not valid JSON was not saved by this code, so return undefined.
   }
 }

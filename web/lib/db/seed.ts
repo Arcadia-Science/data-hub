@@ -1510,7 +1510,7 @@ function instantRamanFiles(siteCount: number): SyntheticFileSpec[] {
   // InstantRaman basenames like `H10-Site_0.csv`.
   const wells = ["A01", "B05", "C10", "D03", "E08", "F12", "G02", "H10"];
   const files: SyntheticFileSpec[] = [];
-  for (let i = 0; i < siteCount; i++) {
+  for (let i = 0; i < siteCount; i += 1) {
     const well = wells[i % wells.length];
     const site = Math.floor(i / wells.length);
     files.push(
@@ -1879,7 +1879,7 @@ const DAY_MS = 24 * HOUR_MS;
  * same zone the browser cookie syncs for local `make db-reseed` workflows.
  */
 function seedAcquiredAtSchedule(now: Date = new Date()): Date[] {
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   const todayStart = new Date(startOfTodayISO(timeZone, now)).getTime();
   const weekStart = new Date(startOfWeekISO(timeZone, now)).getTime();
   const lastWeekStart = new Date(startOfLastWeekISO(timeZone, now)).getTime();
@@ -2247,7 +2247,7 @@ async function seedWatcherHistory(
   // Uploads and run reports, every day of the week.
   const uploadAgos: number[] = [];
   const reportAgos: number[] = [];
-  for (let day = 0; day < HISTORY_DAYS; day++) {
+  for (let day = 0; day < HISTORY_DAYS; day += 1) {
     const dayStart = day * MINUTES_PER_DAY;
     for (const [n, offset] of UPLOAD_MINUTES_OF_DAY.slice(
       0,
@@ -2971,7 +2971,7 @@ export async function seedRunComments(
     return;
   }
 
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
   const weekStartMs = new Date(startOfWeekISO(timeZone)).getTime();
   const lastWeekCommentAt = new Date(weekStartMs - 2 * DAY_MS);
   const now = Date.now();
@@ -3025,7 +3025,7 @@ export async function seedRunComments(
   );
   const lastYearNoon = new Date(yesterdayNoon);
   lastYearNoon.setUTCFullYear(lastYearNoon.getUTCFullYear() - 1);
-  const anchorRun = runs[0];
+  const [anchorRun] = runs;
   const anchorAuthor = authors[1 % authors.length];
   rows.push(
     {
@@ -3319,7 +3319,7 @@ export async function seedNotifications(
   // below without a round-trip to fetch the comment ids back.
   // -------------------------------------------------------------------------
 
-  const primaryTeammate = teammates[0];
+  const [primaryTeammate] = teammates;
   // Prefer plate-reader runs so the OD-worded today comments match the
   // instrument in the notification deep-link (falls back to any runs).
   const plateReaderRuns = runs.filter(
@@ -3432,7 +3432,9 @@ export async function seedNotifications(
 
   await db.insert(schema.notifications).values(notifRows);
 
-  const unread = notifRows.filter((r) => r.readAt == null).length;
+  const unread = notifRows.filter(
+    (r) => r.readAt === null || r.readAt === undefined
+  ).length;
   return { total: notifRows.length, unread };
 }
 

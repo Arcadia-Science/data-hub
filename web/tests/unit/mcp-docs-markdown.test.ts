@@ -58,7 +58,7 @@ describe("splitSections", () => {
   });
 
   it("includes subsections in a section but not in its search text", () => {
-    const create = sections[0];
+    const [create] = sections;
     expect(create?.markdown).toContain("### Scope presets");
     expect(create?.markdown).toContain("## also not a heading");
     expect(create?.markdown).not.toContain("## Revoke a token");
@@ -66,7 +66,7 @@ describe("splitSections", () => {
   });
 
   it("ends a subsection at the next heading of the same or higher level", () => {
-    const presets = sections[1];
+    const [, presets] = sections;
     expect(presets?.markdown).toContain("Pick a preset.");
     expect(presets?.markdown).not.toContain("Click delete.");
   });

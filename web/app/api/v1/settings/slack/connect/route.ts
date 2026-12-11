@@ -24,7 +24,7 @@ export const GET = withApiRoute(async (request: NextRequest) => {
     return apiError(500, "CONFIGURATION_ERROR", "Slack is not configured");
   }
 
-  const origin = new URL(request.url).origin;
+  const { origin } = new URL(request.url);
   const redirectUri = getSlackRedirectUri(origin);
   const state = generateState(auth.userId);
 

@@ -46,7 +46,7 @@ export interface InstrumentSummary {
 }
 
 export const getInstrumentSummaries = cache(
-  async function getInstrumentSummaries(): Promise<InstrumentSummary[]> {
+  async function loadInstrumentSummaries(): Promise<InstrumentSummary[]> {
     // Instrument stats and watcher state are fetched separately to avoid a
     // combinatorial explosion from joining instruments × runs × files × watchers
     // in a single query.
@@ -109,7 +109,7 @@ export const getInstrumentSummaries = cache(
 
 // `activeOnly` is a primitive so `cache()` dedupes calls with the same value
 // within a request; an options object would key on identity and miss.
-export const getInstruments = cache(async function getInstruments(
+export const getInstruments = cache(async function loadInstruments(
   activeOnly = false
 ) {
   return await db
@@ -147,7 +147,7 @@ export interface DashboardStats {
  * result shared by duplicate callers (e.g. layout + page).
  */
 export const getDashboardStats = cache(
-  async function getDashboardStats(): Promise<DashboardStats> {
+  async function loadDashboardStats(): Promise<DashboardStats> {
     const timeZone = await getViewerTimeZone();
     const todayStart = startOfTodayISO(timeZone);
     const weekStart = startOfWeekISO(timeZone);
@@ -284,7 +284,7 @@ export async function getUserById(
 
 // Returns null on an unknown id so the page can `notFound()`. `cache()`-keyed
 // on `userId` so the page header and `generateMetadata` share one lookup.
-export const getUserProfile = cache(async function getUserProfile(
+export const getUserProfile = cache(async function loadUserProfile(
   userId: string
 ): Promise<UserProfile | null> {
   const [row] = await db
@@ -342,7 +342,7 @@ export interface MyRunsStats {
  * `cache()` keys on `userId` so parallel requests from different users don't
  * collide. Day/week windows use `getViewerTimeZone()` (cookie → IP → UTC).
  */
-export const getMyRunsStats = cache(async function getMyRunsStats(
+export const getMyRunsStats = cache(async function loadMyRunsStats(
   userId: string
 ): Promise<MyRunsStats> {
   const attributed = attributedToUser(userId);
@@ -442,7 +442,7 @@ export interface TopAttributor {
  * card on the dashboard.
  */
 export const getTopAttributorThisWeek = cache(
-  async function getTopAttributorThisWeek(): Promise<TopAttributor | null> {
+  async function loadTopAttributorThisWeek(): Promise<TopAttributor | null> {
     const timeZone = await getViewerTimeZone();
     const weekStart = startOfWeekISO(timeZone);
     const runCountExpr = sql`count(distinct ${instrumentRuns.id})`;

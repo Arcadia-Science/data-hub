@@ -46,6 +46,7 @@ export async function GET(request: NextRequest) {
       // The instrument's one active watcher decides staleness; a null heartbeat
       // (no active watcher, or never checked in) counts as stale. Skip inside the
       // grace window so a brief blip doesn't churn the queue.
+      // biome-ignore lint/performance/noAwaitInLoops: sweeps one instrument at a time to keep the cron's database load low
       const [active] = await db
         .select({ lastHeartbeatAt: watchers.lastHeartbeatAt })
         .from(watchers)

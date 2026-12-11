@@ -32,7 +32,7 @@ export async function stampStopReasonOnRecentStop(
   statusReason: string,
   heartbeatAt: Date
 ): Promise<boolean> {
-  const details = watcherEvents.details;
+  const { details } = watcherEvents;
   const stampable = and(
     eq(watcherEvents.watcherId, watcherId),
     eq(watcherEvents.eventType, "watcher_stopped"),

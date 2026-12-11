@@ -204,7 +204,7 @@ function checkDeveloperDocLinks() {
   for (const file of listFiles(DEV_DOCS_DIR, ".md")) {
     const text = readFileSync(file, "utf8");
     for (const match of withoutCode(text).matchAll(MARKDOWN_LINK_TARGET)) {
-      const link = match[1];
+      const [, link] = match;
       if (link.startsWith("#") || URL_SCHEME.test(link)) {
         continue;
       }

@@ -153,7 +153,7 @@ export function DeleteRunsDialog({
                   restored at any time.
                 </p>
               )}
-              {requiresTypeConfirm && singleRun && (
+              {requiresTypeConfirm && singleRun ? (
                 <div className="space-y-1.5 pt-2">
                   {/* Block, not the label's default flex row, so a long run
                       ID wraps inside the sentence. */}
@@ -176,7 +176,7 @@ export function DeleteRunsDialog({
                     value={confirmValue}
                   />
                 </div>
-              )}
+              ) : null}
             </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -187,7 +187,7 @@ export function DeleteRunsDialog({
             onClick={handleDelete}
             variant="destructive"
           >
-            {isPending && <Loader2 className="size-4 animate-spin" />}
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Delete
           </AlertDialogAction>
         </AlertDialogFooter>

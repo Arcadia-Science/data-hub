@@ -24,15 +24,15 @@ export type TransactionStatus = "I" | "T" | "E" | null;
 /** The pieces of a pg `Client` the guard needs, so tests can pass a fake. */
 export interface QueryTarget {
   // Closes the connection, failing the running statement.
-  close(): void;
+  close: () => void;
   // pg's own `Client.prototype.query`, callback form.
-  dispatch(
+  dispatch: (
     config: Record<string, unknown>,
     values: unknown,
     callback: QueryCallback
-  ): void;
+  ) => void;
   // What the last ReadyForQuery said: idle, in a transaction, or failed one.
-  transactionStatus(): TransactionStatus;
+  transactionStatus: () => TransactionStatus;
 }
 
 // If pg hasn't failed the statement this long after the budget closed its

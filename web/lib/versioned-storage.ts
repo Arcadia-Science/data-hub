@@ -35,5 +35,4 @@ export function parseVersioned(raw: string | null): unknown {
   ) {
     return parsed.v === STORAGE_FORMAT_VERSION ? parsed.data : undefined;
   }
-  return;
 }

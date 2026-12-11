@@ -172,7 +172,7 @@ function FileTableRow({
       {...props}
       className={cn("cursor-pointer", className)}
       onClick={(event) => {
-        const target = event.target;
+        const { target } = event;
         if (target instanceof Element && target.closest("[data-row-control]")) {
           return;
         }

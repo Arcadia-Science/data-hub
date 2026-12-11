@@ -18,10 +18,10 @@ export default function proxy(request: NextRequest) {
   }
 
   if (isMarkdownPreferred(request)) {
-    const result = rewriteDocs(request.nextUrl.pathname);
+    const markdownResult = rewriteDocs(request.nextUrl.pathname);
 
-    if (result) {
-      return NextResponse.rewrite(new URL(result, request.nextUrl));
+    if (markdownResult) {
+      return NextResponse.rewrite(new URL(markdownResult, request.nextUrl));
     }
   }
 

@@ -99,7 +99,7 @@ export function RunSelectionProvider({
       notice: store.selected.size > 0 ? SELECTION_CLEARED_NOTICE : "",
     });
   }
-  const selected = store.selected;
+  const { selected } = store;
 
   const setSelected = useCallback(
     (update: (prev: Map<string, RunRef>) => Map<string, RunRef>) => {
@@ -160,8 +160,8 @@ export function RunSelectionProvider({
       meta: {
         count,
         isSelected: (id) => selected.has(id),
-        allSelected: (refs) =>
-          refs.length > 0 && refs.every((r) => selected.has(r.id)),
+        allSelected: (targetRefs) =>
+          targetRefs.length > 0 && targetRefs.every((r) => selected.has(r.id)),
         allCanUpload: count > 0 && refs.every((r) => r.caps.upload),
         allCanDownload: count > 0 && refs.every((r) => r.caps.download),
         allCanReprocess: count > 0 && refs.every((r) => r.caps.reprocess),

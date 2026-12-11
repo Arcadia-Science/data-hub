@@ -152,7 +152,7 @@ export async function WatcherFrame({
 }) {
   const { instrument, selection, watcher } = data;
   const timeZone = await getViewerTimeZone();
-  const isPast = selection.isPast;
+  const { isPast } = selection;
   // The sub-tab links keep `?watcher=` when the URL had it.
   const watcherId = selection.requested
     ? (selection.selected?.id ?? null)

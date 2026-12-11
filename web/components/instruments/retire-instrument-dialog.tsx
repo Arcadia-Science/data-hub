@@ -108,7 +108,7 @@ export function RetireInstrumentDialog({
             onClick={handleRetire}
             variant="destructive"
           >
-            {isPending && <Loader2 className="size-4 animate-spin" />}
+            {isPending ? <Loader2 className="size-4 animate-spin" /> : null}
             Retire instrument
           </AlertDialogAction>
         </AlertDialogFooter>

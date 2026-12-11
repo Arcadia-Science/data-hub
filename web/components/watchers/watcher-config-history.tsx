@@ -138,7 +138,7 @@ export function WatcherConfigHistory({
     );
   }
 
-  const latest = revisions[0];
+  const [latest] = revisions;
   const allShown = revisions.length < CONFIG_HISTORY_LIMIT_HINT;
 
   return (

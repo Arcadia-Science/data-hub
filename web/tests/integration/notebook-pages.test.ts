@@ -81,7 +81,7 @@ describe("Lab notebook pages", () => {
       email: "nora@notebook-pages.test",
       tokenName: "Notebook Pages Bot",
     });
-    userId = user.userId;
+    ({ userId } = user);
     cookie = await seedSessionCookie(user.userId);
 
     await getTestDb().insert(instruments).values({
@@ -426,7 +426,7 @@ describe("Lab notebook pages", () => {
     beforeAll(async () => {
       // With the one that got a run, Nora owns six: five on the first page,
       // and the last of these by name on the second.
-      for (let n = 1; n <= 5; n++) {
+      for (let n = 1; n <= 5; n += 1) {
         await createNotebook({
           url: notionUrl(`Paging-${n}`, 10 + n),
           name: pagingName(n),

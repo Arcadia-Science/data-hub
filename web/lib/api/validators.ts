@@ -30,10 +30,10 @@ export function parseIntParam(
     return opts.default;
   }
   let clamped = n;
-  if (opts.min != null) {
+  if (opts.min !== null && opts.min !== undefined) {
     clamped = Math.max(opts.min, clamped);
   }
-  if (opts.max != null) {
+  if (opts.max !== null && opts.max !== undefined) {
     clamped = Math.min(opts.max, clamped);
   }
   return clamped;
@@ -79,7 +79,6 @@ export function parseHasNotebookParam(
   if (value === "false") {
     return false;
   }
-  return;
 }
 
 // `lab_notebook_id`: runs in that lab notebook. A missing or blank value means

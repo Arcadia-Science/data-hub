@@ -221,7 +221,8 @@ async function takeScreenshots(
             images.set(theme, await captureShot(browser, shot, theme, world));
           } catch (err) {
             throw new Error(
-              `${theme}: ${err instanceof Error ? err.message : String(err)}`
+              `${theme}: ${err instanceof Error ? err.message : String(err)}`,
+              { cause: err }
             );
           }
         }

@@ -134,7 +134,7 @@ export function buildWavelengthColorMap(
     a.localeCompare(b, undefined, { numeric: true })
   );
   const map: Record<string, string> = {};
-  for (let i = 0; i < sorted.length; i++) {
+  for (let i = 0; i < sorted.length; i += 1) {
     map[sorted[i]] = WAVELENGTH_COLOR_CYCLE[i % WAVELENGTH_COLOR_CYCLE.length];
   }
   return map;
@@ -147,7 +147,7 @@ export function buildWavelengthColorMap(
  */
 function hashLabel(s: string): number {
   let h = 5381;
-  for (let i = 0; i < s.length; i++) {
+  for (let i = 0; i < s.length; i += 1) {
     // biome-ignore lint/suspicious/noBitwiseOperators: djb2 hash uses shifts to stay in unsigned 32-bit range
     h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
   }

@@ -301,7 +301,9 @@ export async function startDevServer(options: {
     await waitForServer(baseUrl);
   } catch (err) {
     await stop();
-    throw new Error(`${(err as Error).message}\n${recentOutput}`);
+    throw new Error(`${(err as Error).message}\n${recentOutput}`, {
+      cause: err,
+    });
   }
   return { baseUrl, stop };
 }
