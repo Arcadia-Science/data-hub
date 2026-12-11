@@ -3,7 +3,6 @@ import type { McpToolDef } from "@/lib/mcp/catalog/types";
 import { FILE_ACTION_IDS_MAX } from "@/lib/runs/file-action-limits";
 import {
   deleteFilesOutputSchema,
-  dismissFileOutputSchema,
   getFileDownloadUrlOutputSchema,
   getFileOutputSchema,
   getRunArchiveOutputSchema,
@@ -123,22 +122,6 @@ export const restoreFilesTool = {
   },
 } as const satisfies McpToolDef;
 
-export const dismissFileTool = {
-  name: "dismiss_file",
-  title: "Dismiss File (Deprecated)",
-  description:
-    "Deprecated: use delete_files, which takes up to 100 files of a run, can delete their linked files too, and has restore_files to undo it. It still works, for one file by its ID, and will be removed. Soft-delete a file from a run, whether or not it has been uploaded. The file stays in storage and records who deleted it. It is refused while the file is queued or still processing (a stalled file can be deleted), and for a file of a deleted run. Idempotent: deleting an already-deleted file succeeds as a no-op. Deletes only that file, never its linked files.",
-  group: "files",
-  scope: "files:delete",
-  inputSchema: { fileId: z.number().int().describe("Numeric file ID") },
-  outputSchema: dismissFileOutputSchema,
-  annotations: {
-    readOnlyHint: false,
-    destructiveHint: true,
-    idempotentHint: true,
-  },
-} as const satisfies McpToolDef;
-
 export const FILE_TOOL_DEFS = [
   getFileTool,
   getFileDownloadUrlTool,
@@ -146,5 +129,4 @@ export const FILE_TOOL_DEFS = [
   reprocessFileTool,
   deleteFilesTool,
   restoreFilesTool,
-  dismissFileTool,
 ] as const;
