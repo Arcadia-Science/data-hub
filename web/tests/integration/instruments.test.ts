@@ -123,7 +123,8 @@ describe("Instruments API", () => {
     expect(data.id).toBe("test-instrument");
     expect(data.display_name).toBe("Test Instrument");
     expect(data).toHaveProperty("run_count");
-    expect(data).toHaveProperty("watcher_count");
+    // `watcher` replaced the old count.
+    expect(data).not.toHaveProperty("watcher_count");
     instrumentDetail.parse(data);
   });
 
@@ -307,7 +308,6 @@ describe("Instruments API: watcher and connection", () => {
     expect(data.watcher).toBeNull();
     expect(data.connection).toEqual({ state: "offline", reason: "no_watcher" });
     expect(data.past_watcher_count).toBe(0);
-    expect(data.watcher_count).toBe(0);
   });
 
   it("returns the one active watcher with its folder, patterns and mode", async () => {
@@ -330,7 +330,6 @@ describe("Instruments API: watcher and connection", () => {
     expect(data.watcher.last_heartbeat_at).toEqual(expect.any(String));
     expect(data.connection).toEqual({ state: "online", reason: null });
     expect(data.past_watcher_count).toBe(0);
-    expect(data.watcher_count).toBe(1);
   });
 
   it("counts deregistered watchers but never returns one as the watcher", async () => {
@@ -342,7 +341,6 @@ describe("Instruments API: watcher and connection", () => {
     const data = await restDetail("current-and-past");
     expect(data.watcher.id).toBe(current);
     expect(data.past_watcher_count).toBe(2);
-    expect(data.watcher_count).toBe(1);
 
     // The web app's reader gives the same answer.
     const detail = await getInstrumentById("current-and-past");
@@ -361,7 +359,6 @@ describe("Instruments API: watcher and connection", () => {
       reason: "deregistered",
     });
     expect(data.past_watcher_count).toBe(1);
-    expect(data.watcher_count).toBe(0);
 
     const detail = await getInstrumentById("only-past-watcher");
     expect(detail).toMatchObject({

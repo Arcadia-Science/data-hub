@@ -23,11 +23,7 @@ import {
   runComments,
   users,
 } from "@/lib/db/schema";
-import {
-  type Connection,
-  type LegacyWatcherStatus,
-  toLegacyWatcherStatus,
-} from "@/lib/instruments/connection";
+import type { Connection } from "@/lib/instruments/connection";
 import { notebookSearchKey } from "@/lib/notebook-links/url";
 import { commentBodyPreview } from "@/lib/search-comment-preview";
 import { ALL_TAB_PER_GROUP, MIN_QUERY_LENGTH } from "@/lib/search-constants";
@@ -104,11 +100,6 @@ export interface SearchInstrumentResult {
   connection: Connection;
   displayName: string;
   id: string;
-  /**
-   * @deprecated Removed on January 4, 2027. Get the instrument for its
-   * `watcher.lastHeartbeatAt`.
-   */
-  lastWatcherHeartbeatAt: string | null;
   // Set only when `matchReason` is "pattern" — the configured pattern that
   // matched (e.g. "*.nd2"), so the client can highlight it.
   matchedPattern: string | null;
@@ -116,13 +107,6 @@ export interface SearchInstrumentResult {
   runCount: number;
   status: "pending" | "active" | "inactive";
   type: "instrument";
-  /**
-   * `deregistered` (active instrument, only watcher deregistered) is distinct
-   * from `no_watcher`. Only meaningful when `status` is `active`.
-   * @deprecated Removed on January 4, 2027. Use `connection.state`, or
-   * `connection.reason`.
-   */
-  watcherStatus: LegacyWatcherStatus;
 }
 
 export interface SearchUserResult {
@@ -400,9 +384,6 @@ async function searchInstruments(
           displayName: row.displayName,
           status: row.status,
           connection: row.connection,
-          watcherStatus: toLegacyWatcherStatus(row.connection),
-          lastWatcherHeartbeatAt:
-            row.watcher?.lastHeartbeatAt?.toISOString() ?? null,
           runCount: row.runCount,
           matchReason: nameHit ? ("name" as const) : ("pattern" as const),
           matchedPattern: nameHit ? null : (matchedPattern ?? null),

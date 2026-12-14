@@ -13,7 +13,6 @@ import {
   type InstrumentBadgeState,
   type InstrumentLifecycleStatus,
   instrumentBadgeState,
-  toLegacyWatcherStatus,
 } from "@/lib/instruments/connection";
 
 // The instrument badge is derived from the instrument's status and its one
@@ -479,38 +478,6 @@ describe("computeConnection", () => {
         4
       )
     ).toEqual({ state: "online", reason: null });
-  });
-});
-
-describe("toLegacyWatcherStatus", () => {
-  it("maps back to the names screens used before one watcher per instrument", () => {
-    expect(toLegacyWatcherStatus({ state: "online", reason: null })).toBe(
-      "online"
-    );
-    expect(
-      toLegacyWatcherStatus({ state: "offline", reason: "no_watcher" })
-    ).toBe("no_watcher");
-    expect(
-      toLegacyWatcherStatus({ state: "offline", reason: "deregistered" })
-    ).toBe("deregistered");
-    for (const reason of [
-      "folder_missing",
-      "unresponsive",
-      "stopped",
-    ] as const) {
-      expect(toLegacyWatcherStatus({ state: "offline", reason })).toBe(
-        "offline"
-      );
-    }
-  });
-
-  it("reads Restarting and Connecting as offline, as they were", () => {
-    expect(toLegacyWatcherStatus({ state: "restarting", reason: null })).toBe(
-      "offline"
-    );
-    expect(toLegacyWatcherStatus({ state: "connecting", reason: null })).toBe(
-      "offline"
-    );
   });
 });
 
