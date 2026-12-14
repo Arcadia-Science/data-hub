@@ -197,7 +197,9 @@ describe("Watcher pages", () => {
         adminCookie
       );
       const html = await res.text();
-      expect(html).toContain("Edit settings");
+      // The button's attribute, not its words: every signed-in page carries
+      // the changelog, and an entry may mention "Edit settings".
+      expect(html).toContain('aria-label="Edit settings"');
       expect(html).not.toContain("Only admins can change watcher settings.");
     });
 
@@ -209,7 +211,7 @@ describe("Watcher pages", () => {
       const html = await res.text();
       expect(html).toContain("Current settings");
       expect(html).toContain("Only admins can change watcher settings.");
-      expect(html).not.toContain("Edit settings");
+      expect(html).not.toContain('aria-label="Edit settings"');
     });
   });
 
@@ -224,7 +226,7 @@ describe("Watcher pages", () => {
       expect(html).toContain("viewing a past watcher");
       expect(html).toContain("OLD-PC");
       // An admin still gets no form, and no menu, for a past watcher.
-      expect(html).not.toContain("Edit settings");
+      expect(html).not.toContain('aria-label="Edit settings"');
       expect(html).not.toContain('aria-label="Watcher actions"');
     });
 
