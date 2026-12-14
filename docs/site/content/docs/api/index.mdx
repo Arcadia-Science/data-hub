@@ -68,9 +68,9 @@ An instrument has at most one active watcher, so `GET /instruments` and `GET /in
 - `connection`: whether new files can reach Data Hub. `state` is `online`, `restarting`, `connecting`, or `offline`. `reason` says why the instrument is offline (`folder_missing`, `unresponsive`, `never_checked_in`, `stopped`, `no_watcher`, or `deregistered`), and is `null` otherwise. The rules are the same ones behind the badge in the web app; see [Instrument status](/docs/concepts#instrument-status). `connection` ignores the instrument’s own `status`, so a `pending` instrument can be `online`. The web app shows **Pending** or **Retired** first, and `connection.state` only after that.
 - `past_watcher_count`: how many deregistered watchers the instrument has had.
 
-`GET /instruments/:id` still returns `watcher_count`, but it’s deprecated. It keeps its old value for now. A later release will remove it, and the changelog will announce the date first. Read `watcher` instead, which is `null` when there’s no watcher.
+`GET /instruments/:id` still returns `watcher_count`, but it’s deprecated. On Monday, January 4, 2027, Data Hub removes it. Watchers before 1.4.8 read it when they start, so before that date, admins should set **Latest version** to 1.4.8 or later; see [Roll out watcher releases](/docs/watcher-releases). Read `watcher` instead, which is `null` when there’s no watcher.
 
-`GET /search` returns the same instrument results as the `global_search` MCP tool. An instrument result now includes `connection`, which replaces the deprecated `watcherStatus` and `lastWatcherHeartbeatAt`. Those two fields keep their old values for now.
+`GET /search` returns the same instrument results as the `global_search` MCP tool. An instrument result includes `connection`, which replaces `watcherStatus` and `lastWatcherHeartbeatAt`. Those two fields are deprecated and keep their values until Monday, January 4, 2027, when they leave `GET /search` and `global_search`.
 
 ## Actions taken by a token [#actions-taken-by-a-token]
 

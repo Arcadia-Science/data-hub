@@ -63,12 +63,9 @@ class TestRegisterWatcher:
                 (instrument_id,),
             )
 
-    def test_register_watcher_increments_watcher_count(
-        self, client: DataHubClient, instrument_id: str
-    ) -> None:
-        client.register_watcher(instrument_id, hostname="LAB-PC-01")
-        detail = client.get_instrument(instrument_id)
-        assert detail.watcher_count == 1
+    def test_registered_watcher_reads_back(self, client: DataHubClient, instrument_id: str) -> None:
+        result = client.register_watcher(instrument_id, hostname="LAB-PC-01")
+        assert client.get_watcher(result.watcher_id).id == result.watcher_id
 
     def test_register_watcher_active_conflict_409(
         self, client: DataHubClient, instrument_id: str

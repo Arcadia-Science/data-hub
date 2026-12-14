@@ -35,18 +35,12 @@ const { MOCK_LIST_INSTRUMENT, MOCK_INSTRUMENT_DETAIL } = vi.hoisted(() => {
     displayName: "Test Plate Reader",
     status: "active" as const,
     instrumentType: "plate_reader" as const,
-    filePatterns: ["*.txt"],
     watcher: MOCK_WATCHER,
     connection: { state: "online" as const, reason: null },
     pastWatcherCount: 1,
-    activeWatcherId: "watcher-1",
-    hasDeregisteredWatcher: true,
     runCount: 3,
     runsThisWeek: 1,
     lastRunAt: new Date("2025-01-01T00:00:00.000Z"),
-    lastWatcherHeartbeatAt: new Date("2025-01-01T00:00:00.000Z"),
-    watcherCount: 1,
-    watchersOnline: 1,
     createdAt: new Date("2024-01-01T00:00:00.000Z"),
   };
   return {
@@ -56,19 +50,10 @@ const { MOCK_LIST_INSTRUMENT, MOCK_INSTRUMENT_DETAIL } = vi.hoisted(() => {
       displayName: listedInstrument.displayName,
       status: listedInstrument.status,
       instrumentType: listedInstrument.instrumentType,
-      filePatterns: listedInstrument.filePatterns,
       watcher: MOCK_WATCHER,
       connection: listedInstrument.connection,
       pastWatcherCount: listedInstrument.pastWatcherCount,
       runCount: listedInstrument.runCount,
-      watcherCount: listedInstrument.watcherCount,
-      watchersOnline: listedInstrument.watchersOnline,
-      watchersOffline: 0,
-      lastWatcherHeartbeatAt: listedInstrument.lastWatcherHeartbeatAt,
-      activeWatcherId: "watcher-1",
-      activeWatcherHostname: "lab-pc",
-      activeWatcherWatchDirectory: "C:\\Data",
-      activeWatcherDeregistered: false,
       retiredAt: null,
       retiredBy: null,
       createdAt: listedInstrument.createdAt,
@@ -115,7 +100,6 @@ vi.mock("@/lib/api/dashboard", () => ({
         total: 1,
       },
       connection: { state: "restarting", reason: null },
-      watcherStatus: "offline",
     },
   ]),
   getUserById: vi.fn().mockResolvedValue({
@@ -149,6 +133,28 @@ vi.mock("@/lib/api/search", () => ({
 
 import { registerDiscoveryTools } from "@/lib/mcp/tools/discovery";
 import { registerInstrumentTools } from "@/lib/mcp/tools/instruments";
+
+// The fields these tools returned before `watcher`, `connection` and
+// `pastWatcherCount` replaced them.
+const REMOVED_ON_LIST = [
+  "watcherCount",
+  "watchersOnline",
+  "hasDeregisteredWatcher",
+  "lastWatcherHeartbeatAt",
+  "activeWatcherId",
+  "filePatterns",
+];
+const REMOVED_ON_DETAIL = [
+  "watcherCount",
+  "watchersOnline",
+  "watchersOffline",
+  "lastWatcherHeartbeatAt",
+  "activeWatcherId",
+  "activeWatcherHostname",
+  "activeWatcherWatchDirectory",
+  "activeWatcherDeregistered",
+  "filePatterns",
+];
 
 function parseText(content: unknown): unknown {
   const text = (content as Array<{ type: string; text: string }>)[0]?.text;
@@ -256,15 +262,14 @@ describe("instruments + discovery structuredContent", () => {
             { instrumentId: "test-gel-doc", displayName: "Test Gel Doc" },
           ],
         },
-        // The deprecated fields keep their values.
-        watcherCount: 1,
-        watchersOnline: 1,
-        activeWatcherId: "watcher-1",
       });
+      for (const field of [...REMOVED_ON_LIST, ...REMOVED_ON_DETAIL]) {
+        expect(instrument, field).not.toHaveProperty(field);
+      }
     }
   });
 
-  it("marks the deprecated instrument fields in the advertised output schema", async () => {
+  it("leaves the removed instrument fields out of the advertised output schema", async () => {
     interface FieldSchema {
       deprecated?: boolean;
       description?: string;
@@ -283,40 +288,22 @@ describe("instruments + discovery structuredContent", () => {
         : (schema.properties as Record<string, FieldSchema>);
     };
 
-    const deprecatedOnList = [
-      "watcherCount",
-      "watchersOnline",
-      "hasDeregisteredWatcher",
-      "lastWatcherHeartbeatAt",
-      "activeWatcherId",
-      "filePatterns",
-    ];
-    const deprecatedOnDetail = [
-      "watcherCount",
-      "watchersOnline",
-      "watchersOffline",
-      "lastWatcherHeartbeatAt",
-      "activeWatcherId",
-      "activeWatcherHostname",
-      "activeWatcherWatchDirectory",
-      "activeWatcherDeregistered",
-      "filePatterns",
-    ];
-    for (const [name, path, deprecated] of [
-      ["list_instruments", "list", deprecatedOnList],
-      ["get_instrument", "detail", deprecatedOnDetail],
+    for (const [name, path, removed] of [
+      ["list_instruments", "list", REMOVED_ON_LIST],
+      ["get_instrument", "detail", REMOVED_ON_DETAIL],
     ] as const) {
       const fields = fieldsOf(name, path);
-      for (const field of deprecated) {
-        expect(fields[field]?.deprecated, `${name}.${field}`).toBe(true);
-        expect(fields[field]?.description, `${name}.${field}`).toMatch(
-          /^Deprecated\./
-        );
+      for (const field of removed) {
+        expect(fields, `${name}.${field}`).not.toHaveProperty(field);
       }
       for (const field of ["watcher", "connection", "pastWatcherCount"]) {
         expect(fields[field], `${name}.${field}`).toBeDefined();
         expect(fields[field]?.deprecated, `${name}.${field}`).toBeUndefined();
       }
+      expect(
+        Object.values(fields).filter((field) => field?.deprecated),
+        `${name} deprecated fields`
+      ).toEqual([]);
     }
   });
 
@@ -467,13 +454,14 @@ describe("instruments + discovery structuredContent", () => {
     expect(Array.isArray(parsed.instruments)).toBe(true);
     expect(result.structuredContent).toEqual(parsed);
     expect(getSystemStatusOutputSchema.parse(parsed)).toEqual(parsed);
-    // A restarting instrument reads `restarting`, not just the legacy offline.
+    // A restarting instrument reads `restarting`.
     expect(parsed.instruments[0]).toMatchObject({
       connection: { state: "restarting", reason: null },
     });
+    expect(parsed.instruments[0]).not.toHaveProperty("watcherStatus");
   });
 
-  it("get_system_status marks watcherStatus deprecated and requires connection", () => {
+  it("get_system_status summaries have no watcherStatus and require connection", async () => {
     const summary = {
       id: "test-plate-reader",
       displayName: "Test Plate Reader",
@@ -488,7 +476,6 @@ describe("instruments + discovery structuredContent", () => {
         total: 0,
       },
       connection: { state: "online", reason: null },
-      watcherStatus: "online",
     };
     expect(
       getSystemStatusOutputSchema.safeParse({ instruments: [summary] }).success
@@ -500,20 +487,39 @@ describe("instruments + discovery structuredContent", () => {
       }).success
     ).toBe(false);
 
-    const json = z.toJSONSchema(getSystemStatusOutputSchema) as unknown as {
+    const { tools } = await client.listTools();
+    const schema = tools.find((t) => t.name === "get_system_status")
+      ?.outputSchema as {
+      properties: {
+        instruments: { items: { properties: Record<string, unknown> } };
+      };
+    };
+    const fields = schema.properties.instruments.items.properties;
+    expect(fields).not.toHaveProperty("watcherStatus");
+    expect(fields).toHaveProperty("connection");
+  });
+
+  it("global_search keeps watcherStatus and lastWatcherHeartbeatAt, marked with their removal date", () => {
+    const json = z.toJSONSchema(globalSearchOutputSchema) as unknown as {
       properties: {
         instruments: {
           items: {
-            properties: {
-              watcherStatus: { deprecated?: boolean; description?: string };
-            };
+            properties: Record<
+              string,
+              { deprecated?: boolean; description?: string }
+            >;
           };
         };
       };
     };
-    const field = json.properties.instruments.items.properties.watcherStatus;
-    expect(field.deprecated).toBe(true);
-    expect(field.description).toMatch(/^Deprecated\./);
+    const fields = json.properties.instruments.items.properties;
+    for (const field of ["watcherStatus", "lastWatcherHeartbeatAt"]) {
+      expect(fields[field]?.deprecated, field).toBe(true);
+      expect(fields[field]?.description, field).toMatch(
+        /^Deprecated\. Removed on January 4, 2027\. /
+      );
+    }
+    expect(fields.connection?.deprecated).toBeUndefined();
   });
 
   it("get_me errors without auth (no structuredContent)", async () => {

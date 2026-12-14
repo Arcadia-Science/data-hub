@@ -334,7 +334,7 @@ describe("Instruments API: watcher and connection", () => {
   });
 
   it("counts deregistered watchers but never returns one as the watcher", async () => {
-    const [past1, past2, current] = await seed("current-and-past", [
+    const [, , current] = await seed("current-and-past", [
       { deregistered: true, status: "stopped" },
       { deregistered: true, status: "stopped" },
       {},
@@ -344,24 +344,14 @@ describe("Instruments API: watcher and connection", () => {
     expect(data.past_watcher_count).toBe(2);
     expect(data.watcher_count).toBe(1);
 
-    // The deprecated fields still name the same watcher, and keep their
-    // values: the file patterns stay sorted and de-duplicated.
+    // The web app's reader gives the same answer.
     const detail = await getInstrumentById("current-and-past");
-    expect(detail).toMatchObject({
-      watcherCount: 1,
-      watchersOnline: 1,
-      watchersOffline: 0,
-      activeWatcherId: current,
-      activeWatcherHostname: "host-current-and-past",
-      activeWatcherWatchDirectory: "D:\\Exports\\Plate",
-      activeWatcherDeregistered: false,
-      filePatterns: ["*.aa", "*.zz"],
-    });
-    expect([past1, past2]).not.toContain(detail?.activeWatcherId);
+    expect(detail?.watcher?.id).toBe(current);
+    expect(detail?.pastWatcherCount).toBe(2);
   });
 
   it("reports an instrument whose only watcher was deregistered as deregistered", async () => {
-    const [past] = await seed("only-past-watcher", [
+    await seed("only-past-watcher", [
       { deregistered: true, status: "stopped", hostname: "retired-pc" },
     ]);
     const data = await restDetail("only-past-watcher");
@@ -373,19 +363,11 @@ describe("Instruments API: watcher and connection", () => {
     expect(data.past_watcher_count).toBe(1);
     expect(data.watcher_count).toBe(0);
 
-    // The deprecated fields keep their values: the link still names the
-    // deregistered watcher, but nothing is counted or watched.
     const detail = await getInstrumentById("only-past-watcher");
     expect(detail).toMatchObject({
-      watcherCount: 0,
-      watchersOnline: 0,
-      watchersOffline: 0,
-      lastWatcherHeartbeatAt: null,
-      activeWatcherId: past,
-      activeWatcherHostname: "retired-pc",
-      activeWatcherWatchDirectory: null,
-      activeWatcherDeregistered: true,
-      filePatterns: [],
+      watcher: null,
+      connection: { state: "offline", reason: "deregistered" },
+      pastWatcherCount: 1,
     });
   });
 
@@ -466,10 +448,9 @@ describe("Instruments API: watcher and connection", () => {
       await seed(id, [watcher]);
       const data = await restDetail(id);
       expect(data.connection).toEqual(expected);
-      // The deprecated counts follow the connection: only online counts.
+      // The web app's reader gives the same answer.
       const detail = await getInstrumentById(id);
-      expect(detail?.watchersOnline).toBe(expected.state === "online" ? 1 : 0);
-      expect(detail?.watchersOffline).toBe(expected.state === "online" ? 0 : 1);
+      expect(detail?.connection).toEqual(expected);
     }
   );
 

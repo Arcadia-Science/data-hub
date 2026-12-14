@@ -114,16 +114,19 @@ export function ConfigChangeBadge({
  * settings have no notice, so the page doesn't render this for them.
  *
  * `revision` is the one the notice is about: the pending or rejected change,
- * or the PC edit.
+ * or the PC edit. `pickupTime` is when the watcher picks up a pending change
+ * (`changePickupTime`).
  */
 export function ConfigStateNotice({
   kind,
   revision,
   viewerUserId,
+  pickupTime,
 }: {
   kind: ConfigNoticeKind;
   revision: ConfigRevision;
   viewerUserId: string;
+  pickupTime: string;
 }) {
   const time = <RelativeTime date={revision.createdAt.toISOString()} />;
 
@@ -131,8 +134,8 @@ export function ConfigStateNotice({
     return (
       <WatcherNotice icon={Info} title="Change pending" tone="info">
         {pendingChangeAuthor(revision.createdBy, viewerUserId)} saved a change{" "}
-        {time}. The watcher picks it up within about a minute, then Current
-        settings updates.
+        {time}. The watcher picks it up {pickupTime}, then Current settings
+        updates.
       </WatcherNotice>
     );
   }

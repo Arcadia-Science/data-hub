@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { NOTEBOOK_NAME_MAX_LENGTH } from "@/lib/notebook-links/url";
+import {
+  NOTEBOOK_LINK_URL_SPACE_MESSAGE,
+  NOTEBOOK_NAME_MAX_LENGTH,
+} from "@/lib/notebook-links/url";
 import {
   countLabel,
   deleteNotebookMessage,
@@ -102,6 +105,15 @@ describe("notebookFieldErrors", () => {
     expect(errors.name).toBe(
       `Names can be at most ${NOTEBOOK_NAME_MAX_LENGTH} characters.`
     );
+  });
+
+  it("says a link can't have a space inside it", () => {
+    const errors = notebookFieldErrors({
+      url: "https://www.notion.so/lab/Heat-stress-3f2a9c01b7e44d 1a8c2f4e5d6a7b8c01",
+      name: "Growth",
+      description: "",
+    });
+    expect(errors).toEqual({ url: NOTEBOOK_LINK_URL_SPACE_MESSAGE });
   });
 });
 

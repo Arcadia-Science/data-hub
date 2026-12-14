@@ -243,7 +243,6 @@ class InstrumentResponse(BaseModel):
 
 class InstrumentDetailResponse(InstrumentResponse):
     run_count: int
-    watcher_count: int
 
 
 class RegisterWatcherResponse(BaseModel):

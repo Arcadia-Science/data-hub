@@ -61,10 +61,18 @@ const searchInstrumentResultSchema = z.object({
   connection: instrumentConnectionSchema,
   watcherStatus: z
     .enum(["online", "offline", "no_watcher", "deregistered"])
-    .meta(deprecated("Use `connection.state`, or `connection.reason`.")),
+    .meta(
+      deprecated(
+        "Removed on January 4, 2027. Use `connection.state`, or `connection.reason`."
+      )
+    ),
   lastWatcherHeartbeatAt: isoDateTime
     .nullable()
-    .meta(deprecated("Get the instrument for its `watcher.lastHeartbeatAt`.")),
+    .meta(
+      deprecated(
+        "Removed on January 4, 2027. Get the instrument for its `watcher.lastHeartbeatAt`."
+      )
+    ),
   runCount: z.number().int(),
   matchReason: z.enum(["name", "pattern"]),
   matchedPattern: z.string().nullable(),
@@ -132,9 +140,6 @@ export const instrumentSummarySchema = z.object({
       "Runs whose status needs someone to act: upload_failed, failed, or stalled. Find them with search_runs and that status."
     ),
   connection: instrumentConnectionSchema,
-  watcherStatus: z
-    .enum(["online", "offline", "no_watcher"])
-    .meta(deprecated("Use `connection.state`, or `connection.reason`.")),
 });
 
 // Object root so 2025-era MCP clients don't SEP-2106-wrap a bare array as

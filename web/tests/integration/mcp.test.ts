@@ -25,6 +25,21 @@ function jsonRpc(method: string, params: unknown = {}, id = 1) {
   };
 }
 
+// Fields that `list_instruments` and `get_instrument` returned before
+// `watcher`, `connection` and `pastWatcherCount` replaced them.
+const REMOVED_INSTRUMENT_FIELDS = [
+  "watcherCount",
+  "watchersOnline",
+  "watchersOffline",
+  "hasDeregisteredWatcher",
+  "lastWatcherHeartbeatAt",
+  "activeWatcherId",
+  "activeWatcherHostname",
+  "activeWatcherWatchDirectory",
+  "activeWatcherDeregistered",
+  "filePatterns",
+];
+
 const MCP_HEADERS = {
   Accept: "application/json, text/event-stream",
 };
@@ -236,7 +251,8 @@ describe("MCP Server (HTTP)", () => {
 
   // The watcher, connection and past watcher count come from one reader, so the
   // web app's server function, the REST API and the MCP tools return the same
-  // answer for the same instrument. The deprecated fields keep their values.
+  // answer for the same instrument. The tools return none of the older count
+  // fields, and REST `watcher_count` stays until January 4, 2027.
   it("get_instrument and list_instruments agree with REST and the web app on the watcher", async () => {
     const db = getTestDb();
     const agreeId = "mcp-agree-instrument";
@@ -353,24 +369,14 @@ describe("MCP Server (HTTP)", () => {
       });
     }
 
-    // The deprecated fields keep their values, filled from the one watcher.
-    expect(mcpDetail).toMatchObject({
-      watcherCount: 1,
-      watchersOnline: 0,
-      watchersOffline: 1,
-      activeWatcherId: live.id,
-      activeWatcherHostname: "Agree-PC",
-      activeWatcherWatchDirectory: "D:\\Exports",
-      activeWatcherDeregistered: false,
-      filePatterns: ["*.aa", "*.zz"],
-    });
-    expect(mcpRow).toMatchObject({
-      watcherCount: 1,
-      watchersOnline: 0,
-      hasDeregisteredWatcher: true,
-      activeWatcherId: live.id,
-      filePatterns: ["*.aa", "*.zz"],
-    });
+    // The tools carry none of the fields that `watcher`, `connection` and
+    // `pastWatcherCount` replaced.
+    expect(mcpRow).toBeDefined();
+    for (const row of [mcpDetail, mcpRow]) {
+      for (const field of REMOVED_INSTRUMENT_FIELDS) {
+        expect(row, field).not.toHaveProperty(field);
+      }
+    }
     expect(rest.watcher_count).toBe(1);
   });
 

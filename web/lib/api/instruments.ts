@@ -22,35 +22,13 @@ import type {
 import { getViewerTimeZone } from "@/lib/viewer-timezone";
 
 export interface InstrumentListItem {
-  /**
-   * Watcher the instrument's menu links to: the active watcher, else the most
-   * recently deregistered one.
-   * @deprecated Use `watcher?.id`. It is kept, with its value unchanged, until
-   * every client has moved to `watcher`.
-   */
-  activeWatcherId: string | null;
   /** How the instrument is connected to its watcher. */
   connection: Connection;
   createdAt: Date;
   displayName: string;
-  /**
-   * The watcher's file patterns, de-duplicated and sorted.
-   * @deprecated Use `watcher?.filePatterns`, which keeps the config's order.
-   */
-  filePatterns: string[];
-  /**
-   * True when the instrument has a deregistered watcher.
-   * @deprecated Use `pastWatcherCount > 0`, or `connection.reason`.
-   */
-  hasDeregisteredWatcher: boolean;
   id: string;
   instrumentType: InstrumentType;
   lastRunAt: Date | null;
-  /**
-   * The active watcher's last heartbeat.
-   * @deprecated Use `watcher?.lastHeartbeatAt`.
-   */
-  lastWatcherHeartbeatAt: Date | null;
   /** How many deregistered watchers the instrument has had. */
   pastWatcherCount: number;
   runCount: number;
@@ -61,16 +39,6 @@ export interface InstrumentListItem {
    * has at most one.
    */
   watcher: InstrumentWatcher | null;
-  /**
-   * 1 when the instrument has an active watcher, else 0.
-   * @deprecated Use `watcher !== null`.
-   */
-  watcherCount: number;
-  /**
-   * 1 when the connection is online, else 0.
-   * @deprecated Use `connection.state === "online"`.
-   */
-  watchersOnline: number;
 }
 
 // Pre-aggregated sub-select builders used by both the full list and the
@@ -117,36 +85,6 @@ interface InstrumentListRow {
   status: "pending" | "active" | "inactive";
 }
 
-/**
- * The deprecated top-level `filePatterns`: the watcher's patterns,
- * de-duplicated and sorted, as the patterns merged from an instrument's
- * watchers always were.
- */
-function sortedDistinctPatterns(patterns: readonly string[]): string[] {
-  return [...new Set(patterns)].sort();
-}
-
-/**
- * The deprecated fields that are the same on the list and the detail, filled
- * from the one watcher so their values match what the old per-watcher counts
- * gave.
- */
-function deprecatedWatcherFields({
-  watcher,
-  connection,
-  pastWatcherCount,
-  mostRecentPastWatcher,
-}: InstrumentWatcherInfo) {
-  return {
-    watcherCount: watcher ? 1 : 0,
-    watchersOnline: connection.state === "online" ? 1 : 0,
-    lastWatcherHeartbeatAt: watcher?.lastHeartbeatAt ?? null,
-    filePatterns: sortedDistinctPatterns(watcher?.filePatterns ?? []),
-    activeWatcherId: watcher?.id ?? mostRecentPastWatcher?.id ?? null,
-    hasDeregisteredWatcher: pastWatcherCount > 0,
-  };
-}
-
 function hydrateInstrumentRow(
   row: InstrumentListRow,
   info: InstrumentWatcherInfo
@@ -157,7 +95,6 @@ function hydrateInstrumentRow(
     watcher: info.watcher,
     connection: info.connection,
     pastWatcherCount: info.pastWatcherCount,
-    ...deprecatedWatcherFields(info),
   };
 }
 
@@ -260,46 +197,12 @@ export const getRecentActiveInstrumentsForDashboard = cache(
 );
 
 export interface InstrumentDetail {
-  /**
-   * True when `activeWatcherId` is a deregistered watcher (no active one
-   * remains). Lets the header distinguish "was deregistered" from "never had
-   * a watcher".
-   * @deprecated Use `connection.reason === "deregistered"`.
-   */
-  activeWatcherDeregistered: boolean;
-  /**
-   * Desktop hostname of the watcher `activeWatcherId` names, if any.
-   * @deprecated Use `watcher?.hostname`.
-   */
-  activeWatcherHostname: string | null;
-  /**
-   * The active watcher, else the most recently deregistered one, so the header
-   * can still link to it when no active watcher remains.
-   * @deprecated Use `watcher?.id`.
-   */
-  activeWatcherId: string | null;
-  /**
-   * `watch_directory` from the active watcher's config. Null when no active
-   * watcher remains, since a deregistered watcher no longer watches anything.
-   * @deprecated Use `watcher?.watchDirectory`.
-   */
-  activeWatcherWatchDirectory: string | null;
   /** How the instrument is connected to its watcher. */
   connection: Connection;
   createdAt: Date;
   displayName: string;
-  /**
-   * The watcher's file patterns, de-duplicated and sorted.
-   * @deprecated Use `watcher?.filePatterns`, which keeps the config's order.
-   */
-  filePatterns: string[];
   id: string;
   instrumentType: InstrumentType;
-  /**
-   * The active watcher's last heartbeat.
-   * @deprecated Use `watcher?.lastHeartbeatAt`.
-   */
-  lastWatcherHeartbeatAt: Date | null;
   /** How many deregistered watchers the instrument has had. */
   pastWatcherCount: number;
   /** When the instrument was retired; null unless `status` is `inactive`. */
@@ -314,21 +217,6 @@ export interface InstrumentDetail {
    * has at most one.
    */
   watcher: InstrumentWatcher | null;
-  /**
-   * 1 when the instrument has an active watcher, else 0.
-   * @deprecated Use `watcher !== null`.
-   */
-  watcherCount: number;
-  /**
-   * 1 when the instrument has an active watcher that isn't online, else 0.
-   * @deprecated Use `connection.state`.
-   */
-  watchersOffline: number;
-  /**
-   * 1 when the connection is online, else 0.
-   * @deprecated Use `connection.state === "online"`.
-   */
-  watchersOnline: number;
 }
 
 export const getInstrumentById = cache(async function loadInstrumentById(
@@ -379,8 +267,6 @@ export const getInstrumentById = cache(async function loadInstrumentById(
     getInstrumentWatcherInfo([instrumentId]),
   ]);
   const info = infoById.get(instrumentId) ?? NO_WATCHER_INFO;
-  const { watcher, mostRecentPastWatcher } = info;
-  const deprecated = deprecatedWatcherFields(info);
 
   return {
     id: instrument.id,
@@ -400,20 +286,8 @@ export const getInstrumentById = cache(async function loadInstrumentById(
       tokenRevokedAt: instrument.retiredByTokenRevokedAt,
     }),
     runCount: runCountResult[0].value,
-    watcher,
+    watcher: info.watcher,
     connection: info.connection,
     pastWatcherCount: info.pastWatcherCount,
-    watcherCount: deprecated.watcherCount,
-    watchersOnline: deprecated.watchersOnline,
-    watchersOffline: deprecated.watcherCount - deprecated.watchersOnline,
-    lastWatcherHeartbeatAt: deprecated.lastWatcherHeartbeatAt,
-    filePatterns: deprecated.filePatterns,
-    activeWatcherId: deprecated.activeWatcherId,
-    activeWatcherHostname: watcher
-      ? watcher.hostname
-      : (mostRecentPastWatcher?.hostname ?? null),
-    activeWatcherWatchDirectory: watcher?.watchDirectory ?? null,
-    activeWatcherDeregistered:
-      watcher === null && mostRecentPastWatcher !== null,
   };
 });

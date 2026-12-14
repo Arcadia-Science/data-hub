@@ -23,7 +23,10 @@ import type {
   WatcherConfigState,
 } from "@/lib/api/watcher-config/revisions";
 import type { WatcherDetail } from "@/lib/api/watchers";
-import { configNoticeKind } from "@/lib/watchers/config-notice";
+import {
+  changePickupTime,
+  configNoticeKind,
+} from "@/lib/watchers/config-notice";
 import { currentSettingsRows } from "@/lib/watchers/current-settings";
 
 /** The revision the one notice is about, or null when there is no notice. */
@@ -65,6 +68,7 @@ export function WatcherConfig({
   // A past watcher will never pick a change up or restart, so a notice about
   // one would mislead. Its history still shows every revision's state.
   const notice = isPast ? null : noticeFor(state);
+  const pickupTime = changePickupTime(watcher.effectiveStatus);
 
   return (
     <div className="flex flex-col gap-5">
@@ -75,6 +79,7 @@ export function WatcherConfig({
       {notice ? (
         <ConfigStateNotice
           kind={notice.kind}
+          pickupTime={pickupTime}
           revision={notice.revision}
           viewerUserId={viewerUserId}
         />
@@ -100,6 +105,7 @@ export function WatcherConfig({
                 editable={state.editable}
                 focusField={focusField}
                 initialSettings={state.baseSettings}
+                pickupTime={pickupTime}
                 savedSettings={state.savedSettings}
                 watcherId={watcher.id}
                 watcherVersion={state.watcherVersion}
@@ -142,6 +148,7 @@ export function WatcherConfig({
         <CardContent className="flex flex-col gap-4">
           <WatcherConfigHistory
             canRestore={canEdit && state.editable}
+            pickupTime={pickupTime}
             restartPendingRevision={state.restartPending?.revision ?? null}
             revisions={history}
             savedSettings={state.savedSettings}

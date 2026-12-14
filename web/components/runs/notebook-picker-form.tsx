@@ -121,6 +121,9 @@ function statusText(
         return "";
     }
   }
+  if (query.linkProblem) {
+    return query.linkProblem;
+  }
   if (lookup.status === "failed") {
     return "Couldn't load lab notebooks.";
   }
@@ -238,9 +241,10 @@ export function NotebookPickerForm({
     switch (state.kind) {
       case "searching":
         setError(
-          input.trim()
-            ? "Pick a lab notebook from the list, or paste a link to its page."
-            : "Find a lab notebook by name, or paste a link to its page."
+          (query.kind === "name" && query.linkProblem) ||
+            (input.trim()
+              ? "Pick a lab notebook from the list, or paste a link to its page."
+              : "Find a lab notebook by name, or paste a link to its page.")
         );
         searchRef.current?.focus();
         return null;

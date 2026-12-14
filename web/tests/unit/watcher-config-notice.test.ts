@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Actor } from "@/lib/api/actor";
 import {
+  changePickupTime,
   configNoticeKind,
   pendingChangeAuthor,
   rejectionReasonText,
@@ -29,6 +30,31 @@ describe("configNoticeKind", () => {
   it("puts a pending or rejected change before an edit on the PC", () => {
     expect(configNoticeKind("pending", true)).toBe("pending");
     expect(configNoticeKind("rejected", true)).toBe("rejected");
+  });
+});
+
+describe("changePickupTime", () => {
+  const soon = "within about a minute";
+  const later = "when it next checks in";
+
+  it("says within about a minute for a watcher that is heartbeating", () => {
+    expect(changePickupTime("watching")).toBe(soon);
+  });
+
+  it("says within about a minute for a watcher waiting for its folder, which still checks in", () => {
+    expect(changePickupTime("waiting")).toBe(soon);
+  });
+
+  it("says when it next checks in for a watcher that hasn't connected yet", () => {
+    expect(changePickupTime("registered")).toBe(later);
+  });
+
+  it("says when it next checks in for a stopped or restarting watcher", () => {
+    expect(changePickupTime("stopped")).toBe(later);
+  });
+
+  it("says when it next checks in for a watcher whose heartbeat has gone quiet", () => {
+    expect(changePickupTime("stale")).toBe(later);
   });
 });
 

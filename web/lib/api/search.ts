@@ -30,7 +30,7 @@ import {
 } from "@/lib/instruments/connection";
 import { notebookSearchKey } from "@/lib/notebook-links/url";
 import { commentBodyPreview } from "@/lib/search-comment-preview";
-import { MIN_QUERY_LENGTH } from "@/lib/search-constants";
+import { ALL_TAB_PER_GROUP, MIN_QUERY_LENGTH } from "@/lib/search-constants";
 
 // Global search across top-level entities. Backed by the pg_trgm GIN indexes
 // so the `ilike '%…%'` scans stay fast as the run/file/comment tables grow.
@@ -47,14 +47,13 @@ export type SearchScope =
   | "users"
   | "comments";
 
-// Per-group cap when searching everything at once ("All" tab). Matches the
-// mockups. A scoped search (single tab) uses SCOPED_LIMIT so "Show all"
-// surfaces a longer list without a dedicated results page.
-const ALL_TAB_PER_GROUP = 5;
+// A scoped search (one tab) gets more results than a group on the "All" tab
+// (ALL_TAB_PER_GROUP), so "See all" surfaces a longer list without a
+// dedicated results page.
 const SCOPED_LIMIT = 25;
 
 // Why a run surfaced. `run_id` is the run's own title (highest relevance);
-// `file` means a contained filename matched (drives the "Contains …" line);
+// `file` means a contained filename matched (`matchedFilename` names one);
 // `instrument`/`ran_by` are secondary metadata matches. Runs don't match
 // through their lab notebooks: the notebook shows in the Notebooks group.
 export type RunMatchReason = "run_id" | "file" | "instrument" | "ran_by";
@@ -106,7 +105,8 @@ export interface SearchInstrumentResult {
   displayName: string;
   id: string;
   /**
-   * @deprecated Get the instrument for its `watcher.lastHeartbeatAt`.
+   * @deprecated Removed on January 4, 2027. Get the instrument for its
+   * `watcher.lastHeartbeatAt`.
    */
   lastWatcherHeartbeatAt: string | null;
   // Set only when `matchReason` is "pattern" — the configured pattern that
@@ -119,7 +119,8 @@ export interface SearchInstrumentResult {
   /**
    * `deregistered` (active instrument, only watcher deregistered) is distinct
    * from `no_watcher`. Only meaningful when `status` is `active`.
-   * @deprecated Use `connection.state`, or `connection.reason`.
+   * @deprecated Removed on January 4, 2027. Use `connection.state`, or
+   * `connection.reason`.
    */
   watcherStatus: LegacyWatcherStatus;
 }
@@ -156,8 +157,8 @@ export interface GlobalSearchResult {
     instruments: number;
     lab_notebooks: number;
     runs: number;
-    // Sum of the *visible* (capped) results — this is the "N results for …"
-    // figure the header shows, matching what the user actually sees.
+    // Sum of the *visible* (capped) results, matching what the user actually
+    // sees. The search dialog announces it to screen readers.
     total: number;
     users: number;
   };
@@ -382,7 +383,7 @@ async function searchInstruments(
       const nameHit =
         row.displayName.toLowerCase().includes(needle) ||
         row.id.toLowerCase().includes(needle);
-      const matchedPattern = row.filePatterns.find((p) =>
+      const matchedPattern = (row.watcher?.filePatterns ?? []).find((p) =>
         p.toLowerCase().includes(needle)
       );
       if (!(nameHit || matchedPattern)) {

@@ -19,10 +19,7 @@ import {
   runComments,
   users,
 } from "@/lib/db/schema";
-import {
-  type Connection,
-  toLegacyWatcherStatus,
-} from "@/lib/instruments/connection";
+import type { Connection } from "@/lib/instruments/connection";
 import { filePendingUploadSql } from "@/lib/runs/file-buckets.sql";
 import type { RunsNeedingAttention } from "@/lib/runs/run-status";
 import { toInitials } from "@/lib/utils";
@@ -39,10 +36,6 @@ export interface InstrumentSummary {
   runCount: number;
   runsNeedingAttention: RunsNeedingAttention;
   status: "pending" | "active" | "inactive";
-  /**
-   * @deprecated Use `connection.state`, or `connection.reason`.
-   */
-  watcherStatus: "online" | "offline" | "no_watcher";
 }
 
 export const getInstrumentSummaries = cache(
@@ -85,10 +78,6 @@ export const getInstrumentSummaries = cache(
 
     return rows.map((row) => {
       const { connection } = infoById.get(row.id) ?? NO_WATCHER_INFO;
-      // This status never named a deregistered watcher: an instrument whose
-      // only watcher was deregistered reads `no_watcher`, as one that never had
-      // a watcher does.
-      const legacy = toLegacyWatcherStatus(connection);
 
       return {
         id: row.id,
@@ -101,7 +90,6 @@ export const getInstrumentSummaries = cache(
         lastRunAt: row.lastRunAt ? new Date(row.lastRunAt) : null,
         filesPendingUpload: row.filesPendingUpload,
         runsNeedingAttention: toRunsNeedingAttention(attentionById.get(row.id)),
-        watcherStatus: legacy === "deregistered" ? "no_watcher" : legacy,
       };
     });
   }
