@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { NOTEBOOK_LINK_URL_SPACE_MESSAGE } from "@/lib/notebook-links/url";
 import {
   notebookPickerState,
   readNotebookQuery,
@@ -39,6 +40,31 @@ describe("readNotebookQuery", () => {
       text: "ftp://notes.example.com/a",
     });
     expect(readNotebookQuery("")).toEqual({ kind: "name", text: "" });
+  });
+
+  it("searches by name for a link with a space inside, and says why", () => {
+    for (const spaced of [
+      "https://notes.example.com/eln/heat stress-day-1",
+      "https://notes.example.com/eln/heat\tstress-day-1",
+      "https://notes.example.com/eln/heat\nstress-day-1",
+      "https://notes.example.com/eln/heat\u00a0stress-day-1",
+    ]) {
+      expect(readNotebookQuery(`  ${spaced}  `)).toEqual({
+        kind: "name",
+        text: spaced,
+        linkProblem: NOTEBOOK_LINK_URL_SPACE_MESSAGE,
+      });
+    }
+  });
+
+  it("doesn't flag a name with spaces, even one that contains a link", () => {
+    for (const text of [
+      "Heat stress day 1",
+      "Notes from https://notes.example.com/eln",
+      "ftp://notes.example.com/heat stress",
+    ]) {
+      expect(readNotebookQuery(text)).toStrictEqual({ kind: "name", text });
+    }
   });
 });
 

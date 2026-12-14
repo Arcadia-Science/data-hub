@@ -3,21 +3,37 @@
 // decides whether the runs go into an existing notebook, a deleted one that
 // is restored first, or a new one for the page.
 
-import { parseNotebookLinkUrl } from "@/lib/notebook-links/url";
+import {
+  NOTEBOOK_LINK_URL_SPACE_MESSAGE,
+  parseNotebookLinkUrl,
+} from "@/lib/notebook-links/url";
 
-/** What the picker's box holds: a link to a page, or text to search for. */
+/**
+ * What the picker's box holds: a link to a page, or text to search for.
+ * `linkProblem` says why a pasted link is only searched for by name.
+ */
 export type NotebookQuery =
   | { kind: "link"; url: string }
-  | { kind: "name"; text: string };
+  | { kind: "name"; text: string; linkProblem?: string };
+
+// An http or https link with whitespace inside it.
+const SPACED_LINK = /^https?:\/\/\S*\s/i;
 
 /**
  * Reads the box. Only a full http or https link counts as a link, so a name
- * that happens to contain a dot is still searched for by name.
+ * that happens to contain a dot is still searched for by name. A link with a
+ * space inside it can't be saved, so it is searched for by name too, and
+ * `linkProblem` says why.
  */
 export function readNotebookQuery(input: string): NotebookQuery {
   const text = input.trim();
   const parsed = text.includes("://") ? parseNotebookLinkUrl(text) : null;
-  return parsed ? { kind: "link", url: parsed.url } : { kind: "name", text };
+  if (parsed) {
+    return { kind: "link", url: parsed.url };
+  }
+  return SPACED_LINK.test(text)
+    ? { kind: "name", text, linkProblem: NOTEBOOK_LINK_URL_SPACE_MESSAGE }
+    : { kind: "name", text };
 }
 
 interface LookupNotebook {

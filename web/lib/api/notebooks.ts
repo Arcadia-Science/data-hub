@@ -32,7 +32,7 @@ import {
   users,
 } from "@/lib/db/schema";
 import {
-  NOTEBOOK_LINK_URL_MESSAGE,
+  invalidNotebookLinkMessage,
   NOTEBOOK_RUNS_PER_REQUEST_MAX,
   NOTEBOOKS_PER_RUN_MAX,
   notebookSearchKey,
@@ -753,7 +753,7 @@ export async function createNotebook(input: {
 }): Promise<NotebookResult<CreateNotebookResult>> {
   const parsed = parseNotebookLinkUrl(input.url);
   if (!parsed) {
-    return failure(400, NOTEBOOK_LINK_URL_MESSAGE);
+    return failure(400, invalidNotebookLinkMessage(input.url));
   }
   const runs = input.runs ? dedupeRuns(input.runs) : [];
   if (runs.length > NOTEBOOK_RUNS_PER_REQUEST_MAX) {
@@ -823,8 +823,8 @@ export async function updateNotebook(input: {
 }): Promise<NotebookResult<NotebookDto>> {
   const parsed =
     input.url === undefined ? undefined : parseNotebookLinkUrl(input.url);
-  if (parsed === null) {
-    return failure(400, NOTEBOOK_LINK_URL_MESSAGE);
+  if (input.url !== undefined && parsed === null) {
+    return failure(400, invalidNotebookLinkMessage(input.url));
   }
   const outcome = await db.transaction(
     async (tx): Promise<NotebookResult<null>> => {
