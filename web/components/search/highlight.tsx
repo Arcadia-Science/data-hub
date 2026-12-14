@@ -1,16 +1,11 @@
 import { Fragment } from "react";
-
-// Escapes regex metacharacters so the query is matched literally — a filename
-// query like `.*jpg` must highlight those characters, not act as a wildcard.
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+import { escapeRegExp } from "@/lib/search-match";
 
 /**
  * Renders `text` with every case-insensitive occurrence of `query` wrapped in
  * an accent-colored highlight. This is the primary signal for *why* a result
- * matched, so it's applied to every field where the query can appear (title,
- * secondary line, and match-reason line).
+ * matched, so it's applied to every field where the query can appear: a
+ * result's name and the detail beside it.
  */
 export function Highlight({
   text,
