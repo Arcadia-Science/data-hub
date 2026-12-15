@@ -308,6 +308,11 @@ Three test directories, two Vitest configs:
   requests against a built-and-started Next.js server. `globalSetup` points at
   `tests/integration/global-setup.ts`, and `fileParallelism: false` because
   every test file shares the one Postgres database and server instance.
+  `isolate: false` lets the files share one module cache too, so the app's
+  modules load once per run instead of once per file. Vitest then does not
+  undo a `vi.mock` between files, so integration files mock no modules
+  (`tests/unit/integration-module-mocks.test.ts` checks this). Spies made with
+  `vi.spyOn` are still restored after each file.
   MCP HTTP tests sign in with the `getMcpAccessToken(userId, scope)` helper in
   `tests/integration/helpers.ts`. It inserts the OAuth client row directly
   (dynamic registration is limited to about 5 requests a minute per IP), then
@@ -342,7 +347,8 @@ another process. `lambdaApi`, `waitForLambdaInvocations`,
 `reprocess-queue.test.ts` uses them. The server sends its Lambda calls after
 the response, so a test that starts a dispatch waits for the calls it expects,
 and its `afterEach` waits for the stub to go quiet before the next test clears
-the record. If the second server fails to start, global setup stops the first
+the record. It skips that wait when the test sent nothing to the second server
+after it last waited for quiet. If the second server fails to start, global setup stops the first
 server and the stub before it throws. Both servers share one database, and
 both have an empty `PROCESSING_CONCURRENCY_LIMIT`, so the queue tests run
 against the default limit of 10. Values that

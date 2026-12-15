@@ -227,7 +227,7 @@ export async function clearLambdaInvocations(): Promise<void> {
  * Poll until the stub has recorded at least `count` invocations, then return
  * them. The server invokes the Lambda in `after()`, so a call lands shortly
  * after the response that caused it. To assert that no more arrive, follow
- * this with `settleLambdaInvocations`.
+ * this with `waitForLambdaQuiet` and read the record again.
  */
 export async function waitForLambdaInvocations(
   count: number,
@@ -248,11 +248,12 @@ export async function waitForLambdaInvocations(
 }
 
 /**
- * Wait long enough for any invocation the server is about to make, then
- * return what the stub has recorded. For asserting that nothing more started.
+ * Wait `settleMs`, then return what the stub has recorded. For waiting out a
+ * response that `setLambdaResponse` holds back, which the record does not
+ * show, or for a short check that a request started nothing.
  */
 export async function settleLambdaInvocations(
-  settleMs = 1000
+  settleMs: number
 ): Promise<LambdaInvocation[]> {
   await new Promise((r) => setTimeout(r, settleMs));
   return await getLambdaInvocations();
