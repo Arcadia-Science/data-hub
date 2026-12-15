@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   computeEffectiveStatus,
   type EffectiveStatus,
@@ -7,11 +7,6 @@ import {
 import { effectiveStatusCondition } from "@/lib/api/watchers";
 import { instruments, watchers } from "@/lib/db/schema";
 import { closeTestDb, getTestDb, resetDb } from "@/tests/integration/helpers";
-
-// `@/lib/api/watchers` loads the app's database client, which needs
-// DATABASE_URL. The queries below run on the test database through
-// `getTestDb()`, so the client is replaced.
-vi.mock("@/lib/db", () => ({ db: {} }));
 
 // `computeEffectiveStatus` (JavaScript) and `effectiveStatusCondition` (SQL)
 // are two copies of one rule. This file runs both on rows placed exactly at the
