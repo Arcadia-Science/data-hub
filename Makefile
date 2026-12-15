@@ -18,9 +18,14 @@ py-format:
 py-typecheck:
 	uv run ty check
 
+# `py-test-unit` runs in parallel with pytest-xdist (`-n auto`). The integration tests share one
+# database and one `next build`, so `py-test-integration` runs them in one process, and the root
+# conftest.py stops a run with `-n` that selects them. `py-test` runs the two one after the
+# other. Run pytest without `-n` to run unit tests in one process (for `--pdb`, say). See
+# docs/developer/testing.md.
 .PHONY: py-test-unit
 py-test-unit:
-	uv run pytest -v -m "not integration"
+	uv run pytest -v -n auto -m "not integration"
 
 .PHONY: py-test-integration
 py-test-integration:
@@ -28,7 +33,8 @@ py-test-integration:
 
 .PHONY: py-test
 py-test:
-	uv run pytest -v
+	$(MAKE) py-test-unit
+	$(MAKE) py-test-integration
 
 # The end-to-end suite: the real watcher (a `data-hub-watcher watch` process) against the
 # Next.js test server and Postgres. It lives in watcher/e2e, outside pytest's testpaths, so
