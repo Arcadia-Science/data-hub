@@ -20,6 +20,7 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 from urllib.parse import unquote
@@ -459,6 +460,133 @@ def test_start_test_server_creates_and_uses_the_database_the_variable_names(
     assert "CREATE DATABASE" in repr(create)
     assert "data_hub_e2e" in repr(create)
     assert pushed_urls == ["postgres://postgres:postgres@127.0.0.1:5432/data_hub_e2e"]
+
+
+@dataclasses.dataclass
+class _FakedServerSteps:
+    """What a run of ``start_test_server`` did, with every step that needs Postgres, ``npx``
+    or ``node`` replaced by a fake (see ``_fake_the_server_steps``)."""
+
+    npx_commands: list[list[str]] = dataclasses.field(default_factory=list)
+    server_envs: list[dict[str, str]] = dataclasses.field(default_factory=list)
+    servers_stopped: int = 0
+    # How many `next build` runs still fail. Each one that runs uses one up.
+    failing_builds: int = 0
+
+    @property
+    def builds(self) -> int:
+        return self.npx_commands.count(["next", "build"])
+
+
+def _fake_the_server_steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _FakedServerSteps:
+    steps = _FakedServerSteps()
+    # The flag is module state, so a test starts with it clear, and monkeypatch puts back
+    # whatever it was. A test that leaves it set would make a later real `start_test_server`
+    # in the same pytest process skip its build.
+    monkeypatch.setattr(testing, "_next_build_done", False)
+    monkeypatch.setattr(testing.shutil, "which", lambda name: f"/fake/{name}")
+    monkeypatch.setattr(testing, "_resolve_next_cli", lambda: Path("/fake/next"))
+    monkeypatch.setattr(testing.psycopg2, "connect", lambda dsn: _FakeServerConn())
+
+    def fake_run_npx(npx: str, args: list[str], *, what: str, env: Any) -> None:
+        steps.npx_commands.append(args)
+        if args == ["next", "build"] and steps.failing_builds:
+            steps.failing_builds -= 1
+            raise RuntimeError(f"{what} failed (exit 1).")
+
+    sessions = iter(range(100))
+    ports = iter(range(40000, 40100))
+
+    def fake_mkdtemp(prefix: str) -> str:
+        session = tmp_path / f"session-{next(sessions)}"
+        session.mkdir()
+        return str(session)
+
+    def fake_start_server_process(
+        node: str, next_cli: Path, port: int, env: Any, log_path: Path
+    ) -> MagicMock:
+        steps.server_envs.append(dict(env))
+        return MagicMock()
+
+    def fake_terminate(proc: Any, grace: float = 0) -> None:
+        steps.servers_stopped += 1
+
+    monkeypatch.setattr(testing, "_run_npx", fake_run_npx)
+    monkeypatch.setattr(testing, "tempfile", SimpleNamespace(mkdtemp=fake_mkdtemp))
+    monkeypatch.setattr(testing, "get_free_port", lambda: next(ports))
+    monkeypatch.setattr(testing, "_start_server_process", fake_start_server_process)
+    monkeypatch.setattr(testing, "wait_for_server", lambda *args, **kwargs: None)
+    monkeypatch.setattr(testing, "_terminate_process_tree", fake_terminate)
+    return steps
+
+
+class _FakeServerConn:
+    """A connection that says the database exists and takes every statement."""
+
+    autocommit = False
+
+    def cursor(self) -> _RecordingCursor:
+        return _RecordingCursor([])
+
+    def close(self) -> None:
+        pass
+
+
+def test_start_test_server_builds_once_per_process_and_starts_every_server_from_that_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    steps = _fake_the_server_steps(monkeypatch, tmp_path)
+
+    # Both integration suites hold a server open for the whole session, so the second server
+    # starts while the first is still up.
+    with testing.start_test_server() as first:
+        monkeypatch.setenv("DATA_HUB_TEST_PGDATABASE", "data_hub_second")
+        with testing.start_test_server() as second:
+            assert steps.servers_stopped == 0
+    assert steps.servers_stopped == 2
+
+    # One build, after the first schema push. The second call still pushes the schema.
+    assert steps.npx_commands == [
+        ["drizzle-kit", "push", "--force"],
+        ["next", "build"],
+        ["drizzle-kit", "push", "--force"],
+    ]
+
+    # The second server still has its own runtime settings.
+    first_env, second_env = steps.server_envs
+    assert first.base_url != second.base_url
+    assert first_env["BETTER_AUTH_URL"] == first.base_url
+    assert second_env["BETTER_AUTH_URL"] == second.base_url
+    assert first_env["DATABASE_URL"].endswith("/data_hub_test")
+    assert second_env["DATABASE_URL"].endswith("/data_hub_second")
+    assert first.s3_mirror_root != second.s3_mirror_root
+    assert first_env["INTEGRATION_TEST_S3_MIRROR"] == str(first.s3_mirror_root)
+    assert second_env["INTEGRATION_TEST_S3_MIRROR"] == str(second.s3_mirror_root)
+    assert first.server_log != second.server_log
+    assert first.api_token != second.api_token
+
+
+def test_start_test_server_does_not_count_a_failed_build_as_built(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    steps = _fake_the_server_steps(monkeypatch, tmp_path)
+    steps.failing_builds = 1
+
+    with pytest.raises(RuntimeError, match=r"Next\.js build failed"), testing.start_test_server():
+        pass
+
+    # The failed build started no server, and the next call builds again.
+    assert steps.server_envs == []
+    with testing.start_test_server():
+        pass
+    assert steps.builds == 2
+    assert len(steps.server_envs) == 1
+
+    # That build worked, so the call after it doesn't build.
+    with testing.start_test_server():
+        pass
+    assert steps.builds == 2
+    assert len(steps.server_envs) == 2
 
 
 # ---------------------------------------------------------------------------

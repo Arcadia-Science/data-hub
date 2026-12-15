@@ -10,9 +10,9 @@ run in GitHub Actions.
 
 | Command | Package(s) | What it runs |
 | --- | --- | --- |
-| `make py-test-unit` | `lambda/`, `watcher/`, `packages/shared/` | pytest, excluding `@pytest.mark.integration` — no Postgres or server. The wheel-build tests in `packages/shared/` need `uv` on the PATH, and network access when the `uv` cache is cold |
-| `make py-test-integration` | `lambda/`, `watcher/` | pytest, only `@pytest.mark.integration` — builds/starts Next.js against Postgres |
-| `make py-test` | `lambda/`, `watcher/`, `packages/shared/` | All pytest tests (unit + integration) |
+| `make py-test-unit` | `lambda/`, `watcher/`, `packages/shared/` | pytest in [parallel](#parallel-runs) (`-n auto`), excluding `@pytest.mark.integration` — no Postgres or server. The wheel-build tests in `packages/shared/` need `uv` on the PATH, and network access when the `uv` cache is cold |
+| `make py-test-integration` | `lambda/`, `watcher/` | pytest, only `@pytest.mark.integration` — builds/starts Next.js against Postgres. It runs in one process, because the integration tests can't run in parallel |
+| `make py-test` | `lambda/`, `watcher/`, `packages/shared/` | `make py-test-unit`, then `make py-test-integration` |
 | `make py-test-e2e` | `watcher/e2e/` | The [end-to-end suite](#end-to-end-tests-of-the-watcher): the real watcher against the test server. Not part of `py-test`, and not run in pull requests |
 | `make fe-test-unit` | `web/` | Vitest `tests/unit/` + `tests/mcp/` — no Postgres, no server |
 | `make fe-test-integration` | `web/` | Vitest `tests/integration/` — builds/starts Next.js against Postgres |
@@ -59,6 +59,54 @@ Tests are co-located per package (`lambda/tests/`, `watcher/tests/`), with an
 `@pytest.mark.integration`. Unit tests should never require Postgres, a running
 server, or real AWS credentials.
 
+### Parallel runs
+
+`make py-test-unit` runs pytest with
+[pytest-xdist](https://pytest-xdist.readthedocs.io/). `-n auto` starts one worker
+process for each CPU the machine reports and spreads the tests across them. Most of
+the tests wait on timers, threads and subprocesses and use little CPU, so the suite
+finishes in a fraction of its serial time. With `-v`, every result line starts with
+the worker that ran the test, such as `[gw3]`.
+
+**Integration tests run in one process.** They share one Postgres database, which
+the suites truncate between tests, and one `next build` in `web/.next`. Two of them
+on two workers at once would wipe each other's rows. `make py-test-integration`
+doesn't pass `-n`, and `make py-test` runs it after the unit tests rather than
+beside them. The `conftest.py` at the repo root stops a run with `-n` that selects
+any test marked `@pytest.mark.integration`, with an error that names the fix. A new
+integration test file needs only that mark.
+
+Running the integration tests beside the unit tests would also make some watcher
+tests fail on macOS. Tests in `watcher/tests/test_config_revisions.py` give
+watchdog five or ten seconds to start watching or to report a file, and macOS
+delivered file events more than ten seconds late while `next build` and the test
+server ran.
+
+**Running in one process.** Leave `-n` out, or pass `-n 0`. The tests then run one
+after another in the pytest process, and the output is in order:
+
+```sh
+uv run pytest -m "not integration"
+uv run pytest watcher/tests/test_uploader.py
+uv run pytest --pdb watcher/tests/test_uploader.py -k <test name>
+```
+
+`--pdb` needs one process. `uv run pytest -n auto --pdb` falls back to one process,
+and `-n 4 --pdb` is refused.
+
+**Writing tests that run in parallel.** The workers are separate processes on one
+machine. They share its file system, ports and clock, but not Python state. A test
+that passes alone and fails in parallel usually has a fixed path or port, or relies
+on what another test left behind. Use `tmp_path` and `monkeypatch`, and ask the OS for
+a free port (`get_free_port()` in `data_hub_shared.testing`). The Lambda tests, for
+example, get a `LOCAL_DATA_DIRPATH` of their own from `lambda/tests/conftest.py`,
+because `lambda_handler` deletes that whole folder before and after each file. Many
+watcher tests use real sleeps and deadlines, and a busy machine makes them slower, so
+don't write a deadline that only a quiet machine meets.
+
+The [end-to-end suite](#end-to-end-tests-of-the-watcher) always runs in one
+process.
+
 ### The shared test server: `start_test_server()`
 
 Both packages' integration suites depend on
@@ -77,13 +125,14 @@ def integration_env() -> Generator[IntegrationEnv, None, None]:
 `start_test_server()` creates the test database (`data_hub_test` unless
 `DATA_HUB_TEST_PGDATABASE` says otherwise) if missing, pushes
 the Drizzle schema via `npx drizzle-kit push --force`, seeds a deterministic
-`watcher_release_config` row, builds and starts `next start` on a free port,
-waits for it to respond, seeds a test user + personal access token, and yields
-an `IntegrationEnv`. It reads the `DATA_HUB_TEST_PG*` variables when it is
-called. It finds `npx` (for `drizzle-kit` and `next build`) and `node` (for the
-server) with `shutil.which`, so it works on Windows, where `npx` is `npx.cmd`.
-It stops with a clear error if `npx` or `node` is missing, or if Next.js isn't
-installed in `web/node_modules` (run `npm ci` in `web/`).
+`watcher_release_config` row, builds Next.js (once per process, see below) and
+starts `next start` on a free port, waits for it to respond, seeds a test user +
+personal access token, and yields an `IntegrationEnv`. It reads the
+`DATA_HUB_TEST_PG*` variables when it is called. It finds `npx` (for
+`drizzle-kit` and `next build`) and `node` (for the server) with `shutil.which`,
+so it works on Windows, where `npx` is `npx.cmd`. It stops with a clear error if
+`npx` or `node` is missing, or if Next.js isn't installed in `web/node_modules`
+(run `npm ci` in `web/`).
 
 `IntegrationEnv` is a frozen dataclass with these fields:
 
@@ -100,6 +149,23 @@ installed in `web/node_modules` (run `npm ci` in `web/`).
 
 `data_hub_shared.testing.AUTH_SECRET` and `CRON_SECRET` hold the same two
 secrets as module constants.
+
+**One build per process.** `next build` is the slowest part of starting the
+server. The Lambda and watcher integration suites each call `start_test_server()`
+for the whole session. The first call in a process builds into `web/.next`. Every
+later call in that process starts its server from that build without building
+again. Each server still gets its own port, session directory, `DATABASE_URL`,
+`BETTER_AUTH_URL` and S3 stand-in, because the server reads those when it starts,
+not when it is built (`web/tests/integration/global-setup.ts` runs three servers
+from one build the same way). A build that fails isn't remembered, so the next call
+builds again.
+
+The memory is a flag in the `data_hub_shared.testing` module, so it lasts for one
+process. `make py-test-integration` builds once for both suites, and the
+[end-to-end suite](#end-to-end-tests-of-the-watcher) is a separate pytest run that
+builds for itself. A test that calls `start_test_server()` with the build faked must
+put the flag back with `monkeypatch.setattr(testing, "_next_build_done", False)`.
+Otherwise a real call later in the same process would skip its build.
 
 **The server log.** The server writes straight to `server.log` in a temp
 directory made for this session (named `data-hub-it-…` in your system temp
@@ -304,7 +370,9 @@ make py-test-e2e
 It needs what the integration tests need (Postgres on `127.0.0.1:5432`, Node.js, `npm ci`
 in `web/`) and `uv` on the PATH. The first run downloads Python 3.12 and the watcher's
 dependencies if `uv` doesn't have them. Like the integration tests it builds into `web/.next`,
-so stop `make dev` first. `make py-test`, `make py-test-unit` and `make py-test-integration`
+so stop `make dev` first. The suite runs in one process, never with `-n`. It shares one
+server, one database and one install of the watcher between its tests, and `make py-test-e2e` and
+the CI job don't pass `-n`. `make py-test`, `make py-test-unit` and `make py-test-integration`
 never collect it, and the only thing that keeps it out is that `watcher/e2e` is not in pytest's
 `testpaths`. (The `e2e` marker that every test module there sets is what `make py-test-e2e`
 selects with and what the catalog check requires. It doesn't exclude anything from the other
@@ -618,8 +686,9 @@ See [CI and deployment](ci-and-deployment.md#watcher-end-to-end-tests-watcher-e2
 
 ## In CI
 
-`python-test.yml` runs `make py-test` (unit + integration together, one
-Postgres 17 service container). `typescript-test.yml` runs `make fe-test-unit`
-then `make fe-test-integration` as separate steps. `watcher-e2e.yml` runs
+`python-test.yml` runs `make py-test-unit` (in [parallel](#parallel-runs)) then
+`make py-test-integration` as separate steps, against one Postgres 17 service
+container. `typescript-test.yml` runs `make fe-test-unit` then
+`make fe-test-integration` the same way. `watcher-e2e.yml` runs
 `make py-test-e2e` before a watcher release is published, and on demand. See
 [CI and deployment](ci-and-deployment.md) for the full workflow list.

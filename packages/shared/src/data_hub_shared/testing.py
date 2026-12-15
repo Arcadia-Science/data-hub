@@ -115,6 +115,12 @@ _WEB_DIR = Path(__file__).resolve().parents[4] / "web"
 # the `npx` wrapper, so there is a single process to stop (see `_start_server_process`).
 _NEXT_CLI = _WEB_DIR / "node_modules" / "next" / "dist" / "bin" / "next"
 
+# Whether this process has run `next build` successfully. `start_test_server` builds once per
+# process and starts every later server from the same `web/.next`. Each server gets its own
+# runtime environment, so one build serves them all, as in `web/tests/integration/global-setup.ts`.
+# A build that fails leaves this False, so the next call tries again.
+_next_build_done = False
+
 
 # ---------------------------------------------------------------------------
 # Data classes
@@ -741,7 +747,14 @@ def start_test_server() -> Generator[IntegrationEnv, None, None]:
     ``with`` block exits, it and anything it started are stopped. That teardown doesn't
     happen if the test process is killed first (a second Ctrl+C, or SIGKILL), and the
     server is then left running until someone stops it.
+
+    ``next build`` runs the first time this is called in a process and not again, so two
+    suites in one pytest run (the Lambda and watcher integration suites) share one build.
+    Every call still gets its own port, session directory and runtime environment, and
+    pushes the schema and seeds auth. A build that fails isn't remembered, so the next call
+    builds again.
     """
+    global _next_build_done
     npx = _resolve_npx()
     node = _resolve_node()
     next_cli = _resolve_next_cli()
@@ -785,7 +798,9 @@ def start_test_server() -> Generator[IntegrationEnv, None, None]:
     server_env = _build_server_env(
         os.environ, database_url=database_url, s3_mirror_root=s3_mirror_root, base_url=base_url
     )
-    _run_npx(npx, ["next", "build"], what="Next.js build", env=server_env)
+    if not _next_build_done:
+        _run_npx(npx, ["next", "build"], what="Next.js build", env=server_env)
+        _next_build_done = True
 
     server_proc = _start_server_process(node, next_cli, port, server_env, server_log)
 
