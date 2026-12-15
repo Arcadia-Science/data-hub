@@ -110,7 +110,7 @@ Some Data Hub features need a minimum watcher version. To turn a feature on for 
 
 ### 1.4.8 [#v1-4-8]
 
-- The watcher starts without reading `watcher_count` from Data Hub. Data Hub removes that field from `GET /instruments/:id` on January 4, 2027, so a watcher before 1.4.8 can’t start after that date. Set **Latest version** to 1.4.8 or later before then
+- The watcher starts without reading `watcher_count` from Data Hub. Data Hub no longer returns that field from `GET /instruments/:id`, so a watcher before 1.4.8 can’t start. Set **Latest version** to 1.4.8 or later
 
 ### 1.4.7 [#v1-4-7]
 
