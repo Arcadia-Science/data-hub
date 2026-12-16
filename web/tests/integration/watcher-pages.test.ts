@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { instruments, watchers } from "@/lib/db/schema";
+import { instruments, watcherConfigRevisions, watchers } from "@/lib/db/schema";
 import {
   api,
   closeTestDb,
@@ -64,6 +64,11 @@ describe("Watcher pages", () => {
         displayName: "Watcher Page Instrument None",
         status: "active",
       },
+      {
+        id: "watcher-page-server-settings",
+        displayName: "Watcher Page Instrument On 1.5.0",
+        status: "active",
+      },
     ]);
 
     const now = Date.now();
@@ -103,6 +108,36 @@ describe("Watcher pages", () => {
         configYaml: CONFIG_YAML,
       })
       .returning({ id: watchers.id });
+    // A watcher on 1.5.0, which keeps its settings only in revisions. Its
+    // YAML is what it pushed before it updated, and the change waiting for it
+    // was sent from the instrument PC.
+    const [onServer] = await db
+      .insert(watchers)
+      .values({
+        instrumentId: "watcher-page-server-settings",
+        hostname: "SERVER-SETTINGS-PC",
+        watcherVersion: "1.5.0",
+        status: "watching",
+        lastHeartbeatAt: new Date(now - MINUTE_MS),
+        configYaml: CONFIG_YAML,
+        configRevision: 1,
+      })
+      .returning({ id: watchers.id });
+    await db.insert(watcherConfigRevisions).values({
+      watcherId: onServer.id,
+      revision: 1,
+      source: "pc",
+      status: "pending",
+      settings: {
+        watch_directory: "/data/plates",
+        file_patterns: ["*.csv"],
+        run_detection: { pattern: "^([^_]+)", recursive: false },
+        upload_mode: "auto",
+        stability_period_seconds: 5,
+        max_stability_wait_seconds: 300,
+        upload_parallelism: 4,
+      },
+    });
     pastId = past.id;
     currentId = current.id;
     otherInstrumentWatcherId = other.id;
@@ -201,6 +236,31 @@ describe("Watcher pages", () => {
       // the changelog, and an entry may mention "Edit settings".
       expect(html).toContain('aria-label="Edit settings"');
       expect(html).not.toContain("Only admins can change watcher settings.");
+    });
+
+    it("shows the raw YAML for a watcher before 1.5.0", async () => {
+      const res = await page(
+        "/instruments/watcher-page-a/watcher/settings",
+        memberCookie
+      );
+      const html = await res.text();
+      expect(html).toContain("Raw config file (YAML)");
+      expect(html).toContain("from the config file on the PC");
+    });
+
+    it("hides the raw YAML for a watcher on 1.5.0, and names the PC as a change's author", async () => {
+      const res = await page(
+        "/instruments/watcher-page-server-settings/watcher/settings",
+        memberCookie
+      );
+      const html = (await res.text()).replaceAll("<!-- -->", "");
+      expect(res.status).toBe(200);
+      expect(html).toContain("Current settings");
+      expect(html).not.toContain("Raw config file (YAML)");
+      expect(html).toContain(
+        "Every change, from Data Hub or from the instrument PC."
+      );
+      expect(html).toContain("Someone at the instrument PC saved a change");
     });
 
     it("gives a member the settings without the form and says why", async () => {

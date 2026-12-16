@@ -43,11 +43,18 @@ export const instrumentWatcherSchema = z
         "Why the watcher is waiting (the missing folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
       ),
     lastHeartbeatAt: isoDateTime.nullable(),
-    watchDirectory: z.string().nullable(),
+    watchDirectory: z
+      .string()
+      .nullable()
+      .describe(
+        "The folder the watcher watches, from the settings it runs. A change still waiting for the watcher (configState is pending) shows here once the watcher applies it."
+      ),
     filePatterns: z
       .array(z.string())
-      .describe("File patterns from the watcher's config, in config order."),
-    uploadMode: z.enum(UPLOAD_MODES),
+      .describe("File patterns from the settings the watcher runs, in order."),
+    uploadMode: z
+      .enum(UPLOAD_MODES)
+      .describe("The upload mode in the settings the watcher runs."),
     configState: z
       .enum(WATCHER_CONFIG_STATES)
       .describe(

@@ -20,6 +20,12 @@ export const WATCHER_FEATURES = {
   // `watchers.watcher_version` (from the heartbeat), not the request header,
   // because the edit comes from an admin rather than the watcher.
   remoteConfig: "1.4.0",
+  // The watcher keeps its settings in config revisions only. It sends edits
+  // made on the PC to `POST …/config-revisions/from-pc` and no longer pushes
+  // `config.yaml` after applying a revision, so the result route does the
+  // folder-change work that the push did. The Settings tab reads this from
+  // the stored `watchers.watcher_version` to hide the raw YAML.
+  settingsFromServer: "1.5.0",
 } as const satisfies Record<string, string>;
 
 export type WatcherFeature = keyof typeof WATCHER_FEATURES;

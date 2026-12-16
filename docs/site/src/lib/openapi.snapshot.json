@@ -204,21 +204,22 @@
               "string",
               "null"
             ],
-            "description": "The folder the watcher watches. Needs scope `watchers:read`; left out without it."
+            "description": "The folder the watcher watches, from the settings it runs. A change still waiting for the watcher (`config_state` is `pending`) shows here once the watcher applies it. Needs scope `watchers:read`; left out without it."
           },
           "file_patterns": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "File patterns from the watcher's config, in config order."
+            "description": "File patterns from the settings the watcher runs, in order."
           },
           "upload_mode": {
             "type": "string",
             "enum": [
               "auto",
               "manual"
-            ]
+            ],
+            "description": "The upload mode in the settings the watcher runs."
           },
           "config_state": {
             "type": "string",
@@ -2365,13 +2366,17 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "deprecated": true,
+            "description": "Deprecated. The `config.yaml` that a watcher before 1.5.0 last pushed. Watcher 1.5.0 and later keep their settings only in config revisions and stop updating it, so read the settings from `GET /watchers/{watcherId}/config-revisions` instead. It will be removed once every watcher runs 1.5.0 or later."
           },
           "config_checksum": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "deprecated": true,
+            "description": "Deprecated. The checksum of `config_yaml`, which watcher 1.5.0 and later stop updating. It will be removed with `config_yaml`."
           },
           "config_revision": {
             "type": [
@@ -2582,6 +2587,42 @@
           "resolved_at",
           "created_by",
           "created_by_token"
+        ]
+      },
+      "PcConfigRevisionCreated": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "The number of the new revision."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "applied",
+              "rejected",
+              "superseded"
+            ],
+            "description": "Always `pending` when the revision is created. Read the revision from `GET /watchers/{watcherId}/config-revisions` to follow it."
+          },
+          "watcher_status": {
+            "type": "string",
+            "enum": [
+              "registered",
+              "watching",
+              "stopped",
+              "waiting",
+              "stale"
+            ],
+            "description": "The watcher's status, as `GET /watchers/{watcherId}` reports it. A `watching` or `waiting` watcher picks the change up within about a minute; any other one applies it when it next starts."
+          }
+        },
+        "required": [
+          "revision",
+          "status",
+          "watcher_status"
         ]
       },
       "ArchiveJobDetail": {
@@ -11465,6 +11506,201 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WatcherConfigRevision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watchers/{watcherId}/config-revisions/from-pc": {
+      "post": {
+        "operationId": "createWatcherConfigRevisionFromPc",
+        "summary": "Save a settings change made on the instrument PC",
+        "description": "Requires scope `watchers:report`. PAT only; browser sessions are rejected. Only the watcher's own token may call it. Watcher 1.5.0 and later call it for `init` and `config edit`. Stores the settings as a pending `pc` revision, which supersedes any older pending revision, and the watcher applies it like a change saved in Data Hub. Returns 409 when `base_revision` isn't the latest revision (`details.reason: stale_revision`), and 400 when the settings are invalid or equal the current ones (`No changes`).",
+        "tags": [
+          "Watchers"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "watcherId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "base_revision": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "exclusiveMinimum": 0,
+                    "description": "The latest revision number when the edit started, or null when the watcher has none. A stale value gets 409 with `details.reason: stale_revision`."
+                  },
+                  "settings": {
+                    "type": "object",
+                    "properties": {
+                      "watch_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "file_patterns": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "minItems": 1,
+                        "maxItems": 50
+                      },
+                      "run_detection": {
+                        "type": "object",
+                        "properties": {
+                          "pattern": {
+                            "type": "string"
+                          },
+                          "recursive": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "pattern",
+                          "recursive"
+                        ]
+                      },
+                      "upload_mode": {
+                        "type": "string",
+                        "enum": [
+                          "auto",
+                          "manual"
+                        ]
+                      },
+                      "stability_period_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300
+                      },
+                      "max_stability_wait_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 86400
+                      },
+                      "upload_parallelism": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 32
+                      }
+                    },
+                    "required": [
+                      "watch_directory",
+                      "file_patterns",
+                      "run_detection",
+                      "upload_mode",
+                      "stability_period_seconds",
+                      "max_stability_wait_seconds",
+                      "upload_parallelism"
+                    ]
+                  }
+                },
+                "required": [
+                  "base_revision",
+                  "settings"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PcConfigRevisionCreated"
                 }
               }
             }

@@ -41,6 +41,7 @@ import {
   currentRevisionStatusSql,
   pcEditAwaitingRestartSql,
 } from "@/lib/api/watcher-config/revisions";
+import { sameWatchPath } from "@/lib/api/watcher-config/settings";
 import {
   computeEffectiveStatus,
   type EffectiveStatus,
@@ -451,6 +452,55 @@ export async function revertPendingUploadRequests(
     executor
   );
   return reverted.map((row) => row.id);
+}
+
+/**
+ * After a watcher's watch folder moved, puts the instrument's requested
+ * uploads back to `detected` and records a `config_synced` event that says how
+ * many were cancelled. Each request carries a path under the old folder that
+ * no longer resolves, so the watcher would otherwise fail on each one. Does
+ * nothing when either folder is unknown or when they are the same folder typed
+ * differently (`D:\Exports` and `d:/exports/`). Returns the number cancelled.
+ *
+ * Watchers before 1.5.0 trigger this by pushing `config.yaml`
+ * (`PUT /watchers/:id/config`); later ones by reporting an applied revision,
+ * which passes its transaction as `executor`.
+ */
+export async function cancelUploadRequestsAfterFolderChange(
+  opts: {
+    watcherId: string;
+    instrumentId: string;
+    previousWatchDir: string | null;
+    nextWatchDir: string | null;
+  },
+  executor: DbExecutor = db
+): Promise<number> {
+  const { previousWatchDir, nextWatchDir } = opts;
+  if (
+    !(previousWatchDir && nextWatchDir) ||
+    sameWatchPath(previousWatchDir, nextWatchDir)
+  ) {
+    return 0;
+  }
+  const revertedIds = await revertPendingUploadRequests(
+    opts.instrumentId,
+    executor
+  );
+  if (revertedIds.length > 0) {
+    await executor.insert(watcherEvents).values({
+      watcherId: opts.watcherId,
+      eventType: "config_synced",
+      message: `Cancelled ${revertedIds.length} pending upload request(s) after watch directory changed`,
+      details: {
+        kind: "upload_requests_cancelled",
+        cancelled_count: revertedIds.length,
+        previous_watch_directory: previousWatchDir,
+        watch_directory: nextWatchDir,
+      },
+      timestamp: new Date(),
+    });
+  }
+  return revertedIds.length;
 }
 
 /**

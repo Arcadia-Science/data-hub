@@ -1,7 +1,16 @@
 import { and, desc, eq } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 import YAML from "yaml";
 import {
+  pcConfigRevisionCreated,
   watcherConfigPushResponse,
   watcherConfigRevision,
   watcherConfigRevisionsListResponse,
@@ -570,6 +579,408 @@ describe("Watcher config revisions", () => {
         body: { status: "applied" },
       });
       expect(res.status).toBe(403);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Changes sent from the instrument PC (watcher 1.5.0 and later)
+  // -------------------------------------------------------------------------
+
+  describe("POST /config-revisions/from-pc", () => {
+    async function saveFromPc(
+      settings: WatcherConfigSettings,
+      baseRevision: number | null,
+      auth: { token?: string; cookie?: string } = { token: watcherToken }
+    ) {
+      return await api(`${base()}/config-revisions/from-pc`, {
+        method: "POST",
+        token: auth.token,
+        headers: {
+          "X-Data-Hub-Watcher-Version": "1.5.0",
+          ...(auth.cookie ? { Cookie: auth.cookie } : {}),
+        },
+        body: { base_revision: baseRevision, settings },
+      });
+    }
+
+    it("stores a pending pc revision for the watcher's own token", async () => {
+      await pushConfig(BASE);
+      const res = await saveFromPc({ ...BASE, upload_mode: "manual" }, 1);
+      expect(res.status).toBe(201);
+      expect(pcConfigRevisionCreated.parse(await res.json())).toEqual({
+        revision: 2,
+        status: "pending",
+        watcher_status: "watching",
+      });
+
+      const rows = await revisions();
+      expect(rows[1]).toMatchObject({
+        revision: 2,
+        source: "pc",
+        status: "pending",
+        createdBy: null,
+        createdByToken: watcherTokenId,
+      });
+      expect((await watcherRow()).configRevision).toBe(2);
+
+      // The watcher fetches it like a change saved in Data Hub.
+      const latest = await api(`${base()}/config-revisions/latest`, {
+        token: watcherToken,
+      });
+      expect(watcherConfigRevision.parse(await latest.json())).toMatchObject({
+        revision: 2,
+        source: "pc",
+        status: "pending",
+        created_by_token: { name: "Lab PC token" },
+      });
+    });
+
+    it("says the watcher is stopped, so the PC knows not to wait for it", async () => {
+      await pushConfig(BASE);
+      await heartbeat({ status: "stopped" });
+      const res = await saveFromPc({ ...BASE, upload_mode: "manual" }, 1);
+      expect(res.status).toBe(201);
+      expect((await res.json()).watcher_status).toBe("stopped");
+    });
+
+    it("creates revision 1 with a null base when the watcher has none", async () => {
+      const res = await saveFromPc(BASE, null);
+      expect(res.status).toBe(201);
+      expect((await res.json()).revision).toBe(1);
+      expect((await revisions()).map((r) => [r.source, r.status])).toEqual([
+        ["pc", "pending"],
+      ]);
+    });
+
+    it("records the PC's settings as revision 1 even when they match YAML an older version pushed", async () => {
+      // Set the YAML without the push's revision bookkeeping, as for a
+      // watcher whose revisions were cleared.
+      await db()
+        .update(watchers)
+        .set({ configYaml: configYaml(BASE) })
+        .where(eq(watchers.id, watcherId));
+      const res = await saveFromPc(BASE, null);
+      expect(res.status).toBe(201);
+    });
+
+    it("refuses another watcher's token, a browser session, and a token without watchers:report", async () => {
+      await pushConfig(BASE);
+      const change = { ...BASE, upload_mode: "manual" as const };
+
+      const other = await saveFromPc(change, 1, { token: otherWatcherToken });
+      expect(other.status).toBe(403);
+
+      for (const cookie of [adminCookie, memberCookie]) {
+        const session = await saveFromPc(change, 1, { cookie });
+        expect(session.status).toBe(401);
+      }
+
+      const readOnly = await saveFromPc(change, 1, { token: readOnlyToken });
+      expect(readOnly.status).toBe(403);
+
+      // An admin token goes through the admin route, not this one.
+      const admin = await saveFromPc(change, 1, { token: adminScopeToken });
+      expect(admin.status).toBe(403);
+
+      expect(await revisions()).toHaveLength(1);
+    });
+
+    it("returns 404 for a deregistered watcher", async () => {
+      await pushConfig(BASE);
+      await db()
+        .update(watchers)
+        .set({ deletedAt: new Date() })
+        .where(eq(watchers.id, watcherId));
+      const res = await saveFromPc({ ...BASE, upload_mode: "manual" }, 1);
+      expect(res.status).toBe(404);
+    });
+
+    it("refuses a stale base revision with 409", async () => {
+      await pushConfig(BASE);
+      expect(
+        (await saveFromWeb({ ...BASE, upload_mode: "manual" }, 1)).status
+      ).toBe(201);
+      const res = await saveFromPc({ ...BASE, upload_parallelism: 8 }, 1);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({
+        error: {
+          code: "CONFLICT",
+          details: { reason: "stale_revision", latest_revision: 2 },
+        },
+      });
+      expect(await revisions()).toHaveLength(2);
+    });
+
+    it("refuses settings equal to the current ones, and invalid settings", async () => {
+      await pushConfig(BASE);
+      const same = await saveFromPc(BASE, 1);
+      expect(same.status).toBe(400);
+      expect((await same.json()).error.message).toBe("No changes");
+
+      const invalid = await saveFromPc(
+        { ...BASE, watch_directory: "relative/folder" },
+        1
+      );
+      expect(invalid.status).toBe(400);
+      expect((await invalid.json()).error.code).toBe("VALIDATION_ERROR");
+      expect(await revisions()).toHaveLength(1);
+    });
+
+    it("supersedes a pending change from Data Hub", async () => {
+      await pushConfig(BASE);
+      await saveFromWeb({ ...BASE, upload_mode: "manual" }, 1);
+      const res = await saveFromPc({ ...BASE, upload_parallelism: 2 }, 2);
+      expect(res.status).toBe(201);
+      const rows = await revisions();
+      expect(rows.map((r) => [r.revision, r.source, r.status])).toEqual([
+        [1, "pc", "applied"],
+        [2, "web", "superseded"],
+        [3, "pc", "pending"],
+      ]);
+      expect(rows[1].statusReason).toBe(
+        "Replaced by revision 3 before the watcher applied it"
+      );
+    });
+
+    it("is applied when the watcher reports it", async () => {
+      await pushConfig(BASE);
+      await saveFromPc({ ...BASE, upload_mode: "manual" }, 1);
+      await reportResult(2, { status: "applied" });
+      const rows = await revisions();
+      expect(rows[1]).toMatchObject({ source: "pc", status: "applied" });
+      expect((await watcherRow()).appliedConfigRevision).toBe(2);
+      // A PC change the watcher applied while running needs no restart.
+      const state = await getWatcherConfigState(await watcherRow());
+      expect(state.restartPending).toBeNull();
+    });
+
+    it("is superseded by a later admin save", async () => {
+      await pushConfig(BASE);
+      await saveFromPc({ ...BASE, upload_mode: "manual" }, 1);
+      expect(
+        (await saveFromWeb({ ...BASE, upload_parallelism: 2 }, 2)).status
+      ).toBe(201);
+      const rows = await revisions();
+      expect(rows.map((r) => [r.revision, r.source, r.status])).toEqual([
+        [1, "pc", "applied"],
+        [2, "pc", "superseded"],
+        [3, "web", "pending"],
+      ]);
+      // The watcher can no longer apply the replaced change.
+      const late = await api(`${base()}/config-revisions/2/result`, {
+        method: "POST",
+        token: watcherToken,
+        body: { status: "applied" },
+      });
+      expect(late.status).toBe(409);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // What instrument views show
+  // -------------------------------------------------------------------------
+
+  describe("the instrument's watcher settings", () => {
+    async function instrumentWatcher() {
+      const res = await api(`/api/v1/instruments/${INSTRUMENT_ID}`, {
+        token: watcherToken,
+      });
+      expect(res.status).toBe(200);
+      return (await res.json()).watcher as {
+        watch_directory: string | null;
+        upload_mode: string;
+        config_state: string;
+      };
+    }
+
+    it("keeps the folder the watcher runs until it applies a pending change", async () => {
+      await pushConfig(BASE);
+      const moved = {
+        ...BASE,
+        watch_directory: "/data/elsewhere",
+        upload_mode: "manual" as const,
+      };
+      expect((await saveFromWeb(moved, 1)).status).toBe(201);
+      expect(await instrumentWatcher()).toMatchObject({
+        watch_directory: "/data/plate",
+        upload_mode: "auto",
+        config_state: "pending",
+      });
+
+      await reportResult(2, { status: "applied" });
+      expect(await instrumentWatcher()).toMatchObject({
+        watch_directory: "/data/elsewhere",
+        upload_mode: "manual",
+        config_state: "applied",
+      });
+    });
+
+    it("shows a pending revision when none was applied, as after init on 1.5.0", async () => {
+      const res = await api(`${base()}/config-revisions/from-pc`, {
+        method: "POST",
+        token: watcherToken,
+        headers: { "X-Data-Hub-Watcher-Version": "1.5.0" },
+        body: { base_revision: null, settings: BASE },
+      });
+      expect(res.status).toBe(201);
+      expect((await instrumentWatcher()).watch_directory).toBe("/data/plate");
+    });
+
+    it("reads the pushed YAML when there is no revision", async () => {
+      await db()
+        .update(watchers)
+        .set({ configYaml: configYaml({ ...BASE, watch_directory: "/yaml" }) })
+        .where(eq(watchers.id, watcherId));
+      expect((await instrumentWatcher()).watch_directory).toBe("/yaml");
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Folder changes reported through the result route
+  // -------------------------------------------------------------------------
+
+  describe("a folder change applied by a revision", () => {
+    let runUuid: string;
+
+    beforeEach(async () => {
+      await pushConfig(BASE);
+      const [run] = await db()
+        .insert(instrumentRuns)
+        .values({ instrumentId: INSTRUMENT_ID, runId: "result-folder-run" })
+        .returning({ id: instrumentRuns.id });
+      runUuid = run.id;
+      await db().insert(files).values({
+        instrumentRunId: runUuid,
+        filename: "a.csv",
+        relativePath: "a.csv",
+        status: "upload_requested",
+        uploadRequestedAt: new Date(),
+      });
+    });
+
+    afterEach(async () => {
+      await db().delete(files).where(eq(files.instrumentRunId, runUuid));
+      await db().delete(instrumentRuns).where(eq(instrumentRuns.id, runUuid));
+    });
+
+    async function reportApplied(revision: number, version?: string) {
+      const res = await api(`${base()}/config-revisions/${revision}/result`, {
+        method: "POST",
+        token: watcherToken,
+        headers: version ? { "X-Data-Hub-Watcher-Version": version } : {},
+        body: { status: "applied" },
+      });
+      expect(res.status).toBe(200);
+    }
+
+    async function fileStatus() {
+      const [file] = await db()
+        .select({ status: files.status })
+        .from(files)
+        .where(eq(files.instrumentRunId, runUuid));
+      return file.status;
+    }
+
+    async function cancelledEvents() {
+      const rows = await db()
+        .select()
+        .from(watcherEvents)
+        .where(eq(watcherEvents.watcherId, watcherId));
+      return rows.filter(
+        (row) =>
+          (row.details as { kind?: string } | null)?.kind ===
+          "upload_requests_cancelled"
+      );
+    }
+
+    it("cancels requested uploads when a 1.5.0 watcher applies a new folder", async () => {
+      await saveFromWeb({ ...BASE, watch_directory: "/data/elsewhere" }, 1);
+      await reportApplied(2, "1.5.0");
+      expect(await fileStatus()).toBe("detected");
+      const [event] = await cancelledEvents();
+      expect(event).toMatchObject({
+        eventType: "config_synced",
+        details: {
+          cancelled_count: 1,
+          previous_watch_directory: "/data/plate",
+          watch_directory: "/data/elsewhere",
+        },
+      });
+
+      // Reporting the same result again cancels nothing more.
+      await reportApplied(2, "1.5.0");
+      expect(await cancelledEvents()).toHaveLength(1);
+    });
+
+    it("leaves them to the config push for an older watcher, or one that sends no version", async () => {
+      await saveFromWeb({ ...BASE, watch_directory: "/data/elsewhere" }, 1);
+      await reportApplied(2, "1.4.8");
+      expect(await fileStatus()).toBe("upload_requested");
+
+      await saveFromWeb({ ...BASE, watch_directory: "/data/third" }, 2);
+      await reportApplied(3);
+      expect(await fileStatus()).toBe("upload_requested");
+      expect(await cancelledEvents()).toHaveLength(0);
+    });
+
+    it("cancels them once for an older watcher, from the push after its result", async () => {
+      const moved = { ...BASE, watch_directory: "/data/elsewhere" };
+      await saveFromWeb(moved, 1);
+      await reportApplied(2, "1.4.8");
+      await pushConfig(moved, { based_on_revision: 2 });
+      expect(await fileStatus()).toBe("detected");
+      expect(await cancelledEvents()).toHaveLength(1);
+    });
+
+    it("compares with the pushed YAML's folder when no revision was applied yet", async () => {
+      // As for a watcher whose pushed YAML Data Hub couldn't read: it runs
+      // the settings in that file, and no revision records them.
+      await db()
+        .delete(watcherConfigRevisions)
+        .where(eq(watcherConfigRevisions.watcherId, watcherId));
+      await db()
+        .update(watchers)
+        .set({ configRevision: null, appliedConfigRevision: null })
+        .where(eq(watchers.id, watcherId));
+      const saved = await saveFromWeb(
+        { ...BASE, watch_directory: "/data/elsewhere" },
+        null
+      );
+      expect(saved.status).toBe(201);
+      await reportApplied(1, "1.5.0");
+      expect(await fileStatus()).toBe("detected");
+      const [event] = await cancelledEvents();
+      expect(event.details).toMatchObject({
+        previous_watch_directory: "/data/plate",
+        watch_directory: "/data/elsewhere",
+      });
+    });
+
+    it("keeps them when the folder is the same one typed differently, or didn't change", async () => {
+      const retyped = {
+        ...BASE,
+        watch_directory: "/data/plate/",
+        upload_mode: "manual" as const,
+      };
+      expect((await saveFromWeb(retyped, 1)).status).toBe(201);
+      await reportApplied(2, "1.5.0");
+      expect(
+        (await saveFromWeb({ ...retyped, upload_parallelism: 2 }, 2)).status
+      ).toBe(201);
+      await reportApplied(3, "1.5.0");
+      expect(await fileStatus()).toBe("upload_requested");
+    });
+
+    it("cancels nothing when the watcher rejects the new folder", async () => {
+      await saveFromWeb({ ...BASE, watch_directory: "/data/missing" }, 1);
+      const res = await api(`${base()}/config-revisions/2/result`, {
+        method: "POST",
+        token: watcherToken,
+        headers: { "X-Data-Hub-Watcher-Version": "1.5.0" },
+        body: { status: "rejected", reason: "folder not found" },
+      });
+      expect(res.status).toBe(200);
+      expect(await fileStatus()).toBe("upload_requested");
     });
   });
 

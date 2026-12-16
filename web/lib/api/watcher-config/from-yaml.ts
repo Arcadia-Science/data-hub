@@ -98,6 +98,37 @@ export interface InstrumentConfigFields {
   watchDirectory: string | null;
 }
 
+// The fields of an `instrument` section, or of stored revision settings,
+// which use the same key names. Anything missing or oddly shaped is left at
+// its empty value.
+function fieldsFromInstrument(instrument: unknown): InstrumentConfigFields {
+  const fields: InstrumentConfigFields = {
+    watchDirectory: null,
+    filePatterns: [],
+    runDetection: null,
+    uploadMode: WATCHER_DEFAULTS.upload_mode,
+  };
+  if (!isRecord(instrument)) {
+    return fields;
+  }
+  const dir = instrument.watch_directory;
+  if (typeof dir === "string") {
+    fields.watchDirectory = dir;
+  }
+  const patterns = instrument.file_patterns;
+  if (Array.isArray(patterns)) {
+    fields.filePatterns = patterns.map(String);
+  }
+  const detection = instrument.run_detection;
+  if (isRecord(detection) && typeof detection.pattern === "string") {
+    fields.runDetection = { pattern: detection.pattern };
+  }
+  if (instrument.upload_mode === "manual") {
+    fields.uploadMode = "manual";
+  }
+  return fields;
+}
+
 /**
  * The folder, file patterns, run detection and upload mode in a watcher's
  * `config.yaml`, for showing an instrument's state. Unlike `readSettingsFromYaml`
@@ -109,40 +140,61 @@ export interface InstrumentConfigFields {
 export function readInstrumentConfigFields(
   configYaml: string | null
 ): InstrumentConfigFields {
-  const fields: InstrumentConfigFields = {
-    watchDirectory: null,
-    filePatterns: [],
-    runDetection: null,
-    uploadMode: WATCHER_DEFAULTS.upload_mode,
-  };
   if (!configYaml) {
-    return fields;
+    return fieldsFromInstrument(null);
   }
   let doc: unknown;
   try {
     doc = YAML.parse(configYaml);
   } catch {
-    return fields;
+    return fieldsFromInstrument(null);
   }
-  const instrument = (
-    doc as { instrument?: Record<string, unknown> | null } | null | undefined
-  )?.instrument;
-  const dir = instrument?.watch_directory;
-  if (typeof dir === "string") {
-    fields.watchDirectory = dir;
-  }
-  const patterns = instrument?.file_patterns;
-  if (Array.isArray(patterns)) {
-    fields.filePatterns = patterns.map(String);
-  }
-  const detection = instrument?.run_detection;
-  if (isRecord(detection) && typeof detection.pattern === "string") {
-    fields.runDetection = { pattern: detection.pattern };
-  }
-  if (instrument?.upload_mode === "manual") {
-    fields.uploadMode = "manual";
-  }
-  return fields;
+  return fieldsFromInstrument(isRecord(doc) ? doc.instrument : null);
+}
+
+/**
+ * The same fields from a config revision's stored settings. Only without a
+ * revision does it fall back to the `config.yaml` the watcher pushed: watcher
+ * 1.5.0 and later stop pushing, so that copy goes stale. The caller picks the
+ * revision: `runningConfigFields` for what the watcher runs, and the review
+ * of a pending instrument the intended one (`intendedRevisionSettingsSql`),
+ * for what the watcher will start with.
+ */
+export function watcherConfigFields(
+  revisionSettings: unknown,
+  configYaml: string | null
+): InstrumentConfigFields {
+  return revisionSettings
+    ? fieldsFromInstrument(revisionSettings)
+    : readInstrumentConfigFields(configYaml);
+}
+
+/**
+ * The stored settings of a watcher's newest applied revision and of its
+ * pending one, each null when there is none. `runningRevisionSettingsSql`
+ * reads both.
+ */
+export interface RunningRevisionSettings {
+  applied: unknown;
+  pending: unknown;
+}
+
+/**
+ * The fields of the settings the watcher runs, for showing an instrument:
+ * its newest applied revision's, else its pending revision's, else the
+ * `config.yaml` it pushed. A change waiting for the watcher doesn't show
+ * until the watcher applies it (the settings state says it's pending). The
+ * pending revision counts only when none was applied, because a watcher set
+ * up with `init` on 1.5.0 has revision 1 pending until its first start.
+ */
+export function runningConfigFields(
+  revisionSettings: RunningRevisionSettings | null,
+  configYaml: string | null
+): InstrumentConfigFields {
+  return watcherConfigFields(
+    revisionSettings?.applied ?? revisionSettings?.pending ?? null,
+    configYaml
+  );
 }
 
 /**

@@ -55,14 +55,20 @@ export function rejectionReasonText(reason: string | null): string {
 }
 
 /**
- * Who saved a pending change, for "{who} saved a change {time}": "You" when the
- * viewer did, else the person's or token's name. "Someone" when no one was
- * recorded.
+ * Who saved a pending change, for "{who} saved a change {time}". A change sent
+ * from the instrument PC (watcher 1.5.0 and later) is "Someone at the
+ * instrument PC": it carries the watcher's token, whose name says nothing
+ * about who sat at the PC. Otherwise "You" when the viewer saved it, else the
+ * person's or token's name, and "Someone" when no one was recorded.
  */
 export function pendingChangeAuthor(
-  savedBy: Actor | null,
+  revision: { source: "web" | "pc"; createdBy: Actor | null },
   viewerUserId: string
 ): string {
+  if (revision.source === "pc") {
+    return "Someone at the instrument PC";
+  }
+  const savedBy = revision.createdBy;
   if (!savedBy) {
     return "Someone";
   }

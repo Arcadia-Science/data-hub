@@ -1,8 +1,11 @@
 // Server-stored watcher config revisions. An admin's change becomes a
 // `pending` revision; the watcher sees the new number in its heartbeat reply,
-// fetches the revision, and reports `applied` or `rejected`. Edits made on
-// the instrument PC arrive through `PUT /watchers/:id/config` and are
-// recorded as `pc` revisions, so every change lands in one history.
+// fetches the revision, and reports `applied` or `rejected`. Watcher 1.5.0 and
+// later send edits made on the instrument PC as `pending` `pc` revisions
+// (`POST …/config-revisions/from-pc`), applied the same way. Older watchers
+// push `config.yaml` through `PUT /watchers/:id/config`, recorded as `pc`
+// revisions by `recordWatcherConfigPush`. Every status change is checked
+// against the table in `revision-transitions.ts`.
 
 import {
   and,
@@ -34,19 +37,33 @@ import {
   watcherEvents,
   watchers,
 } from "@/lib/db/schema";
-import { parseSettingsFromYaml, readSettingsFromYaml } from "./from-yaml";
+import {
+  extractWatchDirectory,
+  parseSettingsFromYaml,
+  type RunningRevisionSettings,
+  readSettingsFromYaml,
+} from "./from-yaml";
 import { type PreviewFile, previewSettings } from "./preview";
 import {
+  assertRevisionTransition,
+  isRevisionTransitionAllowed,
+  NEW_REVISION_SOURCE,
+  type NewRevisionEvent,
+  type RevisionEvent,
+  type RevisionSource,
+  type RevisionStatus,
+  revisionStatusesMovableTo,
+} from "./revision-transitions";
+import {
   canonicalSettings,
+  sameWatchPath,
   settingsEqual,
   settingsFromStored,
   type WatcherConfigSettings,
 } from "./settings";
 
-export type ConfigRevisionSource =
-  (typeof watcherConfigRevisions.$inferSelect)["source"];
-export type ConfigRevisionStatus =
-  (typeof watcherConfigRevisions.$inferSelect)["status"];
+export type ConfigRevisionSource = RevisionSource;
+export type ConfigRevisionStatus = RevisionStatus;
 
 export interface ConfigRevision {
   createdAt: Date;
@@ -101,6 +118,19 @@ export function watcherSupportsRemoteConfig(
   watcherVersion: string | null
 ): boolean {
   return isAtLeast(watcherVersion, REMOTE_CONFIG_MIN_VERSION);
+}
+
+/**
+ * Whether the watcher keeps its settings only in config revisions (1.5.0 and
+ * later). Such a watcher no longer pushes `config.yaml`, so the copy Data Hub
+ * stored is whatever an older version last pushed. Read from the stored
+ * `watchers.watcher_version`, which changes at the first heartbeat after an
+ * upgrade.
+ */
+export function watcherKeepsSettingsOnServer(
+  watcherVersion: string | null
+): boolean {
+  return isAtLeast(watcherVersion, WATCHER_FEATURES.settingsFromServer);
 }
 
 // ---------------------------------------------------------------------------
@@ -358,24 +388,27 @@ async function lockWatcher(tx: DbExecutor, watcherId: string) {
   return row ?? null;
 }
 
+// Creates a revision. The event decides its source, and the table in
+// `revision-transitions.ts` decides which statuses it may start in.
 async function insertRevision(
   tx: DbExecutor,
   values: {
     watcherId: string;
     revision: number;
-    source: ConfigRevisionSource;
+    event: NewRevisionEvent;
     status: ConfigRevisionStatus;
     statusReason?: string | null;
     settings: WatcherConfigSettings;
     actor: ActorRef | null;
   }
 ) {
+  assertRevisionTransition(null, values.event, values.status);
   const { userId, tokenId } = actorColumns(values.actor);
   const resolved = values.status !== "pending";
   await tx.insert(watcherConfigRevisions).values({
     watcherId: values.watcherId,
     revision: values.revision,
-    source: values.source,
+    source: NEW_REVISION_SOURCE[values.event],
     status: values.status,
     statusReason: values.statusReason ?? null,
     settings: canonicalSettings(values.settings),
@@ -383,6 +416,28 @@ async function insertRevision(
     createdByToken: tokenId,
     resolvedAt: resolved ? new Date() : null,
   });
+}
+
+// Marks every revision still waiting for the watcher as superseded, because a
+// newer one replaces it. At most one is pending at a time.
+async function supersedePendingRevisions(
+  tx: DbExecutor,
+  watcherId: string,
+  event: Extract<RevisionEvent, "newer_revision" | "legacy_push">,
+  reason: string
+) {
+  await tx
+    .update(watcherConfigRevisions)
+    .set({ status: "superseded", statusReason: reason, resolvedAt: new Date() })
+    .where(
+      and(
+        eq(watcherConfigRevisions.watcherId, watcherId),
+        inArray(
+          watcherConfigRevisions.status,
+          revisionStatusesMovableTo(event, "superseded")
+        )
+      )
+    );
 }
 
 // The event the watcher's log shows when it applied a revision, whether the
@@ -402,34 +457,46 @@ async function insertAppliedEvent(
   });
 }
 
-async function resolveRevision(
+// Moves one revision from `from` to `to`. The update matches `from` too, so a
+// revision another request already moved is left alone.
+async function moveRevision(
   tx: DbExecutor,
   watcherId: string,
   revision: number,
-  status: Exclude<ConfigRevisionStatus, "pending">,
-  reason: string | null
+  move: {
+    from: ConfigRevisionStatus;
+    event: RevisionEvent;
+    to: Exclude<ConfigRevisionStatus, "pending">;
+    reason: string | null;
+  }
 ) {
+  assertRevisionTransition(move.from, move.event, move.to);
   await tx
     .update(watcherConfigRevisions)
-    .set({ status, statusReason: reason, resolvedAt: new Date() })
+    .set({ status: move.to, statusReason: move.reason, resolvedAt: new Date() })
     .where(
       and(
         eq(watcherConfigRevisions.watcherId, watcherId),
-        eq(watcherConfigRevisions.revision, revision)
+        eq(watcherConfigRevisions.revision, revision),
+        eq(watcherConfigRevisions.status, move.from)
       )
     );
 }
 
 /**
- * Stores an admin's change as a new pending `web` revision.
- * `baseRevision` must be the latest revision number (or null when there is
- * none), so two admins editing at once can't overwrite each other unseen.
+ * Stores a change as a new pending revision, from an admin (`web_save`) or
+ * from the instrument PC (`pc_save`). `baseRevision` must be the latest
+ * revision number, or null when there is none, so two people editing at once
+ * can't overwrite each other unseen. A change equal to the current settings
+ * is refused (see `noChangesBaseline`). Any older pending revision is
+ * superseded, so only the newest change reaches the watcher.
  */
-export async function createWebConfigRevision(opts: {
+async function createPendingConfigRevision(opts: {
   watcherId: string;
   baseRevision: number | null;
   settings: WatcherConfigSettings;
   actor: ActorRef;
+  event: Extract<NewRevisionEvent, "web_save" | "pc_save">;
 }): Promise<CreateRevisionResult> {
   return await db.transaction(async (tx) => {
     const watcher = await lockWatcher(tx, opts.watcherId);
@@ -442,7 +509,11 @@ export async function createWebConfigRevision(opts: {
       } satisfies Failure;
     }
 
-    if (!watcherSupportsRemoteConfig(watcher.watcherVersion)) {
+    // A change from the PC comes from the watcher itself, which may not have
+    // sent a heartbeat since it was installed or updated, so the stored
+    // version doesn't say whether it can apply the change.
+    const fromPc = opts.event === "pc_save";
+    if (!(fromPc || watcherSupportsRemoteConfig(watcher.watcherVersion))) {
       return {
         ok: false,
         status: 409,
@@ -463,8 +534,9 @@ export async function createWebConfigRevision(opts: {
         ok: false,
         status: 409,
         code: CONFLICT,
-        message:
-          "The config was changed by someone else. Reload to see the latest version.",
+        message: fromPc
+          ? "Someone changed the settings after this edit started. Start again from the latest settings."
+          : "The config was changed by someone else. Reload to see the latest version.",
         details: { reason: "stale_revision", latest_revision: latestNumber },
       } satisfies Failure;
     }
@@ -475,10 +547,13 @@ export async function createWebConfigRevision(opts: {
     const intended = latest
       ? await getIntendedConfigRevision(opts.watcherId, tx)
       : null;
+    // A change from the PC isn't compared with the pushed YAML: when there
+    // is no revision yet, the watcher is sending the settings Data Hub should
+    // record, even if they match what an older version once pushed.
     const baseline = noChangesBaseline(
       current,
       intended,
-      parseSettingsFromYaml(watcher.configYaml)
+      fromPc ? null : parseSettingsFromYaml(watcher.configYaml)
     );
     if (baseline && settingsEqual(baseline, opts.settings)) {
       return {
@@ -491,25 +566,16 @@ export async function createWebConfigRevision(opts: {
 
     const next = (latestNumber ?? 0) + 1;
 
-    // Only the newest change should reach the watcher.
-    await tx
-      .update(watcherConfigRevisions)
-      .set({
-        status: "superseded",
-        statusReason: `Replaced by revision ${next} before the watcher applied it`,
-        resolvedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(watcherConfigRevisions.watcherId, opts.watcherId),
-          eq(watcherConfigRevisions.status, "pending")
-        )
-      );
-
+    await supersedePendingRevisions(
+      tx,
+      opts.watcherId,
+      "newer_revision",
+      `Replaced by revision ${next} before the watcher applied it`
+    );
     await insertRevision(tx, {
       watcherId: opts.watcherId,
       revision: next,
-      source: "web",
+      event: opts.event,
       status: "pending",
       settings: opts.settings,
       actor: opts.actor,
@@ -523,6 +589,30 @@ export async function createWebConfigRevision(opts: {
     // biome-ignore lint/style/noNonNullAssertion: inserted in this transaction
     return { ok: true, revision: created! };
   });
+}
+
+/** Stores an admin's change as a new pending `web` revision. */
+export async function createWebConfigRevision(opts: {
+  watcherId: string;
+  baseRevision: number | null;
+  settings: WatcherConfigSettings;
+  actor: ActorRef;
+}): Promise<CreateRevisionResult> {
+  return await createPendingConfigRevision({ ...opts, event: "web_save" });
+}
+
+/**
+ * Stores a change made on the instrument PC as a new pending `pc` revision.
+ * `actor` is the watcher's own token. The watcher applies it like a change
+ * from Data Hub.
+ */
+export async function createPcConfigRevision(opts: {
+  watcherId: string;
+  baseRevision: number | null;
+  settings: WatcherConfigSettings;
+  actor: ActorRef;
+}): Promise<CreateRevisionResult> {
+  return await createPendingConfigRevision({ ...opts, event: "pc_save" });
 }
 
 /**
@@ -561,23 +651,16 @@ export async function recordWatcherConfigPush(opts: {
 
     // A PC edit that the watcher runs replaces any change still waiting.
     const insertAppliedPcRevision = async () => {
-      await tx
-        .update(watcherConfigRevisions)
-        .set({
-          status: "superseded",
-          statusReason: `Replaced by a newer edit on the instrument PC (revision ${next})`,
-          resolvedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(watcherConfigRevisions.watcherId, opts.watcherId),
-            eq(watcherConfigRevisions.status, "pending")
-          )
-        );
+      await supersedePendingRevisions(
+        tx,
+        opts.watcherId,
+        "legacy_push",
+        `Replaced by a newer edit on the instrument PC (revision ${next})`
+      );
       await insertRevision(tx, {
         watcherId: opts.watcherId,
         revision: next,
-        source: "pc",
+        event: "legacy_push",
         status: "applied",
         settings: pushed,
         actor: opts.tokenActor,
@@ -591,13 +674,12 @@ export async function recordWatcherConfigPush(opts: {
       // The watcher already runs this revision. If its result call was
       // lost, the push is the proof that it applied it.
       if (intended.status === "pending" && basedOn >= intended.revision) {
-        await resolveRevision(
-          tx,
-          opts.watcherId,
-          intended.revision,
-          "applied",
-          null
-        );
+        await moveRevision(tx, opts.watcherId, intended.revision, {
+          from: "pending",
+          event: "legacy_push",
+          to: "applied",
+          reason: null,
+        });
         await insertAppliedEvent(
           tx,
           opts.watcherId,
@@ -639,7 +721,7 @@ export async function recordWatcherConfigPush(opts: {
         await insertRevision(tx, {
           watcherId: opts.watcherId,
           revision: next,
-          source: "pc",
+          event: "legacy_push",
           status: "superseded",
           statusReason: `Edited on the instrument PC while offline. The newer change from Data Hub (revision ${intended.revision}) wins.`,
           settings: pushed,
@@ -650,13 +732,12 @@ export async function recordWatcherConfigPush(opts: {
       // A pending revision the watcher has already moved past was applied
       // before this edit, even if its result call never arrived.
       if (intended.status === "pending") {
-        await resolveRevision(
-          tx,
-          opts.watcherId,
-          intended.revision,
-          "applied",
-          null
-        );
+        await moveRevision(tx, opts.watcherId, intended.revision, {
+          from: "pending",
+          event: "legacy_push",
+          to: "applied",
+          reason: null,
+        });
         await insertAppliedEvent(
           tx,
           opts.watcherId,
@@ -708,24 +789,40 @@ async function hasRecordedPcEdit(
   );
 }
 
+/** A move of the watch folder, from the one the watcher ran to the new one. */
+export interface WatchFolderChange {
+  next: string;
+  previous: string;
+}
+
 export type RevisionResultOutcome =
   | { ok: true; revision: ConfigRevision }
   | Failure;
 
 /**
- * Records the watcher's verdict on a revision. A status only moves from
- * `pending`; repeating the same status is a no-op.
+ * Records the watcher's verdict on a revision. Only a `pending` revision
+ * moves; repeating the result it already has changes nothing, and any other
+ * move is refused with 409 (see `revision-transitions.ts`).
  */
 export async function recordConfigRevisionResult(opts: {
   watcherId: string;
   revision: number;
   status: "applied" | "rejected";
   reason: string | null;
+  /**
+   * Called in the same transaction when this report moves the revision to
+   * `applied` and its folder isn't the one the watcher ran until now. That
+   * folder is the newest applied revision's, else the one in the
+   * `config.yaml` the watcher pushed. The same folder typed differently
+   * isn't a change. If the call throws, nothing is recorded, so the
+   * watcher's retry runs it again.
+   */
+  onFolderChange?: (change: WatchFolderChange, tx: DbExecutor) => Promise<void>;
 }): Promise<RevisionResultOutcome> {
   return await db.transaction(async (tx) => {
-    await lockWatcher(tx, opts.watcherId);
+    const watcher = await lockWatcher(tx, opts.watcherId);
     const current = await getConfigRevision(opts.watcherId, opts.revision, tx);
-    if (!current) {
+    if (!(watcher && current)) {
       return {
         ok: false,
         status: 404,
@@ -733,10 +830,9 @@ export async function recordConfigRevisionResult(opts: {
         message: `Config revision ${opts.revision} not found`,
       } satisfies Failure;
     }
-    if (current.status === opts.status) {
-      return { ok: true, revision: current };
-    }
-    if (current.status !== "pending") {
+    const event: RevisionEvent =
+      opts.status === "applied" ? "watcher_applied" : "watcher_rejected";
+    if (!isRevisionTransitionAllowed(current.status, event, opts.status)) {
       return {
         ok: false,
         status: 409,
@@ -745,23 +841,26 @@ export async function recordConfigRevisionResult(opts: {
         details: { status: current.status },
       } satisfies Failure;
     }
+    if (current.status === opts.status) {
+      // A retried report. Nothing changes.
+      return { ok: true, revision: current };
+    }
+
+    // Read before the move, so it's the folder the watcher ran until now.
+    const previousFolder =
+      opts.status === "applied" && opts.onFolderChange
+        ? ((await getNewestAppliedRevision(opts.watcherId, tx))?.settings
+            .watch_directory ?? extractWatchDirectory(watcher.configYaml))
+        : null;
 
     const reason = opts.reason?.trim() ? opts.reason.trim() : null;
     const now = new Date();
-    await tx
-      .update(watcherConfigRevisions)
-      .set({
-        status: opts.status,
-        statusReason: opts.status === "rejected" ? reason : null,
-        resolvedAt: now,
-      })
-      .where(
-        and(
-          eq(watcherConfigRevisions.watcherId, opts.watcherId),
-          eq(watcherConfigRevisions.revision, opts.revision),
-          eq(watcherConfigRevisions.status, "pending")
-        )
-      );
+    await moveRevision(tx, opts.watcherId, opts.revision, {
+      from: current.status,
+      event,
+      to: opts.status,
+      reason: opts.status === "rejected" ? reason : null,
+    });
 
     if (opts.status === "applied") {
       await tx
@@ -785,6 +884,18 @@ export async function recordConfigRevisionResult(opts: {
         },
         timestamp: now,
       });
+    }
+
+    const nextFolder = current.settings.watch_directory;
+    if (
+      opts.onFolderChange &&
+      previousFolder &&
+      !sameWatchPath(previousFolder, nextFolder)
+    ) {
+      await opts.onFolderChange(
+        { previous: previousFolder, next: nextFolder },
+        tx
+      );
     }
 
     const updated = await getConfigRevision(opts.watcherId, opts.revision, tx);
@@ -879,6 +990,49 @@ export const pcEditAwaitingRestartSql = sql<boolean>`coalesce((
   limit 1
 ), false)`;
 
+// The settings of the watcher's intended revision (see
+// `getIntendedConfigRevision`): the newest pending or applied one. Null when
+// it has none, for example a watcher that only ever pushed YAML Data Hub
+// couldn't read. Stored JSON; read it with `settingsFromStored`. For what the
+// watcher runs now, use `runningRevisionSettingsSql`.
+export const intendedRevisionSettingsSql = sql<unknown>`(
+  select ${watcherConfigRevisions.settings}
+  from ${watcherConfigRevisions}
+  where ${watcherConfigRevisions.watcherId} = ${watchersColumn(watchers.id)}
+    and ${watcherConfigRevisions.status} in ('pending', 'applied')
+  order by ${watcherConfigRevisions.revision} desc
+  limit 1
+)`;
+
+// The stored settings of the watcher's newest applied revision and of its
+// pending one, as one object. `runningConfigFields` picks what the watcher
+// runs from them.
+const newestSettingsWithStatus = (status: "applied" | "pending") => sql`(
+  select ${watcherConfigRevisions.settings}
+  from ${watcherConfigRevisions}
+  where ${watcherConfigRevisions.watcherId} = ${watchersColumn(watchers.id)}
+    and ${watcherConfigRevisions.status} = ${sql.raw(`'${status}'`)}
+  order by ${watcherConfigRevisions.revision} desc
+  limit 1
+)`;
+export const runningRevisionSettingsSql = sql<RunningRevisionSettings>`jsonb_build_object(
+  'applied', ${newestSettingsWithStatus("applied")},
+  'pending', ${newestSettingsWithStatus("pending")}
+)`;
+
+/** `runningRevisionSettingsSql` for one watcher, deregistered or not. */
+export async function getRunningRevisionSettings(
+  watcherId: string,
+  executor: DbExecutor = db
+): Promise<RunningRevisionSettings> {
+  const [row] = await executor
+    .select({ settings: runningRevisionSettingsSql })
+    .from(watchers)
+    .where(eq(watchers.id, watcherId))
+    .limit(1);
+  return row?.settings ?? { applied: null, pending: null };
+}
+
 export interface WatcherConfigState {
   /** The revision the watcher reports running, from its heartbeat. */
   appliedConfigRevision: number | null;
@@ -913,6 +1067,12 @@ export interface WatcherConfigState {
    * Restore do too. Null after a rejection, when any save is allowed.
    */
   savedSettings: WatcherConfigSettings | null;
+  /**
+   * True for watcher 1.5.0 and later, which keep their settings only in
+   * revisions and no longer push `config.yaml` (see
+   * `watcherKeepsSettingsOnServer`). The Settings tab then hides the raw YAML.
+   */
+  settingsOnServer: boolean;
   watcherVersion: string | null;
 }
 
@@ -922,7 +1082,9 @@ export interface WatcherConfigState {
  * CLI pushed it, so it's the newest applied revision. But the watcher reads
  * the file only at startup, so it keeps reporting an older revision until
  * it restarts. Null while a newer change is pending (applying that replaces
- * the edit) or when the watcher hasn't reported a revision.
+ * the edit) or when the watcher hasn't reported a revision. Only watchers
+ * before 1.5.0 get here: later ones send PC edits as pending revisions and
+ * apply them while running.
  */
 export function pickRestartPending(
   intended: ConfigRevision | null,
@@ -980,6 +1142,7 @@ export async function getWatcherConfigState(
   return {
     watcherVersion: watcher.watcherVersion,
     editable: watcherSupportsRemoteConfig(watcher.watcherVersion),
+    settingsOnServer: watcherKeepsSettingsOnServer(watcher.watcherVersion),
     configRevision: watcher.configRevision,
     appliedConfigRevision: applied,
     latest,

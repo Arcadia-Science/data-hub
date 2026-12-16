@@ -8,8 +8,10 @@ import {
   watcherIdParam,
 } from "../registry";
 import {
+  createPcConfigRevisionBody,
   createWatcherConfigRevisionBody,
   heartbeatBody,
+  pcConfigRevisionCreated,
   registerWatcherBody,
   uploadFailuresBody,
   uploadFailuresResponse,
@@ -258,6 +260,24 @@ registry.registerPath({
   },
   responses: {
     201: jsonResponse("Created revision.", watcherConfigRevision),
+    ...errorResponses(),
+  },
+});
+registry.registerPath({
+  method: "post",
+  path: "/watchers/{watcherId}/config-revisions/from-pc",
+  operationId: "createWatcherConfigRevisionFromPc",
+  summary: "Save a settings change made on the instrument PC",
+  description:
+    "Requires scope `watchers:report`. PAT only; browser sessions are rejected. Only the watcher's own token may call it. Watcher 1.5.0 and later call it for `init` and `config edit`. Stores the settings as a pending `pc` revision, which supersedes any older pending revision, and the watcher applies it like a change saved in Data Hub. Returns 409 when `base_revision` isn't the latest revision (`details.reason: stale_revision`), and 400 when the settings are invalid or equal the current ones (`No changes`).",
+  tags: ["Watchers"],
+  security: bearerSecurity,
+  request: {
+    params: watcherParams,
+    body: body(createPcConfigRevisionBody),
+  },
+  responses: {
+    201: jsonResponse("Created revision.", pcConfigRevisionCreated),
     ...errorResponses(),
   },
 });

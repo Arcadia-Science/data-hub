@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { readInstrumentConfigFields } from "@/lib/api/watcher-config/from-yaml";
+import {
+  readInstrumentConfigFields,
+  runningConfigFields,
+  watcherConfigFields,
+} from "@/lib/api/watcher-config/from-yaml";
+import type { WatcherConfigSettings } from "@/lib/api/watcher-config/settings";
 
 function config(runDetectionLines: string[]): string {
   return [
@@ -47,5 +52,89 @@ describe("readInstrumentConfigFields run detection", () => {
     expect(
       readInstrumentConfigFields(config(["  run_detection: 3"]))
     ).toMatchObject({ watchDirectory: "D:\\Exports", runDetection: null });
+  });
+});
+
+describe("watcherConfigFields", () => {
+  const revisionSettings: WatcherConfigSettings = {
+    watch_directory: "E:\\FromRevision",
+    file_patterns: ["*.tif"],
+    run_detection: { pattern: "^(RUN\\d+)", recursive: true },
+    upload_mode: "manual",
+    stability_period_seconds: 5,
+    max_stability_wait_seconds: 300,
+    upload_parallelism: 4,
+  };
+  const yaml = [
+    "instrument:",
+    "  watch_directory: 'D:\\FromYaml'",
+    "  file_patterns: ['*.csv']",
+    "  run_detection:",
+    "    pattern: '^([^_]+)'",
+  ].join("\n");
+
+  it("reads the revision's settings, not the pushed YAML", () => {
+    expect(watcherConfigFields(revisionSettings, yaml)).toEqual({
+      watchDirectory: "E:\\FromRevision",
+      filePatterns: ["*.tif"],
+      runDetection: { pattern: "^(RUN\\d+)" },
+      uploadMode: "manual",
+    });
+  });
+
+  it("falls back to the pushed YAML for a watcher with no revision", () => {
+    expect(watcherConfigFields(null, yaml)).toEqual({
+      watchDirectory: "D:\\FromYaml",
+      filePatterns: ["*.csv"],
+      runDetection: { pattern: "^([^_]+)" },
+      uploadMode: "auto",
+    });
+  });
+
+  it("gives empty fields with neither", () => {
+    expect(watcherConfigFields(null, null)).toEqual({
+      watchDirectory: null,
+      filePatterns: [],
+      runDetection: null,
+      uploadMode: "auto",
+    });
+  });
+});
+
+describe("runningConfigFields", () => {
+  const settings = (
+    watchDirectory: string,
+    uploadMode: "auto" | "manual"
+  ): WatcherConfigSettings => ({
+    watch_directory: watchDirectory,
+    file_patterns: ["*.csv"],
+    run_detection: { pattern: "^([^_]+)", recursive: false },
+    upload_mode: uploadMode,
+    stability_period_seconds: 5,
+    max_stability_wait_seconds: 300,
+    upload_parallelism: 4,
+  });
+  const applied = settings("D:\\Applied", "auto");
+  const pending = settings("D:\\Pending", "manual");
+  const yaml = "instrument:\n  watch_directory: 'D:\\FromYaml'\n";
+
+  it("shows the applied settings, not a change still waiting for the watcher", () => {
+    expect(runningConfigFields({ applied, pending }, yaml)).toMatchObject({
+      watchDirectory: "D:\\Applied",
+      uploadMode: "auto",
+    });
+  });
+
+  it("shows the pending settings when none were applied, as after init on 1.5.0", () => {
+    expect(runningConfigFields({ applied: null, pending }, yaml)).toMatchObject(
+      { watchDirectory: "D:\\Pending", uploadMode: "manual" }
+    );
+  });
+
+  it("falls back to the pushed YAML with neither", () => {
+    expect(
+      runningConfigFields({ applied: null, pending: null }, yaml).watchDirectory
+    ).toBe("D:\\FromYaml");
+    expect(runningConfigFields(null, yaml).watchDirectory).toBe("D:\\FromYaml");
   });
 });
