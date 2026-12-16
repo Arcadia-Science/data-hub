@@ -1,7 +1,7 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import { type ReactNode, useTransition } from "react";
+import { type ReactNode, type RefObject, useTransition } from "react";
 import { toast } from "sonner";
 import {
   AlertDialog,
@@ -20,7 +20,9 @@ import { useReturnFocus } from "@/hooks/use-return-focus";
  * spinner while `onConfirm` runs, so a failed request leaves the choice on
  * screen instead of closing as if it worked. `onConfirm` returns true when the
  * action succeeded, and the dialog closes then. Open state belongs to the
- * caller, which lets a switch or a menu item open it.
+ * caller, which lets a switch or a menu item open it. A menu item should pass
+ * its menu's trigger as `returnFocusRef`, because the item is gone by the
+ * time the dialog closes.
  */
 export function ConfirmDialog({
   open,
@@ -30,17 +32,32 @@ export function ConfirmDialog({
   confirmLabel,
   variant = "default",
   onConfirm,
+  returnFocusRef,
 }: {
   confirmLabel: string;
   description: ReactNode;
   onConfirm: () => Promise<boolean>;
   onOpenChange: (open: boolean) => void;
   open: boolean;
+  /** The control to focus when the dialog closes, such as a menu's trigger. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
   title: string;
   variant?: "default" | "destructive";
 }) {
   const [isPending, startTransition] = useTransition();
   const returnFocus = useReturnFocus();
+  const contentFocus = {
+    ...returnFocus,
+    onCloseAutoFocus(event: Event) {
+      const target = returnFocusRef?.current;
+      if (target?.isConnected) {
+        event.preventDefault();
+        target.focus();
+        return;
+      }
+      returnFocus.onCloseAutoFocus(event);
+    },
+  };
 
   function handleConfirm(event: React.MouseEvent) {
     // The action button closes the dialog by default. Wait for the result.
@@ -69,7 +86,7 @@ export function ConfirmDialog({
       }}
       open={open}
     >
-      <AlertDialogContent {...returnFocus}>
+      <AlertDialogContent {...contentFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>
