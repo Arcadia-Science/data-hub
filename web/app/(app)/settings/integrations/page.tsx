@@ -9,6 +9,7 @@ import {
 } from "@/components/notifications/slack-channel-card";
 import { AdminsOnly } from "@/components/settings/admins-only";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
+import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { auth } from "@/lib/auth";
 import { integrationSecretsKeyStatus } from "@/lib/crypto/integration-secrets";
@@ -40,13 +41,8 @@ export default async function IntegrationsSettingsPage() {
   // their own boundary, so all three reads start together.
   return (
     <SettingsPageContent>
-      <div>
-        <h1 className="text-pretty font-semibold text-lg tracking-tight">
-          Integrations
-        </h1>
-        <p className="text-muted-foreground text-sm">{description}</p>
-      </div>
-      <div className="mt-6 flex flex-col gap-6">
+      <SettingsPageHeader title="Integrations" />
+      <div className="flex flex-col gap-6">
         <Suspense fallback={<Skeleton className="h-48 w-full rounded-lg" />}>
           <LinearSetupSection
             feedback={feedback}

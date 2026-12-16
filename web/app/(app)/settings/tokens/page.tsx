@@ -3,6 +3,8 @@ import { KeyRound } from "lucide-react";
 import type { Metadata } from "next/types";
 import { Suspense } from "react";
 import { SignInRequired } from "@/components/auth/sign-in-required";
+import { SettingsPageContent } from "@/components/settings/settings-page-content";
+import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { CreateTokenDialog } from "@/components/tokens/create-token-dialog";
 import { CreateTokenDisabledButton } from "@/components/tokens/create-token-disabled-button";
 import { DeleteTokenDialog } from "@/components/tokens/delete-token-dialog";
@@ -54,27 +56,17 @@ export default async function TokensPage() {
   const isAdmin = session.user.isAdmin === true;
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-semibold text-lg tracking-tight">
-            Access Tokens
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            {isAdmin
-              ? "Manage personal access tokens for API authentication."
-              : "View personal access tokens for API authentication."}
-          </p>
-        </div>
+    <SettingsPageContent>
+      <SettingsPageHeader
+        description="Scripts and apps use these to call the Data Hub API."
+        title="Access tokens"
+      >
         {isAdmin ? <CreateTokenDialog /> : <CreateTokenDisabledButton />}
-      </div>
-
-      <div className="mt-6">
-        <Suspense fallback={<TokensTableSkeleton withAdmin={isAdmin} />}>
-          <TokensSection isAdmin={isAdmin} />
-        </Suspense>
-      </div>
-    </div>
+      </SettingsPageHeader>
+      <Suspense fallback={<TokensTableSkeleton withAdmin={isAdmin} />}>
+        <TokensSection isAdmin={isAdmin} />
+      </Suspense>
+    </SettingsPageContent>
   );
 }
 
