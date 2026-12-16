@@ -362,14 +362,16 @@ export const SHOTS: Shot[] = [
     name: "tokens-list",
     pages: ["manage-tokens", "set-up-an-instrument"],
     path: "/settings/tokens",
-    ready: (page) => waitFor(page, "FPLC watcher, Lab 201"),
+    // The default tab, Apps and scripts. The FPLC watcher's token is on the
+    // other tab.
+    ready: (page) => waitFor(page, "Plate reader analysis notebook"),
   },
   {
     name: "token-create-dialog",
     pages: ["manage-tokens", "set-up-an-instrument"],
     path: "/settings/tokens",
     closeup: (page) => page.getByRole("dialog"),
-    ready: (page) => waitFor(page, "FPLC watcher, Lab 201"),
+    ready: (page) => waitFor(page, "Plate reader analysis notebook"),
     steps: async ({ page }) => {
       await page.getByRole("button", { name: "Create token" }).click();
       await fillTokenForm(page);
@@ -381,7 +383,7 @@ export const SHOTS: Shot[] = [
     pages: ["manage-tokens"],
     path: "/settings/tokens",
     closeup: (page) => page.getByRole("dialog"),
-    ready: (page) => waitFor(page, "FPLC watcher, Lab 201"),
+    ready: (page) => waitFor(page, "Plate reader analysis notebook"),
     steps: async ({ page }) => {
       await page.getByRole("button", { name: "Create token" }).click();
       await fillTokenForm(page);

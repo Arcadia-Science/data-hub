@@ -2,10 +2,11 @@ import { asc } from "drizzle-orm";
 import type { Metadata } from "next/types";
 import { Suspense } from "react";
 import { SignInRequired } from "@/components/auth/sign-in-required";
+import { MembersSearch } from "@/components/members/members-search";
 import {
-  MembersTable,
-  MembersTableSkeleton,
-} from "@/components/members/members-table";
+  MembersView,
+  MembersViewSkeleton,
+} from "@/components/members/members-view";
 import { AdminsOnly } from "@/components/settings/admins-only";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
@@ -38,8 +39,10 @@ export default async function MembersPage() {
 
   return (
     <SettingsPageContent>
-      <SettingsPageHeader title="Members" />
-      <Suspense fallback={<MembersTableSkeleton />}>
+      <SettingsPageHeader title="Members">
+        <MembersSearch />
+      </SettingsPageHeader>
+      <Suspense fallback={<MembersViewSkeleton />}>
         <MembersSection currentUserId={session.user.id} />
       </Suspense>
     </SettingsPageContent>
@@ -58,5 +61,5 @@ async function MembersSection({ currentUserId }: { currentUserId: string }) {
     .from(users)
     .orderBy(asc(users.email));
 
-  return <MembersTable currentUserId={currentUserId} data={members} />;
+  return <MembersView currentUserId={currentUserId} members={members} />;
 }

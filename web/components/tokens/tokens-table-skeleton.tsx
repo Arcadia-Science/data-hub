@@ -1,80 +1,78 @@
+import {
+  SettingsCard,
+  SettingsTable,
+} from "@/components/settings/settings-section";
+import {
+  SettingsTabsList,
+  SettingsTabsTrigger,
+} from "@/components/settings/settings-tabs";
+import {
+  TokensTableColumns,
+  TokensTableHeadings,
+} from "@/components/tokens/tokens-table";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs } from "@/components/ui/tabs";
 
 /**
- * Placeholder mirroring the access-tokens table columns (name, avatar, token
- * badge, scope badges, timestamps, optional delete action) so streamed content
- * swaps in without layout shift.
+ * The access tokens view while it loads: the tab labels without counts, and
+ * the table's columns, so nothing shifts when the tokens arrive.
  */
 export function TokensTableSkeleton({
   withAdmin = false,
-  rows = 5,
-  ariaLabel = "Loading access tokens",
 }: {
   withAdmin?: boolean;
-  rows?: number;
-  ariaLabel?: string;
 }) {
   return (
-    <div
-      aria-busy="true"
-      aria-label={ariaLabel}
-      className="rounded-lg border bg-background dark:bg-muted"
-      role="status"
-    >
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Created by</TableHead>
-            <TableHead>Token</TableHead>
-            <TableHead>Scopes</TableHead>
-            <TableHead>Last used</TableHead>
-            <TableHead>Expires</TableHead>
-            <TableHead>Created</TableHead>
-            {withAdmin ? <TableHead className="w-12" /> : null}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {Array.from({ length: rows }).map((_, i) => (
-            <TableRow key={i}>
-              <TableCell>
-                <Skeleton className="h-4 w-24" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="size-6 rounded-full" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-16 rounded-full" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-20 rounded-full" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-16" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-16" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-16" />
-              </TableCell>
-              {withAdmin ? (
+    <Tabs aria-busy="true" className="gap-4" value="apps">
+      <SettingsTabsList aria-hidden="true">
+        <SettingsTabsTrigger disabled tabIndex={-1} value="apps">
+          Apps and scripts
+        </SettingsTabsTrigger>
+        <SettingsTabsTrigger disabled tabIndex={-1} value="watchers">
+          Instrument watchers
+        </SettingsTabsTrigger>
+      </SettingsTabsList>
+      <SettingsCard aria-label="Loading access tokens" role="status">
+        <SettingsTable className="min-w-180 table-fixed">
+          <TokensTableColumns isAdmin={withAdmin} />
+          <TableHeader>
+            <TokensTableHeadings isAdmin={withAdmin} />
+          </TableHeader>
+          <TableBody>
+            {Array.from({ length: 4 }).map((_, i) => (
+              <TableRow key={i}>
                 <TableCell>
-                  <Skeleton className="size-8 rounded-md" />
+                  <Skeleton className="mb-1.5 h-4 w-32 max-w-full" />
+                  <Skeleton className="h-3 w-16" />
                 </TableCell>
-              ) : null}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+                <TableCell>
+                  <Skeleton className="h-5 w-28 max-w-full" />
+                </TableCell>
+                <TableCell>
+                  <Skeleton className="h-4 w-20 max-w-full" />
+                </TableCell>
+                <TableCell>
+                  <Skeleton className="h-4 w-16 max-w-full" />
+                </TableCell>
+                <TableCell>
+                  <Skeleton className="size-6 rounded-full" />
+                </TableCell>
+                {withAdmin ? (
+                  <TableCell>
+                    <Skeleton className="ml-auto size-7 rounded-md" />
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
+        </SettingsTable>
+      </SettingsCard>
+    </Tabs>
   );
 }
