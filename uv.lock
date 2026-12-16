@@ -444,7 +444,7 @@ requires-dist = [
 
 [[package]]
 name = "data-hub-watcher"
-version = "1.4.8"
+version = "1.5.0"
 source = { editable = "watcher" }
 dependencies = [
     { name = "awscrt" },

@@ -70,7 +70,7 @@ export const instrumentWatcher = z
       .string()
       .nullable()
       .describe(
-        "Why the watcher is waiting (the missing folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
+        "Why the watcher is waiting (`no_settings` when it has no settings, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
       ),
     last_heartbeat_at: isoDateTime.nullable(),
     watch_directory: z
@@ -113,7 +113,9 @@ export const instrumentConnection = z
     reason: z
       .enum(CONNECTION_REASONS)
       .nullable()
-      .describe("Why the instrument is offline. Null in every other state."),
+      .describe(
+        "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
+      ),
   })
   .openapi("InstrumentConnection", {
     description: "Whether new files can reach Data Hub, and why not.",

@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from click.testing import CliRunner, Result
 
 from data_hub_watcher import cli as cli_module
@@ -18,10 +19,12 @@ from data_hub_watcher.config_io import save_config
 from data_hub_watcher.models import (
     InstrumentConfig,
     RunDetectionConfig,
+    RunningConfig,
     UploadQueueFile,
     UploadQueueResponse,
-    WatcherConfig,
 )
+from data_hub_watcher.remote_config import settings_dict
+from data_hub_watcher.state import AppliedConfig, StateDB
 from data_hub_watcher.uploader import CantReadYet
 
 
@@ -31,7 +34,7 @@ def uploader_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock
     watch_dir = tmp_path / "data"
     watch_dir.mkdir()
     (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
-    cfg = WatcherConfig(
+    cfg = RunningConfig(
         version=1,
         environment="staging",
         api_base_urls={"staging": "https://staging.example.test/api/v1"},
@@ -45,7 +48,13 @@ def uploader_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock
         ),
     )
     config_path = tmp_path / "config.yaml"
-    save_config(cfg, config_path)
+    save_config(cfg.connection(), config_path)
+    # The settings, where the watcher keeps them once it has run.
+    db = StateDB(tmp_path / "watcher-staging.db")
+    try:
+        db.record_applied_config(AppliedConfig("w-test", 1, settings_dict(cfg.instrument)))
+    finally:
+        db.close()
 
     client = MagicMock()
     client.get_instrument.return_value = MagicMock(status="active")
@@ -83,6 +92,36 @@ def _stop_event(uploader_class: MagicMock) -> threading.Event:
 
 
 class TestUploadCommand:
+    def test_the_settings_of_an_old_config_file_are_used_until_the_watcher_moves_them(
+        self, tmp_path: Path, uploader_class: MagicMock
+    ) -> None:
+        (tmp_path / "watcher-staging.db").unlink()
+        config_path = tmp_path / "config.yaml"
+        data = yaml.safe_load(config_path.read_text())
+        data["instrument"].update(
+            watch_directory=str(tmp_path / "data"),
+            file_patterns=["*.csv"],
+            upload_parallelism=3,
+            run_detection={"pattern": r"^([^_]+)", "recursive": False},
+        )
+        config_path.write_text(yaml.safe_dump(data))
+
+        result = _upload()
+
+        assert result.exit_code == 0, result.output
+        assert uploader_class.call_args.kwargs["upload_parallelism"] == 3
+
+    def test_a_pc_with_no_settings_has_nothing_to_upload_from(
+        self, tmp_path: Path, uploader_class: MagicMock
+    ) -> None:
+        (tmp_path / "watcher-staging.db").unlink()
+
+        result = _upload()
+
+        assert result.exit_code == 1
+        assert "no settings on this PC yet" in result.output
+        uploader_class.assert_not_called()
+
     def test_one_file_upload_passes_the_parallelism_and_a_stop_event(
         self, tmp_path: Path, uploader_class: MagicMock
     ) -> None:

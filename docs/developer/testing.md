@@ -484,7 +484,7 @@ shared code is the package `watcher/e2e/e2e_support/`, which pytest finds throug
 | `proxy` | A fresh `FaultProxy` between the watcher and the server, with no faults. The watcher's `api_base_url` points at it, and so do the upload URLs |
 | `server` | A `ServerView` |
 | `watch_dir` | An empty watch folder |
-| `watcher` | A factory for configured drivers. `watcher()` returns a `WatcherDriver` and writes `config.yaml` with the watcher's own `save_config`, writes the env file with the API key and the test timers, and registers the watcher with the server, so `driver.watcher_id` is set. It doesn't start it. Everything about the config and the environment variables can be overridden per test. `watcher(own_install=True)` gives the PC an install of its own (with `wheel=` to install another wheel, such as `bumped_wheel`) for a test that updates the watcher, and `watcher(configure=False)` returns a bare PC for a test that runs `init` |
+| `watcher` | A factory for configured drivers. `watcher()` returns a `WatcherDriver` and writes `config.yaml` with the watcher's own `save_config`, writes the env file with the API key and the test timers, registers the watcher with the server, so `driver.watcher_id` is set, and sends its settings as revision 1, as `init` does. It doesn't start it. `watcher(send_settings=False)` leaves Data Hub without settings, and `watcher(legacy_config=True)` writes the settings into `config.yaml` the way a watcher before 1.5.0 did, for the settings migration. Everything about the config and the environment variables can be overridden per test. `watcher(own_install=True)` gives the PC an install of its own (with `wheel=` to install another wheel, such as `bumped_wheel`) for a test that updates the watcher, and `watcher(configure=False)` returns a bare PC for a test that runs `init` |
 
 ### Drivers
 
@@ -611,8 +611,8 @@ the past to cross the 5-minute stale mark and the 15-minute sweep grace.
 The watcher and the server routes it calls are small state machines. `e2e_support/catalog/`
 lists every transition once, with an ID such as `file.pending->stable`, in one module per
 machine (`setup_startup`, `detection`, `upload_auto`, `upload_queue`, `heartbeat_status`,
-`events`, `registration_tokens`, `config_sync`, `shutdown`, `self_update`,
-`windows_service`). Each transition has a status:
+`events`, `registration_tokens`, `config_sync`, `settings_migration`, `shutdown`,
+`self_update`, `windows_service`). Each transition has a status:
 
 - `covered`: a test shows it.
 - `xfail_bug`: a known gap. The test asserts the intended behavior, so it fails today and fails

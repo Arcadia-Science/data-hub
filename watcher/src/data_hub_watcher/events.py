@@ -33,8 +33,15 @@ a database migration. Known ``kind`` values, with their per-kind
   nothing more for the run until it works.
   Only the first of a row of failed writes for a run is emitted.
   ``details = {"kind", "run_id", "error", "file_count"}``.
-* ``config_sync_failed`` -- the startup ``PUT /watchers/:id/config``
-  call raised ``ApiError``. ``details = {"kind", "checksum", "error"}``.
+* ``config_sync_failed`` -- the ``PUT /watchers/:id/config`` call raised
+  ``ApiError``. From watcher 1.5.0 the watcher makes it only once, when it
+  moves the settings out of an old ``config.yaml``.
+  ``details = {"kind", "checksum", "error"}``.
+* ``settings_not_recorded`` -- Data Hub refused the settings the watcher runs
+  when the watcher sent them as a config revision (watcher 1.5.0), so they
+  aren't in Data Hub. The watcher keeps running them and doesn't send them
+  again; ``config edit`` on the PC sends new ones.
+  ``details = {"kind", "reason"}``.
 * ``stability_timeout`` -- a file kept changing past the configured
   ``max_stability_wait_seconds`` (default ``MAX_STABILITY_WAIT_SECONDS``)
   and was abandoned.
@@ -88,6 +95,9 @@ a database migration. Known ``kind`` values, with their per-kind
 * ``watch_directory_unavailable`` -- the watch folder was missing or
   unreadable, so the watcher entered its waiting state (heartbeats only).
   ``details = {"kind", "watch_directory", "reason"}``.
+* ``no_settings`` -- the watcher has no settings, on the PC or in Data Hub, so
+  it entered its waiting state until a config revision arrives (watcher
+  1.5.0). ``details = {"kind", "reason"}``.
 
 Results of config revisions from the web app are not reported here: the
 server writes those events itself when the watcher posts the result.

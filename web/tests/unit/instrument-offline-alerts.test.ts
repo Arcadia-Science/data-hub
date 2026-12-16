@@ -319,6 +319,10 @@ describe("offline alert wording", () => {
       "The watcher can't find D:\\Exports, so it isn't picking up new files from this instrument.",
     ],
     [
+      "no_settings",
+      "The watcher on LAB-PC-1 has no settings yet, so it isn't picking up new files. Run data-hub-watcher config edit on the instrument PC to set them.",
+    ],
+    [
       "unresponsive",
       "The watcher hasn't checked in for 35 minutes. New files won't appear until it's back.",
     ],
@@ -357,6 +361,9 @@ describe("offline alert wording", () => {
     };
     expect(offlineAlertMessage("folder_missing", unknown)).toBe(
       "The watcher can't find its watch folder, so it isn't picking up new files from this instrument."
+    );
+    expect(offlineAlertMessage("no_settings", unknown)).toBe(
+      "The watcher has no settings yet, so it isn't picking up new files. Run data-hub-watcher config edit on the instrument PC to set them."
     );
     expect(offlineAlertMessage("unresponsive", unknown)).toBe(
       "The watcher isn't checking in. New files won't appear until it's back."

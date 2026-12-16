@@ -28,7 +28,10 @@ export type ProblemNoticeAction =
   /** To the watcher page's Activity tab. */
   | "see_details";
 
-/** A piece of the notice's sentence. `code` is a folder or a computer name. */
+/**
+ * A piece of the notice's sentence. `code` is a folder, a computer name or a
+ * command.
+ */
 export type ProblemNoticeBodyPart = string | { code: string };
 
 export interface ProblemNotice {
@@ -92,8 +95,11 @@ export function formatLastCheckIn(
 const SEE_DETAILS: ProblemNoticeAction = "see_details";
 
 // Who gets which actions, by reason. Admins can fix a missing folder or set up
-// a watcher, and everyone can look at the watcher page. An instrument with no
-// active watcher has nothing current to look at, so members get no link there.
+// a watcher, and everyone can look at the watcher page. A watcher with no
+// settings gets no Change folder: the Settings tab needs settings to start
+// from, so only the command on the instrument PC sets them. An instrument with
+// no active watcher has nothing current to look at, so members get no link
+// there.
 const ACTIONS: Record<
   ConnectionReason,
   { admin: ProblemNoticeAction[]; member: ProblemNoticeAction[] }
@@ -102,6 +108,7 @@ const ACTIONS: Record<
     admin: ["change_folder", SEE_DETAILS],
     member: [SEE_DETAILS],
   },
+  no_settings: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
   unresponsive: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
   never_checked_in: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
   stopped: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
@@ -116,6 +123,16 @@ function folderMissingBody(folder: string | null): ProblemNoticeBodyPart[] {
     "The watcher can't find ",
     folder ? { code: folder } : "its watch folder",
     ", so it isn't picking up new files from this instrument.",
+  ];
+}
+
+function noSettingsBody(hostname: string | null): ProblemNoticeBodyPart[] {
+  return [
+    "The watcher",
+    ...(hostname ? [" on ", { code: hostname }] : []),
+    " has no settings yet, so it isn't picking up new files. Run ",
+    { code: "data-hub-watcher config edit" },
+    " on the instrument PC to set them.",
   ];
 }
 
@@ -169,6 +186,7 @@ function deregisteredBody(
  * | Reason           | Title                                        | Admin actions              | Members     |
  * | ---------------- | -------------------------------------------- | -------------------------- | ----------- |
  * | folder_missing   | New files aren't being picked up             | Change folder, See details | See details |
+ * | no_settings      | The watcher has no settings                  | See details                | See details |
  * | unresponsive     | The watcher isn't checking in                | See details                | See details |
  * | never_checked_in | The watcher never checked in                 | See details                | See details |
  * | stopped          | Uploads from this instrument are paused      | See details                | See details |
@@ -197,6 +215,12 @@ export function instrumentProblemNotice(
       return {
         title: "New files aren't being picked up",
         body: folderMissingBody(watcher?.watchDirectory ?? null),
+        actions,
+      };
+    case "no_settings":
+      return {
+        title: "The watcher has no settings",
+        body: noSettingsBody(watcher?.hostname ?? null),
         actions,
       };
     case "unresponsive":

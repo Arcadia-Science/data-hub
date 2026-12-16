@@ -22,6 +22,7 @@ from data_hub_watcher.constants import (
 from data_hub_watcher.models import (
     ApiErrorDetail,
     ConfigChecksumResponse,
+    ConfigRevisionListResponse,
     ConfigRevisionResponse,
     EventsResponse,
     FileResponse,
@@ -30,6 +31,7 @@ from data_hub_watcher.models import (
     InstrumentResponse,
     MultipartCompleteResponse,
     MultipartPartUrlsResponse,
+    PcConfigRevisionCreated,
     PresignedUploadResponse,
     RegisterWatcherResponse,
     RunDetailResponse,
@@ -99,6 +101,18 @@ def is_run_deleted(exc: BaseException) -> TypeGuard[ApiError]:
         return False
     details = exc.detail.details
     return details is not None and details.get("reason") == RUN_DELETED_REASON
+
+
+# `error.details.reason` of the 409 that `POST …/config-revisions/from-pc` returns when the
+# base revision isn't the latest any more.
+STALE_REVISION_REASON = "stale_revision"
+
+
+def is_stale_revision(exc: ApiError) -> bool:
+    """True for the 409 a new revision gets when someone saved another one first."""
+    if exc.status_code != 409 or exc.detail is None or exc.detail.details is None:
+        return False
+    return exc.detail.details.get("reason") == STALE_REVISION_REASON
 
 
 def is_route_missing(exc: ApiError) -> bool:
@@ -345,13 +359,14 @@ class DataHubClient:
         based_on_revision: int | None = None,
         modified_at: datetime | None = None,
     ) -> ConfigChecksumResponse:
-        """Push the local config YAML.
+        """Push the local config YAML (watchers before 1.5.0).
 
-        *based_on_revision* is the highest config revision this watcher had
-        applied when the file was written, and *modified_at* is the file's
-        modification time. The server uses both to decide whether an edit made
-        on the PC while offline wins over a pending change from the web app.
-        Older servers ignore both fields.
+        Watcher 1.5.0 pushes only once, when it moves the settings out of an old
+        `config.yaml` (see `WatcherSupervisor.start`). *based_on_revision* is the
+        highest config revision this watcher had applied when the file was written,
+        and *modified_at* is the file's modification time. The server uses both to
+        decide whether an edit made on the PC while offline wins over a pending change
+        from the web app. Older servers ignore both fields.
         """
         payload: dict[str, Any] = {"config_yaml": config_yaml, "config_checksum": checksum}
         if based_on_revision is not None:
@@ -376,6 +391,31 @@ class DataHubClient:
                 return None
             raise
         return ConfigRevisionResponse.model_validate(resp.json())
+
+    def list_config_revisions(
+        self, watcher_id: str, *, limit: int | None = None
+    ) -> list[ConfigRevisionResponse]:
+        """The watcher's config revisions, newest first (`watchers:read`)."""
+        params = {"limit": limit} if limit is not None else None
+        resp = self._request("GET", f"/watchers/{watcher_id}/config-revisions", params=params)
+        return ConfigRevisionListResponse.model_validate(resp.json()).data
+
+    def create_pc_config_revision(
+        self, watcher_id: str, base_revision: int | None, settings: dict[str, Any]
+    ) -> PcConfigRevisionCreated:
+        """Send settings changed on this PC as a new pending `pc` revision.
+
+        *base_revision* is the latest revision when the change started, or `None`
+        when the watcher has none. A stale base gets a 409 with
+        `details.reason: stale_revision`, and settings Data Hub refuses get a 400.
+        Needs the watcher's own token (`watchers:report`).
+        """
+        resp = self._request(
+            "POST",
+            f"/watchers/{watcher_id}/config-revisions/from-pc",
+            json={"base_revision": base_revision, "settings": settings},
+        )
+        return PcConfigRevisionCreated.model_validate(resp.json())
 
     def report_config_revision_result(
         self,
@@ -407,6 +447,8 @@ class DataHubClient:
 
     def get_config_checksum(self, watcher_id: str) -> ConfigChecksumResponse | None:
         """Return the remote checksum, or `None` if no config has been pushed.
+
+        Watcher 1.5.0 asks only when it moves the settings out of an old `config.yaml`.
 
         A 404 is expected for newly registered watchers that haven't pushed
         config yet — it is not an error condition.

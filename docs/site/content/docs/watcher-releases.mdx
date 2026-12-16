@@ -104,9 +104,29 @@ Turn **Mandatory update** off once every watcher runs the older version.
 
 The newer version stays on PyPI, but Data Hub no longer offers it.
 
+<Callout type="warn">
+Rolling back from 1.5.0 or later to a version before 1.5.0 needs a visit to each PC. Watcher 1.5.0 moves the settings out of `config.yaml` into Data Hub, and an older watcher reads them only from that file. So after the rollback, the older watcher can’t start: it stops with a `Config validation failed` error that names `watch_directory`.
+
+Before you roll back, run `data-hub-watcher config show` on each PC and keep the settings it prints. Then, after the rollback, do one of these on each PC:
+
+- Put the settings back into the `instrument:` section of `config.yaml`, under `id`, with the field names from [Watcher configuration](/docs/configuration-reference#field-reference). Then start the watcher.
+- Or deregister the watcher, then run `data-hub-watcher init` with the older version.
+
+When such a PC updates to 1.5.0 or later again, the watcher moves the settings in `config.yaml` to Data Hub again, if the older watcher was 1.4.0 or later and reached Data Hub while it ran. Otherwise it keeps the settings it moved the first time and removes the ones in the file.
+</Callout>
+
 ## What each version adds [#what-each-version-adds]
 
 Some Data Hub features need a minimum watcher version. To turn a feature on for every PC, set **Latest version** to at least the version that adds it.
+
+### 1.5.0 [#v1-5-0]
+
+- The settings live in Data Hub. `config.yaml` on the PC keeps only how to reach Data Hub. The first time 1.5.0 starts, it moves the settings out of `config.yaml` into Data Hub, and you don’t need to do anything
+- A change made on the PC with `data-hub-watcher config edit` is applied by the running watcher within about a minute, without a restart, like a change saved in Data Hub. `config edit` waits for the result, says how it went, and exits with a code for each outcome
+- `init` sends the settings to Data Hub as the watcher’s first revision
+- A watcher with no settings, on the PC or in Data Hub, waits for them and says to run `data-hub-watcher config edit`. Data Hub shows it as **Waiting: no settings**
+- `config open` is gone, because there are no settings in `config.yaml` to edit. The `enabled` field is dropped, because it never had an effect
+- Rolling back to a version before 1.5.0 needs a visit to each PC; see [Roll back](#roll-back)
 
 ### 1.4.8 [#v1-4-8]
 

@@ -9,7 +9,7 @@ from click.testing import CliRunner
 
 from data_hub_watcher.cli import cli
 from data_hub_watcher.config_io import save_config
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
+from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
 from data_hub_watcher.state import StateDB
 
 
@@ -123,8 +123,7 @@ def _write_config(
     config_dir: Path,
     environment: Literal["staging", "production", "preview"] = "production",
 ) -> Path:
-    watch_dir = config_dir / "data"
-    watch_dir.mkdir(parents=True)
+    config_dir.mkdir(parents=True, exist_ok=True)
     config_path = config_dir / "config.yaml"
     save_config(
         WatcherConfig(
@@ -132,12 +131,7 @@ def _write_config(
             environment=environment,
             api_base_urls={environment: "https://example.test/api/v1"},
             watcher_ids={environment: "00000000-0000-4000-8000-000000000001"},
-            instrument=InstrumentConfig(
-                id="dishcam",
-                watch_directory=watch_dir,
-                file_patterns=["*.tif"],
-                run_detection=RunDetectionConfig(pattern=r"^([^/]+)/", recursive=True),
-            ),
+            instrument=InstrumentIdentity(id="dishcam"),
         ),
         config_path,
     )

@@ -37,13 +37,14 @@ from data_hub_watcher.api_client import ApiError, DataHubClient
 from data_hub_watcher.constants import (
     DEFAULT_CHECK_INTERVAL_TICKS,
     DEFAULT_IDLE_TICKS_REQUIRED,
+    DEFAULT_STABILITY_PERIOD_SECONDS,
     HEARTBEAT_INTERVAL_SECONDS,
     UPGRADE_HANDOFF_TIMEOUT_SECONDS,
     WATCHER_VERSION,
 )
 from data_hub_watcher.events import EventReporter, EventType, WatcherEvent
 from data_hub_watcher.heartbeat import WatcherCounters
-from data_hub_watcher.models import WatcherConfig, WatcherUpdateInfoResponse
+from data_hub_watcher.models import RunningConfig, WatcherConfig, WatcherUpdateInfoResponse
 from data_hub_watcher.self_update import (
     InstallMethod,
     UvExecutableNotFoundError,
@@ -397,6 +398,13 @@ class UpgradeHandoff:
         return self._clock() - self._handed_off_at >= UPGRADE_HANDOFF_TIMEOUT_SECONDS
 
 
+def _stability_period_seconds(cfg: RunningConfig | WatcherConfig) -> int:
+    """The running settings' stability period, or the default for a watcher with none yet."""
+    if isinstance(cfg, RunningConfig):
+        return cfg.instrument.stability_period_seconds
+    return DEFAULT_STABILITY_PERIOD_SECONDS
+
+
 class Updater:
     """Heartbeat-tick callback that polls for and applies updates.
 
@@ -415,7 +423,7 @@ class Updater:
         reporter: EventReporter,
         counters: WatcherCounters,
         state_db: StateDB,
-        cfg: WatcherConfig,
+        cfg: RunningConfig | WatcherConfig,
         config_dir: Path,
         request_upgrade_restart: Callable[[str], None],
         updater_cfg: UpdaterConfig | None = None,
@@ -436,7 +444,7 @@ class Updater:
         self._min_run_age_seconds = (
             c.min_run_age_seconds
             if c.min_run_age_seconds is not None
-            else float(cfg.instrument.stability_period_seconds * c.run_quiet_multiplier)
+            else float(_stability_period_seconds(cfg) * c.run_quiet_multiplier)
         )
         # Default to the real `run_upgrade` from `self_update`; tests
         # inject a stub that returns a synthetic CompletedProcess so they

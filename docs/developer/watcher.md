@@ -46,9 +46,9 @@ Interactive setup wizard that:
 1. Prompts for the environment (`staging`, `production`, or `preview`) and the Data Hub API base URL for it. There is no built-in default URL — each environment points at whatever deployment you host — and the URL is saved per environment so switching back later reuses it without re-prompting.
 2. Prompts for an API key (or reads `DATA_HUB_API_KEY` from the environment). The key is saved to a per-environment file at `~/.data-hub/.env.<environment>` (e.g. `.env.staging`), so switching between environments later doesn't require re-entering it.
 3. Fetches existing instruments from the API or registers a new one.
-4. Prompts for the watch directory, file patterns, run detection pattern, stability period, and upload mode.
+4. Prompts for the watch directory, file patterns, run detection pattern, stability period, and upload mode. The other settings get their defaults.
 5. Registers the watcher with the API. An instrument can have at most one active (non-deregistered) watcher at a time — registration fails if one already exists, and the CLI prints the existing watcher's id along with the deregister command needed to free it up.
-6. Saves the config to `~/.data-hub/config.yaml`, the API key to `~/.data-hub/.env.<environment>`, and syncs the config to the API.
+6. Saves the connection fields to `~/.data-hub/config.yaml` and the API key to `~/.data-hub/.env.<environment>`, then sends the settings to Data Hub as revision 1, a pending `pc` revision, through `POST /watchers/{id}/config-revisions/from-pc` (watcher 1.5.0). A failed send is a warning, not an error: the watcher then waits for settings at its first start, and `config edit` sends them.
 
 The wizard normalizes the pasted API key (stripping zero-width and non-breaking-space characters that Windows clipboards routinely inject) and rejects values that don't start with `dhub_`, so a paste mistake surfaces as a clear error rather than a confusing 401 later. Pass `--show-key` if your terminal mangles hidden input on paste.
 
@@ -65,7 +65,7 @@ Starts the file monitoring loop. Before entering the loop it:
 Then `WatcherSupervisor.start` does the rest, in this order:
 
 - Initializes the local state database for the active environment (`~/.data-hub/watcher-<environment>.db`).
-- Syncs the config with the API, and applies a config revision that an admin saved in the web app while the watcher was stopped (watcher 1.4.0). See [Config revisions from the web app](#config-revisions-from-the-web-app).
+- Settles the settings: it moves them out of an old `config.yaml` once, and applies a config revision saved while the watcher was stopped, in Data Hub or with `config edit`. See [Startup sync](#startup-sync).
 - Checks that the watch folder exists and can be listed. If it can't, the watcher starts in the [waiting state](#the-waiting-state) instead of exiting. The look runs on its own thread and is given `FOLDER_PROBE_TIMEOUT_SECONDS` (10 s), so a share that has hung is reported as "not responding", not waited for. A stop doesn't cut this look short: it is the look that starts a runtime, and there is nothing yet for `stop` to stop in its place.
 - Hydrates in-memory run state from the local DB so the initial scan skips files that were already reported in a previous session, sends the first heartbeat (and flushes the queued events), and starts the upload worker.
 - Runs the initial scan of the watch folder, which on a large folder takes minutes, and then starts the observer and the stability checker.
@@ -103,16 +103,17 @@ Both forms use the instrument's `upload_parallelism`. Ctrl-C stops new parts and
 
 ### `config`
 
-Subcommands for managing the YAML config file:
+Subcommands for the config file and the settings:
 
 | Subcommand | Description |
 | --- | --- |
-| `config show` | Pretty-print the current config |
-| `config validate` | Validate the config file (offline). Also fails when the watch folder is missing or unreadable, although the watcher itself still starts and waits for it, and warns when Data Hub can't read the settings (see [Settings Data Hub can't read](#settings-data-hub-cant-read)) |
+| `config show` | Print the connection fields from `config.yaml` and the settings on this PC: the record of the applied settings with its revision, or that Data Hub refused them and why, or that they are still in an old `config.yaml` |
+| `config validate` | Validate the config file and the settings on this PC (offline). Also fails when the watch folder is missing or unreadable, although the watcher itself still starts and waits for it, and warns when Data Hub refused the settings (see [Settings Data Hub can't read](#settings-data-hub-cant-read)) |
 | `config set-environment ENV` | Switch the active API environment (see [Switching environments](#switching-environments)) |
-| `config edit` | Re-prompt each field with current values as defaults |
-| `config open` | Open the config in your editor, then re-validate |
+| `config edit` | Ask for each setting, starting from the latest revision in Data Hub, and send the change as a `pc` revision. See [Changes made on the PC](#changes-made-on-the-pc) |
 | `config path` | Print the resolved config file path |
+
+`config open` was removed in 1.5.0, because `config.yaml` no longer holds the settings.
 
 ### `service` (Windows only)
 
@@ -157,7 +158,7 @@ Only an update that the running watcher starts itself sends the reason. `data-hu
 
 `computeEffectiveStatus` (in `web/lib/api/watcher-status.ts`) uses the stored reason. A watcher that stopped for one of these reasons reads `stale` (Unresponsive) once its last heartbeat is more than `UPLOAD_REQUEST_REVERT_GRACE_MS` old, the same window the sweep uses. Any other `stopped` watcher reads `stopped` however old its last heartbeat is, because it can't send another one. A `watching` or `waiting` watcher reads `stale` after 5 minutes, and a deregistered watcher always reads `stopped`. A `registered` watcher, which hasn't sent its first heartbeat, reads `stale` once `FIRST_CHECK_IN_GRACE_MS` (15 minutes) has passed since the latest of its `created_at`, its instrument's `confirmed_at` and its `last_heartbeat_at`. While its instrument is `pending` it stays `registered`, because `watch` refuses to start for a pending instrument; `confirmed_at` is set when an admin confirms it, so the 15 minutes start then. `GET /api/v1/watchers?status=…` follows the same rules through `effectiveStatusCondition`, so a watcher is listed under exactly the status it shows. The status badge in the web app turns the reason and the last heartbeat into a tooltip that gives the time the watcher will read Unresponsive.
 
-An instrument has at most one active watcher, and `computeConnection` (in `web/lib/instruments/connection.ts`) turns that watcher's effective status into the instrument's connection. `watching` is `online`. `registered` is `connecting`. `stopped` with a restart reason, inside its 15 minutes, is `restarting`. Everything else is `offline`, with a reason: `waiting` is `folder_missing`, `stale` is `unresponsive`, or `never_checked_in` when the watcher has no heartbeat at all (a `registered` one past its 15 minutes), and any other `stopped` is `stopped`. An instrument with no active watcher is `offline` with the reason `deregistered` when it has had one and `no_watcher` when it never has. `instrumentBadgeState` lets the instrument's own status win: Pending and Retired show instead of the connection. `InstrumentBadge` (`web/components/instruments/instrument-badge.tsx`) draws that badge in the instrument header, the instruments table and the dashboard, and links it to the watcher page. When the badge reads Offline, `instrumentProblemNotice` (`web/lib/instruments/problem-notice.ts`) picks the notice above the instrument's runs from the connection's reason, and from whether the viewer is an admin.
+An instrument has at most one active watcher, and `computeConnection` (in `web/lib/instruments/connection.ts`) turns that watcher's effective status into the instrument's connection. `watching` is `online`. `registered` is `connecting`. `stopped` with a restart reason, inside its 15 minutes, is `restarting`. Everything else is `offline`, with a reason: `waiting` is `no_settings` when its `status_reason` is `no_settings` (`NO_SETTINGS_STATUS_REASON` in `web/lib/api/watcher-status.ts`) and `folder_missing` otherwise, `stale` is `unresponsive`, or `never_checked_in` when the watcher has no heartbeat at all (a `registered` one past its 15 minutes), and any other `stopped` is `stopped`. An instrument with no active watcher is `offline` with the reason `deregistered` when it has had one and `no_watcher` when it never has. `instrumentBadgeState` lets the instrument's own status win: Pending and Retired show instead of the connection. `InstrumentBadge` (`web/components/instruments/instrument-badge.tsx`) draws that badge in the instrument header, the instruments table and the dashboard, and links it to the watcher page. When the badge reads Offline, `instrumentProblemNotice` (`web/lib/instruments/problem-notice.ts`) picks the notice above the instrument's runs from the connection's reason, and from whether the viewer is an admin.
 
 The routes that queue uploads (`request-upload` and `request-upload-all`, through `prepareUploadTarget` in `web/lib/api/run-uploads.ts`) and the run page's Upload buttons follow one table, `getRunUploadAvailability` in `web/lib/runs/upload-availability.ts`. A request is accepted while the badge is Online or Restarting, and refused with 409 `WATCHER_OFFLINE` for Connecting, Offline, Pending and Retired. A request made while the watcher restarts stays queued for it, and the offline sweep cancels it once the watcher's last heartbeat is more than 15 minutes old (`UPLOAD_REQUEST_REVERT_GRACE_MS`), counted from that heartbeat and not from the request.
 
@@ -270,19 +271,11 @@ watcher_ids:                     # one registration id per environment
 initial_scan: null               # null (default), "full", or "new-only"
 instrument:
   id: akta-fplc                  # kebab-case instrument ID
-  watch_directory: /path/to/data
-  file_patterns:
-    - "*.csv"
-    - "*.xlsx"
-  enabled: true
-  upload_mode: auto              # "auto" or "manual"
-  stability_period_seconds: 5    # 1–300
-  max_stability_wait_seconds: 300  # 1–86400; must be >= stability_period_seconds
-  upload_parallelism: 4          # 1–32 files uploaded at once
-  run_detection:
-    pattern: '^([^/]+)/'         # regex with one capture group (run ID)
-    recursive: true
 ```
+
+From watcher 1.5.0 the file holds only these connection fields (`WatcherConfig` in `models.py`). The settings live in Data Hub as config revisions, and the watcher keeps a record of the ones it applied in its state database (see [Config revisions from the web app](#config-revisions-from-the-web-app)). Their shape is `WatcherConfigSettings`: `watch_directory`, `file_patterns`, `run_detection.pattern`, `run_detection.recursive`, `upload_mode`, `stability_period_seconds`, `max_stability_wait_seconds`, and `upload_parallelism`. `RunningConfig` is the connection fields plus the full `InstrumentConfig` the runtime runs.
+
+A file written before 1.5.0 has those settings under `instrument:`, next to `id`, and may have `enabled`, which never had an effect. `config_io.legacy_settings` reads them for the one-time migration, and drops `enabled`.
 
 ### Run detection
 
@@ -364,9 +357,19 @@ From 1.4.5 the watcher reports every file it gives up on with `POST /watchers/:i
 
 ## Config revisions from the web app
 
-From watcher 1.4.0, admins can edit a watcher's config in the web app. The server stores each change as a numbered config revision, and the watcher applies it without a restart. The code lives in `WatcherSupervisor` in `runtime.py`, with the validation and merge helpers in `remote_config.py`. The CLI `watch` command and the Windows service both run a `WatcherSupervisor`.
+From watcher 1.4.0, admins can edit a watcher's settings in the web app. The server stores each change as a numbered config revision, and the watcher applies it without a restart. From 1.5.0 the settings live only in Data Hub: `config.yaml` keeps the connection fields, and changes made on the PC are revisions too (see [Changes made on the PC](#changes-made-on-the-pc)). The code lives in `WatcherSupervisor` in `runtime.py`, with the validation helpers in `remote_config.py`. The CLI `watch` command and the Windows service both run a `WatcherSupervisor`.
 
-An admin can change these fields: `watch_directory`, `file_patterns`, `run_detection.pattern`, `run_detection.recursive`, `upload_mode`, `stability_period_seconds`, `max_stability_wait_seconds`, and `upload_parallelism`. The environment, API URLs, watcher IDs, `initial_scan`, the instrument ID and `enabled` always come from the file on the PC.
+A revision holds these settings: `watch_directory`, `file_patterns`, `run_detection.pattern`, `run_detection.recursive`, `upload_mode`, `stability_period_seconds`, `max_stability_wait_seconds`, and `upload_parallelism`. The environment, API URLs, watcher IDs, `initial_scan` and the instrument ID always come from `config.yaml`.
+
+### The record of the applied settings (machine C)
+
+The watcher keeps the settings it runs in its state database, as one JSON value in `meta` under `applied_config` (`state.AppliedConfig`): the watcher ID, the revision, the settings in the shape of a revision's `settings`, and `unrecorded_reason`. `record_applied_config` writes it in one transaction, together with the seen revision, and removes the bookkeeping keys of watchers before 1.5.0. The record has three states:
+
+- **With a revision**: Data Hub has these settings as that revision. The normal state.
+- **Without a revision or a reason**: the settings haven't reached Data Hub. The watcher couldn't record them, or `init` or a switch of environment couldn't send them. The next start sends them again.
+- **Without a revision, with a reason**: Data Hub refused them, for example for a run-detection pattern with a Python-only named group. The watcher runs them anyway, reports a `settings_not_recorded` error event with Data Hub's reason, and `config show` prints it. `config edit` replaces them.
+
+The record is written after the runtime has started with the new settings, so it always holds what runs. A record of another watcher (after `init` registered a new one on a PC that keeps its state database) is ignored, and `claim_config_revisions` removes it.
 
 ### The revision protocol
 
@@ -374,28 +377,63 @@ An admin can change these fields: `watch_directory`, `file_patterns`, `run_detec
 - The heartbeat reply carries `config_revision`, the server's latest revision.
 - If the reply's number is higher than the last revision this watcher has seen, the heartbeat thread signals the supervisor. "Seen" covers revisions the watcher applied, rejected, or found already resolved, so a rejected revision is never fetched again.
 - The seen and applied numbers are stored with the watcher ID they belong to. If `init` registers a new watcher on a PC that keeps its state DB, they are dropped, because the new watcher's revisions start again at 1.
-- The supervisor calls `GET /watchers/:id/config-revisions/latest`, which returns the pending revision if there is one, else the highest. A revision that isn't `pending` is only recorded as seen. It is also recorded as applied if its status is `applied` and its settings match the running config, as with a revision the server made from this watcher's own push.
-- A pending revision is merged into the running config and checked with the same rules as the server. The watcher also checks that the folder exists and can be listed, which only the PC can do.
+- The supervisor calls `GET /watchers/:id/config-revisions/latest`, which returns the pending revision if there is one, else the highest. A revision that isn't `pending` is only recorded as seen. It is also recorded as applied if its status is `applied` and its settings match the running settings, as with the revision the server made from the push of an old `config.yaml` at the settings migration.
+- A pending revision is checked with the same rules as the server. The watcher also checks that the folder exists and can be listed, which only the PC can do. A watcher with no settings yet skips the folder check: it has nothing else to run, so it takes the settings and waits for the folder (see [The waiting state](#the-waiting-state)).
 - If a check fails, the watcher posts `rejected` with the reason to `POST /watchers/:id/config-revisions/:revision/result`, logs a warning, and keeps running unchanged.
-- If the checks pass, the watcher saves `config.yaml`, rebuilds its loops (below), posts `applied`, and pushes the new YAML through `PUT /watchers/:id/config` with `based_on_revision`.
-- A revision whose settings the watcher already runs needs no rebuild. If `config.yaml` differs, as after `config edit` on a running PC (the watcher reads the file only at startup), the watcher still saves the revision over it, so a restart doesn't bring the edit back.
-- The saved file keeps the folder exactly as the revision has it. The server treats different slashes, letter case and trailing separators as the same folder, but it can't tell that a path resolves elsewhere, such as a mapped drive that resolves to a UNC path, or a symlink. A push with the resolved form would be recorded as a new edit on the PC and as a folder move, which cancels pending upload requests. Loading the file resolves the folder again.
+- If the checks pass, the watcher rebuilds its loops (below), stores the record, and posts `applied`. It pushes nothing. From 1.5.0 the result route, given the `X-Data-Hub-Watcher-Version` header, does what the push used to do for a folder change: it reverts the instrument's queued uploads to `detected` and records `upload_requests_cancelled`.
+- A revision whose settings the watcher already runs needs no rebuild. The watcher stores the record and posts `applied`.
+- The record keeps the folder exactly as the revision has it, and the runtime resolves it when it is built. The server treats different slashes, letter case and trailing separators as the same folder, but it can't tell that a path resolves elsewhere, such as a mapped drive that resolves to a UNC path, or a symlink.
 - A result the server didn't receive (no connection, a 5xx, or a reply the watcher couldn't read) is kept in `meta` and retried after each successful heartbeat, including after a restart. A 404 or 409 isn't retried.
 
-After an offline conflict that the web change won, the server keeps the web revision pending and stores the PC's edit after it as a higher `superseded` revision. Heartbeat replies then announce the superseded number, but `…/latest` returns the pending web revision first, so the watcher applies that. The next fetch returns the superseded revision, which is only recorded as seen: the watcher never applies it or reports a result for it, and stops fetching.
+When an offline edit of an old `config.yaml` loses to a newer web change at the settings migration, the server keeps the web revision pending and stores the PC's edit after it as a higher `superseded` revision. Heartbeat replies then announce the superseded number, but `…/latest` returns the pending web revision first, so the watcher applies that. The next fetch returns the superseded revision, which is only recorded as seen: the watcher never applies it or reports a result for it, and stops fetching.
 
 Applying runs on the main thread, in `WatcherSupervisor.poll`, never on the heartbeat thread, because the rebuild has to stop and join the heartbeat.
 
+### Changes made on the PC
+
+`init`, `config edit` and a switch of environment send settings through `POST /watchers/:id/config-revisions/from-pc` with `{ base_revision, settings }`, using the watcher's own token. The server stores a pending `pc` revision, supersedes any older pending one, and answers `{ revision, status, watcher_status }`. A `base_revision` that isn't the latest is refused with 409 and `details.reason: "stale_revision"`, and settings equal to the latest are refused with 400 ("No changes"). The running watcher then applies the revision like any other.
+
+`init` checks the settings with Data Hub's rules before it registers the watcher. When it can't send them afterwards, other than with a 400, it stores them on the PC as a record without a revision (`_keep_settings_for_next_start` in `cli.py`), so the first start sends them (`RESEND`) instead of waiting with no settings. A successful send stores nothing, and the first start applies revision 1 from Data Hub (`FETCH`).
+
+`config edit` (machine F) starts from the newest pending or applied revision, or from the PC's own settings when Data Hub has none, asks for each setting, and checks the folder and the values locally. It sends nothing when nothing changed from the settings in Data Hub, and sends settings that only the PC has even when nothing changed. The edit is based on the highest revision, whatever its status, as the server requires. It then waits for the result by listing the revisions every `CONFIG_EDIT_POLL_SECONDS` (3 s) for up to `CONFIG_EDIT_WAIT_SECONDS` (120 s), and ends with one exit code per outcome (`ConfigEditExit` in `constants.py`):
+
+| Code | Outcome |
+| --- | --- |
+| 0 | Applied, or nothing changed |
+| 4 | Saved, and the watcher isn't running (`watcher_status` isn't `watching` or `waiting`), so it applies the change at its next start |
+| 5 | Still pending after the wait |
+| 6 | Superseded by a newer revision before the watcher applied it |
+| 7 | Rejected by the watcher, with its reason |
+| 8 | Stale base: someone saved a change after the edit started. Nothing was saved |
+| 9 | Data Hub, or the local check, refused the settings. Nothing was saved |
+| 10 | The watch folder can't be watched. Nothing was sent |
+
 ### Startup sync
 
-At startup the watcher pushes its config, if the checksum differs from the server's, with two extra fields:
+At each start, `WatcherSupervisor._settle_settings_at_start` reads two facts: whether `config.yaml` still has the settings of a watcher before 1.5.0 (`config_io.has_legacy_settings`), and the record of the applied settings. `startup_row` turns them into one row of table D, and each row has its own unit test in `watcher/tests/test_config_revisions.py`:
 
-- `based_on_revision`: the highest revision it had applied.
-- `modified_at`: the config file's modification time.
+| Old settings in `config.yaml` | Record | Row | What the start does |
+| --- | --- | --- | --- |
+| yes | none, or one an older watcher ran after | `MIGRATE` | Push the file once, then record the settings on the server, store the record, and save `config.yaml` without the settings |
+| yes | yes | `STRIP_ONLY` | Save `config.yaml` without the settings, then go on as the record's row |
+| no | with a revision | `NORMAL` | Apply a revision saved while the watcher was stopped, else run the record |
+| no | no revision, no reason | `RESEND` | Record the settings on the server again |
+| no | no revision, with a reason | `RUN_UNRECORDED` | Run the record, after applying a pending revision |
+| no | none | `FETCH` | Apply the pending revision, else adopt the newest applied one, else wait with the "no settings" reason (machine E) |
 
-The server uses them to settle a conflict between an edit made on the PC while offline and a pending web change. The newer one wins, and the other stays in the history. The watcher also records the checksum it pushed (`config_synced_checksum`) and logs when the file was edited on the PC since the last sync.
+A watcher from 1.4.0 that ran after the record was stored, as after a rollback and an update to 1.5.0 again, wrote its own keys back (`StateDB.has_legacy_config_keys`). `record_applied_config` removes them, so with a record they mean the file is newer: the start drops the record and takes `MIGRATE`. Without them, a record and the old settings mean a crash before the file was saved (`STRIP_ONLY`).
 
-If the push reply's `config_revision` is higher than anything the watcher has seen, or if nothing was pushed, the watcher fetches the latest revision and applies it before the monitor starts. `config edit`, `config open` and `init` send `modified_at` on their pushes too.
+`MIGRATE` pushes the old file through `PUT /watchers/:id/config` with `based_on_revision` (the `config_revision_applied` the older watcher kept) and `modified_at` (the file's modification time), and queues `config_synced` with trigger `migration`. The server settles an edit made on the PC while the watcher was stopped against a pending web change as it did before 1.5.0: the newer one wins, and the other stays in the history. A failed push queues `config_sync_failed` and the start goes on. When the old settings aren't valid, for example with `run_detection` left out, `MIGRATE` sends nothing and logs one error that names the file and the problem. The settings stay in the file for the next start, and the watcher waits with no settings.
+
+Recording the settings on the server (`_record_on_server`) first applies a pending revision. If the record still has no revision, it lists the revisions: when the newest applied one has the running settings, the record takes its number. The folders are compared after both are resolved (`runs_same_settings`), because the server stored an old `config.yaml`'s folder as typed, such as a mapped drive or a link, and the watcher runs the folder it resolves to. Otherwise it sends the settings through `from-pc`, based on the newest revision, and applies the new revision. A stale base means a newer change arrived, which is applied instead. A 400 stores Data Hub's reason in the record and reports `settings_not_recorded`. Any other failure stores the record without a revision, for `RESEND` at the next start.
+
+The record is stored before `config.yaml` is saved without the settings, so a crash in between leaves `STRIP_ONLY` for the next start, and never a PC with no settings. Outside `MIGRATE` the watcher never pushes `config.yaml` and never writes it.
+
+### Switching environments (machine H)
+
+Each environment has its own registration and its own settings in Data Hub. `config set-environment` (and the switch inside `config edit`) writes only the connection fields. When the target registration has revisions, the watcher uses them at its next start. When it has none, new or reused, the switch sends the current environment's settings as its revision 1 through `from-pc`. When that send fails, other than with a 400, the switch stores them as a record without a revision for the target, so its first start sends them (`RESEND`). It stores nothing when the target's revisions couldn't be read, because the target may have settings of its own, which must win.
+
+A switch made while `config.yaml` still has old settings (1.5.0 hasn't started since it was installed) uses them as the current settings. Before it saves the file without them, it stores them as a record without a revision for the environment it leaves, so that watcher sends them at its next start there. That start skips the push of the old file, so an edit made on the PC while it was offline isn't weighed against a pending web change: the pending change is applied. Otherwise the file's settings become a new revision, unless the newest applied one already has them. The switch doesn't need the old environment to be reachable, which a start does.
 
 ### The in-process rebuild
 
@@ -407,9 +445,9 @@ Applying a revision doesn't restart the process:
 
 The post-upgrade marker check (`report_upgrade_outcome`) runs only for the first runtime or waiting state of a process, never on a rebuild. If the updater has just written a marker for the restart it requested, a rebuild would otherwise consume it, report a false failure, and delete the Windows worker's request sentinel before the worker reads it.
 
-If anything fails after the old loops stop, the watcher writes the previous `config.yaml` back byte for byte, starts the previous config again, and reports the revision as `rejected`.
+If anything fails after the old loops stop, the watcher starts the previous settings again and reports the revision as `rejected`. The record still holds the previous settings, because it is written only after the new runtime has started.
 
-Before saving, the watcher re-reads the environment, watcher ID and instrument ID from `config.yaml`. If `config set-environment` switched the file to something else while the watcher was running, it rejects the revision instead of undoing the switch.
+The watcher doesn't write `config.yaml` when it applies a revision, so a `config set-environment` while it runs takes effect at the next start and doesn't conflict with a revision.
 
 The Windows service still exits with code 1 for an auto-update restart and for a refused start-up, so the SCM recovery actions are unchanged for those. A deregistered watcher is the exception: the service returns normally, so it exits with 0 and the SCM leaves it stopped. See [A deregistered watcher](#a-deregistered-watcher).
 
@@ -429,6 +467,8 @@ State rows are keyed by the path relative to the watch folder, so after a folder
 ### The waiting state
 
 A missing or unreadable watch folder no longer stops the config from loading. `config validate`, `init` and `config edit` still report it, so an operator at the PC hears about it.
+
+From 1.5.0 the watcher also waits when it has no settings at all (machine E): a new registration whose settings Data Hub refused at `init`, or a state database that was deleted before the settings reached Data Hub. Its heartbeats send the `status_reason` `no_settings` (`NO_SETTINGS_STATUS_REASON` in `constants.py`, which must match the server's constant of the same name), so the web app shows **Waiting: no settings** and the connection reason `no_settings` instead of a missing folder. The log and the console say `NO_SETTINGS_REASON` ("No settings yet. Run `data-hub-watcher config edit` on this PC."), and the watcher queues one `no_settings` error event whose `details.reason` is that sentence. The waiting heartbeat announces new revisions as usual, and the first revision is applied without the folder check, so a revision for a folder that isn't there yet moves the watcher to "watch_directory not found" instead of being rejected.
 
 If the folder is missing or unreadable at startup, the watcher starts in the waiting state:
 
@@ -475,7 +515,7 @@ The waiting state replaces the old behavior of exiting at startup, which made th
 
 ### Settings Data Hub can't read
 
-The server reads the editable settings out of each pushed `config.yaml` with the same rules it applies to web edits. The watcher runs some configs those rules refuse: more than 50 file patterns, a pattern longer than 200 characters, or a Python-style named group such as `(?P<run>…)` in the run regex. For such a config the server records no revision for edits made on the PC, and the web app shows a notice on the watcher page's Settings tab naming the setting it can't read. `init` and `config edit` refuse those values, `config validate` warns about them without failing, and the watcher logs a warning at startup. Existing configs still load.
+The server checks settings with the same rules for web edits, for `from-pc` revisions, and for the settings in a pushed `config.yaml`. The watcher runs some settings those rules refuse: more than 50 file patterns, a pattern longer than 200 characters, or a Python-style named group such as `(?P<run>…)` in the run regex. Before 1.5.0, for such a config the server recorded no revision for edits made on the PC, and the web app showed a notice on the watcher page's Settings tab naming the setting it can't read. From 1.5.0 such settings can only come from the migration of an old `config.yaml`: `from-pc` refuses them with 400, and the watcher keeps running them in the record with Data Hub's reason (see [The record of the applied settings](#the-record-of-the-applied-settings-machine-c)). `init` and `config edit` refuse those values, and `config validate` warns about them without failing.
 
 ### Older servers
 
@@ -491,7 +531,7 @@ The watcher maintains one SQLite database per environment at `~/.data-hub/watche
 - `baseline_files` — files that already existed on disk when a `new-only` environment was first entered, keyed on `relative_path`. A baseline row means "skip" (never uploaded), as opposed to `uploaded_files` which means "sent". Unlike `uploaded_files`, baseline rows are never pruned. Empty in `full`-scan (production) environments.
 - `pending_uploads` — auto-mode uploads that have not succeeded yet, keyed on `relative_path`. A row is added in the transaction that records the accepted run report and its `detected_files` rows (from 1.4.1; before that, a separate write when the run detector handed the file to the uploader), so an auto-mode file is never recorded as reported without one. Files reported without upload (the report-only rescan after a config change) never get a row, and neither does anything in manual mode. A row is removed when the file is uploaded by any path. On startup the upload worker retries every row once. Each start counts as one attempt, including a retry that raised an unexpected error; after `MAX_PENDING_UPLOAD_ATTEMPTS` (3) the row is dropped with an `upload_retries_exhausted` event. From 1.4.5 every failed attempt is reported to Data Hub, and the last one drops the row only once Data Hub has the report (see [Files the watcher gives up on](#files-the-watcher-gives-up-on)). A file that can't be read yet isn't an attempt (from 1.4.2): its row keeps its count, and the upload worker tries the file again on every poll (see **Uploader** above). Nor is a file of a run that Data Hub refused as deleted (from 1.4.3): its row keeps its count and stays, and each start asks the server one or a few times for the run. A row whose file is no longer on disk is dropped with a `pending_upload_missing` event, or from 1.4.5 once Data Hub has the report. While the watch folder itself is gone or not answering, no row is dropped and no attempt is counted (from 1.4.3; see [The waiting state](#the-waiting-state)). `detected_files` can't serve this purpose: hydration treats every reported file as handled, and `uploaded_files` is pruned while `detected_files` is not, so "detected but not uploaded" would also match every file uploaded more than 90 days ago.
 - `pending_events` — events the watcher queued that the server hasn't taken yet (from 1.4.3), tagged with the watcher ID, and sent after a restart if the process was killed first. See [Saved events](#saved-events). A watcher that registered again on the same PC keeps the file, and its predecessor's rows are deleted at start. Rows are deleted as soon as the server has the events. An older watcher ignores the table.
-- `meta` — a small key/value store. Holds the preview deployment URL the database was seeded against, so the watcher can reset local state when a preview is redeployed to a new URL. From 1.4.0 it also holds the config revision bookkeeping described in [Config revisions from the web app](#config-revisions-from-the-web-app): `config_revision_seen`, `config_revision_applied`, `config_synced_checksum`, and `config_revision_unsent_result`, plus `config_revision_watcher_id`, the watcher those belong to.
+- `meta` — a small key/value store. Holds the preview deployment URL the database was seeded against, so the watcher can reset local state when a preview is redeployed to a new URL. From 1.4.0 it also holds the config revision bookkeeping described in [Config revisions from the web app](#config-revisions-from-the-web-app): `config_revision_seen` and `config_revision_unsent_result`, plus `config_revision_watcher_id`, the watcher those belong to. From 1.5.0 it holds `applied_config`, the record of the applied settings, which is where the watcher's settings live on the PC. The 1.4 keys `config_revision_applied` and `config_synced_checksum` are read once by the settings migration and removed when the first record is stored.
 
 Logs are written to `C:\ProgramData\DataHubWatcher\watcher.log` on Windows and `~/.data-hub/watcher.log` on macOS/Linux (10 MB rotating, 5 backups). Both the CLI `watch` command and the Windows service write to the same file so a single `Get-Content -Wait` (or `tail -F`) covers all entry points.
 
@@ -542,7 +582,7 @@ The watcher's primary observability surface is the per-watcher event log served 
 | Event type | When |
 | --- | --- |
 | `watcher_started` / `watcher_stopped` | Process lifecycle. The stopped message distinguishes a normal stop from an upgrade-driven restart and, from 1.4.1, from the Windows service stopping because Windows is shutting down (`Service stopped: Windows is shutting down`). `watcher_stopped` is also emitted in the *old* environment as a breadcrumb when the watcher switches environments. |
-| `config_synced` | Local config differed from the remote checksum and was pushed. Triggered by `init`, `config edit`, `config open`, on watcher startup, and after applying a config revision (`trigger=config_revision`). The server writes one with `details.kind="config_revision_applied"` when the watcher reports a revision as applied; a rejected revision becomes an `error` event with `details.kind="config_revision_rejected"`, also written by the server. The server also emits one with `details.kind="upload_requests_cancelled"` (and `cancelled_count`) when a `watch_directory` change drained pending upload requests. |
+| `config_synced` | From 1.5.0, the settings migration pushed an old `config.yaml` (`trigger=migration`). Before 1.5.0, local config differed from the remote checksum and was pushed, triggered by `init`, `config edit`, `config open`, on watcher startup, and after applying a config revision (`trigger=config_revision`). The server writes one with `details.kind="config_revision_applied"` when the watcher reports a revision as applied; a rejected revision becomes an `error` event with `details.kind="config_revision_rejected"`, also written by the server. The server also emits one with `details.kind="upload_requests_cancelled"` (and `cancelled_count`) when a `watch_directory` change drained pending upload requests. |
 | `run_reported` | A run was POSTed to the API for the first time. |
 | `file_uploaded` / `upload_failed` | Per-file upload outcome. `file_uploaded` details carry `s3_key` and `sha256` and, from 1.3.0, `size_bytes`, `prep_seconds` (hashing and the upload-URL request, which run together, or one after the other for a file that was found unreadable before, from 1.4.2), `upload_seconds` (from the first upload slot taken until the single PUT succeeds or the multipart complete call returns, so later waits for a slot and retry backoff count, and, from 1.4.3, the second hash of a restart after a rejected checksum), and `part_count` (1 for a single PUT). `upload_failed` carries the S3 key and last error. The one for a run that Data Hub refused as deleted (from 1.4.3) carries `error`, `reason: "run_deleted"` and `run_id` instead, and no S3 key. From 1.4.2 `upload_failed` is also queued, once per file, when a file can't be read yet (see **Uploader** above): the message reads `Can't read scan.csv yet (Permission denied). Trying again on each upload poll.` (on Windows, the reason is the OS's text for the sharing violation), and `details` carry `error` (the OS error text), `will_retry: true`, `relative_path`, `run_id` and, for a requested file, `file_id`. The event for the upload itself follows once the file goes through. |
 | `upload_requests_cancelled` | The server writes this one, never the watcher, and `POST /watchers/:id/events` rejects it. A run was deleted while some of its files waited in the upload queue, so the server reverted them to `detected`. It goes on the instrument's active watcher, and none is written when the instrument has no active watcher. `details` is `{kind: "upload_requests_cancelled", reason: "run_deleted", run_id, cancelled_count}`. Only run deletion uses this type. The other server-side cancellations keep theirs: a watcher stop or removal and an instrument retirement write `watcher_stopped`, the offline sweep writes `error`, and a `watch_directory` change writes `config_synced`. All of them put `kind: "upload_requests_cancelled"` in `details`. |
@@ -556,7 +596,9 @@ The watcher's primary observability surface is the per-watcher event log served 
 | Kind | Meaning |
 | --- | --- |
 | `run_report_failed` | POST/PATCH against `/instruments/:id/runs[/:run_id]` failed. Emitted for the first of a row of retried failures, including ones from new files in the run, and for every 4xx because it is not retried. `details` includes `operation`, `status_code` (0 when no HTTP status came back), `file_count`. From 1.4.3 a 409 for a run deleted on Data Hub is emitted once per run per process, with `reason: "run_deleted"` as well, instead of for every file (see **Run detector** above). When the uploader meets the refusal first, it queues an `upload_failed` event with the same reason instead. |
-| `config_sync_failed` | The startup `PUT /watchers/:id/config` (or its checksum probe) failed. |
+| `config_sync_failed` | From 1.5.0, the push of an old `config.yaml` at the settings migration failed. Before 1.5.0, the startup `PUT /watchers/:id/config` (or its checksum probe) failed. |
+| `settings_not_recorded` | From 1.5.0. Data Hub refused, with a 400, the settings the watcher runs when it tried to record them as a revision, so the watcher runs them without a revision. `details.reason` has Data Hub's message. Only settings that never reached Data Hub can hit this, which are mostly settings moved out of an old `config.yaml`. |
+| `no_settings` | From 1.5.0. The watcher has no settings, on the PC or in Data Hub, so it waits for them. `details.reason` is the waiting reason. |
 | `stability_timeout` | A file kept changing past the configured max wait (default 5 minutes) and was abandoned. `details.max_wait_seconds` reports the cap used. |
 | `stable_callback_failed` | The on-stable-file callback raised. |
 | `state_write_failed` | The server accepted a run report, but writing it to the state database failed (a full disk, say). The watcher retries the write, and uploads nothing and sends nothing more for that run until it works. Emitted for the first of a row of failed writes for a run. `details` includes `run_id`, `error`, `file_count`. |

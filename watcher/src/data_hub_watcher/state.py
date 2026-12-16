@@ -24,6 +24,7 @@ gives us cooperative serialisation without ever surfacing
 
 from __future__ import annotations
 import contextlib
+import json
 import logging
 import sqlite3
 import threading
@@ -32,6 +33,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -43,12 +45,12 @@ BASELINE_SEEDED_META_KEY = "baseline_seeded"
 # `meta` keys for remote config revisions (see `runtime.WatcherSupervisor`).
 # "Seen" is the highest revision this watcher has handled, whether it applied,
 # rejected or skipped it, so a rejected revision is never fetched again.
-# "Applied" is the highest revision the running config matches.
 CONFIG_REVISION_SEEN_META_KEY = "config_revision_seen"
-CONFIG_REVISION_APPLIED_META_KEY = "config_revision_applied"
-# Checksum of the config file the last time it was pushed to the server, so
-# startup can tell whether the file was edited on the PC since then.
-CONFIG_SYNCED_CHECKSUM_META_KEY = "config_synced_checksum"
+# The settings the watcher runs, as one JSON record (`AppliedConfig`), from
+# watcher 1.5.0. It replaces the two keys below, which older versions wrote.
+APPLIED_CONFIG_META_KEY = "applied_config"
+LEGACY_CONFIG_REVISION_APPLIED_META_KEY = "config_revision_applied"
+LEGACY_CONFIG_SYNCED_CHECKSUM_META_KEY = "config_synced_checksum"
 # A revision result (`applied` or `rejected`) that couldn't be sent yet, as
 # JSON, so it is retried instead of leaving the revision pending forever.
 CONFIG_REVISION_UNSENT_RESULT_META_KEY = "config_revision_unsent_result"
@@ -58,10 +60,63 @@ CONFIG_REVISION_UNSENT_RESULT_META_KEY = "config_revision_unsent_result"
 CONFIG_REVISION_WATCHER_META_KEY = "config_revision_watcher_id"
 _CONFIG_REVISION_META_KEYS = (
     CONFIG_REVISION_SEEN_META_KEY,
-    CONFIG_REVISION_APPLIED_META_KEY,
-    CONFIG_SYNCED_CHECKSUM_META_KEY,
+    APPLIED_CONFIG_META_KEY,
+    LEGACY_CONFIG_REVISION_APPLIED_META_KEY,
+    LEGACY_CONFIG_SYNCED_CHECKSUM_META_KEY,
     CONFIG_REVISION_UNSENT_RESULT_META_KEY,
 )
+
+
+@dataclass(frozen=True)
+class AppliedConfig:
+    """The settings a watcher runs, and how Data Hub knows them (watcher 1.5.0).
+
+    One per state database, so one per environment. *settings* are in the shape of
+    a config revision's settings (`models.WatcherConfigSettings`), kept as a plain
+    dict so settings that Data Hub refused can still be stored and run.
+
+    *revision* is the config revision these settings are, or `None` while they
+    aren't on Data Hub yet: during the move from `config.yaml`, or after Data Hub
+    refused them. *unrecorded_reason* is Data Hub's reason for a refusal, so the
+    watcher doesn't send the same settings again at every start.
+    """
+
+    watcher_id: str
+    revision: int | None
+    settings: dict[str, Any]
+    unrecorded_reason: str | None = None
+
+    def to_json(self) -> str:
+        return json.dumps(
+            {
+                "watcher_id": self.watcher_id,
+                "revision": self.revision,
+                "settings": self.settings,
+                "unrecorded_reason": self.unrecorded_reason,
+            }
+        )
+
+    @classmethod
+    def from_json(cls, raw: str) -> AppliedConfig | None:
+        """The record in *raw*, or `None` when it can't be read."""
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        watcher_id = data.get("watcher_id")
+        revision = data.get("revision")
+        settings = data.get("settings")
+        reason = data.get("unrecorded_reason")
+        if (
+            not isinstance(watcher_id, str)
+            or not (revision is None or (isinstance(revision, int) and revision > 0))
+            or not isinstance(settings, dict)
+            or not (reason is None or isinstance(reason, str))
+        ):
+            return None
+        return cls(watcher_id, revision, settings, reason)
 
 
 class _PerThreadHandle:
@@ -676,9 +731,10 @@ class StateDB:
         """Tie the config revision keys to *watcher_id*. Returns whether they were reset.
 
         Keys recorded for another watcher, or before the owner was recorded,
-        are dropped. Otherwise a watcher registered again on the same PC would
-        compare its new revisions (1, 2, …) against the old watcher's numbers
-        and ignore every change until it caught up.
+        are dropped, the record of the applied settings among them. Otherwise a
+        watcher registered again on the same PC would compare its new revisions
+        (1, 2, …) against the old watcher's numbers and ignore every change until
+        it caught up.
         """
         owner = self.get_meta(CONFIG_REVISION_WATCHER_META_KEY)
         if owner == watcher_id:
@@ -698,8 +754,25 @@ class StateDB:
     def config_revision_seen(self) -> int | None:
         return self._get_int_meta(CONFIG_REVISION_SEEN_META_KEY)
 
-    def config_revision_applied(self) -> int | None:
-        return self._get_int_meta(CONFIG_REVISION_APPLIED_META_KEY)
+    def legacy_config_revision_applied(self) -> int | None:
+        """The applied revision a watcher before 1.5.0 recorded, for the move from config.yaml."""
+        return self._get_int_meta(LEGACY_CONFIG_REVISION_APPLIED_META_KEY)
+
+    def has_legacy_config_keys(self) -> bool:
+        """Whether a watcher before 1.5.0 wrote its config revision keys here.
+
+        `record_applied_config` removes them in the same transaction that stores the record.
+        So with a record, they mean that an older watcher ran after it, as after a rollback.
+        """
+        cur = self._conn.execute(
+            "SELECT 1 FROM meta WHERE key IN (?, ?) LIMIT 1",
+            (LEGACY_CONFIG_REVISION_APPLIED_META_KEY, LEGACY_CONFIG_SYNCED_CHECKSUM_META_KEY),
+        )
+        return cur.fetchone() is not None
+
+    def forget_applied_config(self) -> None:
+        """Remove the record of the applied settings, when it is known to be out of date."""
+        self.delete_meta(APPLIED_CONFIG_META_KEY)
 
     def record_config_revision_seen(self, revision: int) -> None:
         """Raise the last-seen revision to *revision*. Never lowers it."""
@@ -707,16 +780,45 @@ class StateDB:
         if current is None or revision > current:
             self.set_meta(CONFIG_REVISION_SEEN_META_KEY, str(revision))
 
-    def record_config_revision_applied(self, revision: int) -> None:
-        """Record *revision* as applied, which also counts as seen."""
-        self.set_meta(CONFIG_REVISION_APPLIED_META_KEY, str(revision))
-        self.record_config_revision_seen(revision)
+    def applied_config(self) -> AppliedConfig | None:
+        """The record of the settings the watcher runs, or `None` if there is none."""
+        raw = self.get_meta(APPLIED_CONFIG_META_KEY)
+        if raw is None:
+            return None
+        record = AppliedConfig.from_json(raw)
+        if record is None:
+            logger.warning("Ignoring an unreadable record of the applied settings: %r", raw)
+        return record
 
-    def synced_config_checksum(self) -> str | None:
-        return self.get_meta(CONFIG_SYNCED_CHECKSUM_META_KEY)
+    def record_applied_config(self, record: AppliedConfig) -> None:
+        """Store *record* in one transaction.
 
-    def record_synced_config_checksum(self, checksum: str) -> None:
-        self.set_meta(CONFIG_SYNCED_CHECKSUM_META_KEY, checksum)
+        A record with a revision also counts that revision as seen. The keys that
+        watchers before 1.5.0 kept for the same purpose are removed. With no owner of the
+        config revision keys yet (see `claim_config_revisions`), the record's watcher
+        becomes their owner, so the next claim keeps the record.
+        """
+        with self._write_lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (APPLIED_CONFIG_META_KEY, record.to_json()),
+            )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)",
+                (CONFIG_REVISION_WATCHER_META_KEY, record.watcher_id),
+            )
+            if record.revision is not None:
+                self._conn.execute(
+                    "INSERT INTO meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value "
+                    "WHERE CAST(meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)",
+                    (CONFIG_REVISION_SEEN_META_KEY, str(record.revision)),
+                )
+            self._conn.execute(
+                "DELETE FROM meta WHERE key IN (?, ?)",
+                (LEGACY_CONFIG_REVISION_APPLIED_META_KEY, LEGACY_CONFIG_SYNCED_CHECKSUM_META_KEY),
+            )
+            self._conn.commit()
 
     def clear_pending_uploads(self) -> int:
         """Delete every `pending_uploads` row. Returns rows removed.

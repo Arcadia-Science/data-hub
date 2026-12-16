@@ -273,13 +273,19 @@ def test_a_token_not_bound_to_the_watcher_gets_403_on_every_watcher_call(
     pushed_config = pc.config_path.read_text(encoding="utf-8")
     pushed_checksum = "sha256:" + hashlib.sha256(pushed_config.encode()).hexdigest()
 
-    # Every route the watcher calls for itself checks the binding. The two that write its config
-    # matter most: a copied key must not be able to change what an admin sees, or answer for a
-    # revision.
+    # Every route the watcher calls for itself checks the binding. The ones that write its
+    # config matter most: a copied key must not be able to change what an admin sees, send
+    # settings as the PC, or answer for a revision.
     refused = {
         "GET upload-queue": server.get(f"{base}/upload-queue", token=other),
         "GET config-checksum": server.get(f"{base}/config-checksum", token=other),
         "GET config-revisions/latest": server.get(f"{base}/config-revisions/latest", token=other),
+        "POST config-revisions/from-pc": _post(
+            server,
+            f"{base}/config-revisions/from-pc",
+            other,
+            {"base_revision": 1, "settings": pc.revision_settings(upload_mode="manual")},
+        ),
         "GET update-check": server.get(f"{base}/update-check", token=other),
         "POST heartbeat": _post(server, f"{base}/heartbeat", other, {"status": "watching"}),
         "POST events": _post(server, f"{base}/events", other, {"events": []}),
@@ -295,13 +301,15 @@ def test_a_token_not_bound_to_the_watcher_gets_403_on_every_watcher_call(
     }
     assert {name: r.status_code for name, r in refused.items()} == {name: 403 for name in refused}
 
-    # The refused calls changed nothing (the pushed file was not stored), and the bound token
-    # still works.
+    # The refused calls changed nothing (the pushed file was not stored, and the history is
+    # still the settings `init` sent), and the bound token still works.
     assert server.get(f"{base}/upload-queue", token=watcher_token).status_code == 200
     row = server.watcher(pc.watcher_id)
     assert (row.status, row.last_heartbeat_at) == ("registered", None)
     assert (row.config_yaml, row.config_checksum) == (None, None)
-    assert admin.config_revisions(pc.watcher_id) == []
+    assert [(r["revision"], r["status"]) for r in admin.config_revisions(pc.watcher_id)] == [
+        (1, "pending")
+    ]
     assert row.registered_by_token == admin.token_id(watcher_token)
 
 

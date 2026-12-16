@@ -9,7 +9,10 @@
 // instrument response carries.
 
 import type { EffectiveStatus } from "@/lib/api/watcher-status";
-import { isRestartStopReason } from "@/lib/api/watcher-status";
+import {
+  isNoSettingsReason,
+  isRestartStopReason,
+} from "@/lib/api/watcher-status";
 
 export type InstrumentLifecycleStatus = "pending" | "active" | "inactive";
 
@@ -25,6 +28,10 @@ export type ConnectionState = (typeof CONNECTION_STATES)[number];
 export const CONNECTION_REASONS = [
   // The watcher is running but can't find its watch folder.
   "folder_missing",
+  // The watcher is running but has no settings, so it waits for someone to run
+  // `data-hub-watcher config edit` on the instrument PC (watcher 1.5.0 and
+  // later).
+  "no_settings",
   // No heartbeat for 5 minutes, or no return from a restart within 15.
   "unresponsive",
   // The watcher registered but sent no heartbeat within 15 minutes of its
@@ -114,9 +121,10 @@ export interface InstrumentWatcher {
   sharedComputerWith: SharedComputerInstrument[];
   status: EffectiveStatus;
   /**
-   * The stored `status_reason`: the missing folder of a `waiting` watcher, or
-   * the restart or update reason of a `stopped` one. It stays while a
-   * restart's 15 minutes have passed and the status reads `stale`.
+   * The stored `status_reason`: why a `waiting` watcher waits (the problem with
+   * its folder, or `no_settings`), or the restart or update reason of a
+   * `stopped` one. It stays while a restart's 15 minutes have passed and the
+   * status reads `stale`.
    */
   statusReason: string | null;
   uploadMode: UploadMode;
@@ -155,7 +163,12 @@ export function computeConnection(
     case "registered":
       return { state: "connecting", reason: null };
     case "waiting":
-      return { state: "offline", reason: "folder_missing" };
+      return {
+        state: "offline",
+        reason: isNoSettingsReason(watcher.statusReason)
+          ? "no_settings"
+          : "folder_missing",
+      };
     case "stale":
       // A watcher that never sent a heartbeat is a `registered` one past its
       // time limit: it was set up but never started, or can't reach Data Hub.
@@ -192,7 +205,7 @@ export type InstrumentBadgeState = "pending" | "retired" | ConnectionState;
  *    minutes haven't passed: Restarting.
  * 6. Watcher is watching, with a heartbeat inside 5 minutes: Online.
  * 7. Anything else (unresponsive, never checked in, stopped by someone,
- *    waiting for its folder): Offline.
+ *    waiting for its folder or for settings): Offline.
  *
  * Rows 3 to 7 are the connection's state, which `computeConnection` decides.
  */

@@ -363,6 +363,10 @@ describe("describeEvent: event types", () => {
         "config_revision",
         "Sent the settings file to Data Hub to apply a settings change",
       ],
+      [
+        "migration",
+        "Sent the settings file to Data Hub as the watcher moved its settings from the file into Data Hub",
+      ],
       ["something-new", "Sent the settings file to Data Hub"],
     ])("a push on %s", (trigger, text) => {
       const event = describe_(
@@ -657,6 +661,41 @@ describe("describeEvent: error kinds", () => {
     ).toBe("The watcher rejected settings revision 2");
   });
 
+  it("no_settings", () => {
+    const event = error(
+      "no_settings",
+      {
+        reason:
+          "No settings yet. Run `data-hub-watcher config edit` on this PC.",
+      },
+      "No settings yet. Run `data-hub-watcher config edit` on this PC."
+    );
+    expect(event.label).toBe("No settings");
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "The watcher has no settings yet, so it is waiting. Run data-hub-watcher config edit on the instrument PC to set them."
+    );
+  });
+
+  it("settings_not_recorded", () => {
+    const event = error("settings_not_recorded", {
+      reason: "Use at most 50 file patterns.",
+    });
+    expect(event.label).toBe("Settings refused");
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "Data Hub refused the settings on the instrument PC, so they aren't in the settings history. The watcher keeps running them. Run data-hub-watcher config edit on the PC to change them."
+    );
+    expect(event.facts).toEqual([
+      {
+        kind: "value",
+        label: "Reason",
+        value: "Use at most 50 file patterns.",
+      },
+    ]);
+    expect(error("settings_not_recorded").facts).toEqual([]);
+  });
+
   it("an error of another kind keeps the watcher's own message", () => {
     const event = error("brand_new_kind", {}, "The watcher's own words.");
     expect(event.label).toBe("Error");
@@ -695,6 +734,8 @@ describe("describeEvent: never shows a raw name", () => {
     "watch_directory_unavailable",
     "unsafe_upload_path",
     "config_revision_rejected",
+    "no_settings",
+    "settings_not_recorded",
     "upload_requests_cancelled",
     "a_kind_nobody_wrote_yet",
   ];
