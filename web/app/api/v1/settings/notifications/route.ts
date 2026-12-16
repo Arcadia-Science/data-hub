@@ -9,30 +9,10 @@ import {
   updatePreferences,
 } from "@/lib/api/notifications";
 import { withApiRoute } from "@/lib/api/route-handler";
-
-// Single source of truth mapping snake_case API keys to their camelCase DTO
-// counterparts. The schema, request parsing, and response serialization are
-// all derived from this so a new toggle only has to be added here.
-const PREFERENCE_FIELDS = {
-  runs_all_muted: "runsAllMuted",
-  comments_attributed_enabled: "commentsAttributedEnabled",
-  comments_participated_enabled: "commentsParticipatedEnabled",
-  generic_enabled: "genericEnabled",
-  slack_runs_enabled: "slackRunsEnabled",
-  slack_comments_attributed_enabled: "slackCommentsAttributedEnabled",
-  slack_comments_participated_enabled: "slackCommentsParticipatedEnabled",
-  slack_generic_enabled: "slackGenericEnabled",
-  feedback_submitted_enabled: "feedbackSubmittedEnabled",
-  feedback_updated_enabled: "feedbackUpdatedEnabled",
-  slack_feedback_submitted_enabled: "slackFeedbackSubmittedEnabled",
-  slack_feedback_updated_enabled: "slackFeedbackUpdatedEnabled",
-  upload_failed_enabled: "uploadFailedEnabled",
-  slack_upload_failed_enabled: "slackUploadFailedEnabled",
-  instrument_offline_enabled: "instrumentOfflineEnabled",
-  slack_instrument_offline_enabled: "slackInstrumentOfflineEnabled",
-} as const satisfies Record<string, keyof NotificationPreferencesDto>;
-
-type ApiPreferenceKey = keyof typeof PREFERENCE_FIELDS;
+import {
+  type ApiPreferenceKey,
+  PREFERENCE_FIELDS,
+} from "@/lib/notifications/preference-fields";
 
 // PUT body is a partial: every key is optional and only present fields
 // are written. Defaults live on the column, so a missing key on a fresh
@@ -101,7 +81,7 @@ export const GET = withApiRoute(async () => {
 // ---------------------------------------------------------------------------
 // PUT /api/v1/settings/notifications
 //
-// Partial update of the three boolean prefs. Per-instrument subscriptions
+// Partial update of the boolean prefs. Per-instrument subscriptions
 // have their own endpoint (`/instruments/:instrumentId`) so a single
 // switch toggle can be written without re-sending the whole bag.
 // ---------------------------------------------------------------------------
