@@ -104,6 +104,27 @@ function watcherPresetScopes(): readonly Scope[] {
 // Every scope a watcher needs: the Watcher preset.
 const WATCHER_SCOPES: ReadonlySet<Scope> = new Set(watcherPresetScopes());
 
+/**
+ * Whether Settings → Access tokens lists a token under Instrument watchers.
+ * It does when the token registered a watcher, deregistered ones included,
+ * like `tokenMayAdminister`. It also does when the token has exactly the
+ * Watcher preset's scopes, so a token made for a lab PC is listed there
+ * before the watcher registers with it.
+ */
+export function isWatcherToken(token: {
+  registeredWatcher: boolean;
+  scopes: readonly string[];
+}): boolean {
+  if (token.registeredWatcher) {
+    return true;
+  }
+  const scopes = new Set(token.scopes);
+  return (
+    scopes.size === WATCHER_SCOPES.size &&
+    [...WATCHER_SCOPES].every((scope) => scopes.has(scope))
+  );
+}
+
 function isLegacyScope(scope: string): boolean {
   return scope === "*" || Object.hasOwn(LEGACY_SCOPE_EXPANSIONS, scope);
 }
