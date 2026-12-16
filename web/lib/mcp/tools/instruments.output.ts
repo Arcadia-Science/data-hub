@@ -40,7 +40,7 @@ export const instrumentWatcherSchema = z
       .string()
       .nullable()
       .describe(
-        "Why the watcher is waiting (the missing folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
+        "Why the watcher is waiting (`no_settings` when it has no settings, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
       ),
     lastHeartbeatAt: isoDateTime.nullable(),
     watchDirectory: z
@@ -75,7 +75,9 @@ export const instrumentConnectionSchema = z
     reason: z
       .enum(CONNECTION_REASONS)
       .nullable()
-      .describe("Why the instrument is offline. Null in every other state."),
+      .describe(
+        "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
+      ),
   })
   .describe(
     "Whether new files can reach Data Hub. `online`: the watcher checked in within 5 minutes. `restarting`: the watcher stopped for a Windows restart or an automatic update less than 15 minutes ago. `connecting`: the watcher registered and hasn't sent a heartbeat yet, for up to 15 minutes after it registered or the instrument was confirmed; after that the instrument is `offline` with reason `never_checked_in`. `offline`: anything else. This does not take the instrument's status into account: a pending instrument can be `online`."

@@ -487,9 +487,9 @@ export const watchers = pgTable(
     // `waiting` watcher goes stale after 5 minutes without a heartbeat, and a
     // `stopped` one only if it stopped for a restart and is not back in 15.
     status: watcherStatusEnum("status").notNull().default("registered"),
-    // Why the watcher is `waiting` (for example the missing folder), or why it
-    // is `stopped` for a restart (`system_shutdown` or `auto_update`). NULL
-    // otherwise, including for any other stop.
+    // Why the watcher is `waiting` (`no_settings`, or the problem with its
+    // folder), or why it is `stopped` for a restart (`system_shutdown` or
+    // `auto_update`). NULL otherwise, including for any other stop.
     statusReason: text("status_reason"),
     // Highest revision number in `watcher_config_revisions` for this
     // watcher. NULL until the first revision exists.

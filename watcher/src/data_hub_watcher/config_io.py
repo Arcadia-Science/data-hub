@@ -1,13 +1,15 @@
 from __future__ import annotations
 import hashlib
+import os
 from pathlib import Path
+from typing import Any
 
 import click
 import yaml
 from pydantic import ValidationError
 
 from data_hub_watcher.constants import DEFAULT_CONFIG_DIR
-from data_hub_watcher.models import WatcherConfig
+from data_hub_watcher.models import LEGACY_SETTINGS_KEYS, InstrumentConfig, WatcherConfig
 
 
 def ensure_config_dir() -> Path:
@@ -16,8 +18,8 @@ def ensure_config_dir() -> Path:
     return DEFAULT_CONFIG_DIR
 
 
-def load_config(path: Path) -> WatcherConfig:
-    """Read *path* as YAML and return a validated `WatcherConfig`."""
+def _read_mapping(path: Path) -> dict[Any, Any]:
+    """*path* parsed as a YAML mapping, or a `ClickException` that says what is wrong."""
     if not path.exists():
         raise click.ClickException(f"Config file not found: {path}")
 
@@ -40,42 +42,75 @@ def load_config(path: Path) -> WatcherConfig:
 
     if not isinstance(data, dict):
         raise click.ClickException(f"Expected a YAML mapping in {path}, got {type(data).__name__}")
+    return data
 
+
+def _validation_failed(exc: ValidationError, heading: str) -> click.ClickException:
+    errors = exc.errors()
+    lines = [f"{heading} ({len(errors)} error(s)):"]
+    for err in errors:
+        loc = " → ".join(str(line) for line in err["loc"])
+        lines.append(f"  • {loc}: {err['msg']}")
+    return click.ClickException("\n".join(lines))
+
+
+def load_config(path: Path) -> WatcherConfig:
+    """Read *path* as YAML and return a validated `WatcherConfig`.
+
+    A file written before watcher 1.5.0 still has the settings under
+    `instrument:`. It loads, and the settings are left out: read them with
+    `legacy_settings`.
+    """
+    data = _read_mapping(path)
     try:
         # `model_validate`, not `WatcherConfig(**data)`: a top-level key that isn't a string
         # (`1:`, `on:` and `yes:` are not strings in YAML) would make the call raise TypeError.
         return WatcherConfig.model_validate(data)
     except ValidationError as exc:
-        errors = exc.errors()
-        lines = [f"Config validation failed ({len(errors)} error(s)):"]
-        for err in errors:
-            loc = " → ".join(str(line) for line in err["loc"])
-            lines.append(f"  • {loc}: {err['msg']}")
-        raise click.ClickException("\n".join(lines)) from exc
+        raise _validation_failed(exc, "Config validation failed") from exc
 
 
-def save_config(
-    config: WatcherConfig, path: Path, *, watch_directory_text: str | None = None
-) -> None:
-    """Serialize *config* to YAML and write to *path*.
+def has_legacy_settings(path: Path) -> bool:
+    """Whether `config.yaml` at *path* still has the settings block of a watcher before 1.5.0."""
+    instrument = _read_mapping(path).get("instrument")
+    return isinstance(instrument, dict) and any(key in instrument for key in LEGACY_SETTINGS_KEYS)
 
-    *watch_directory_text* replaces the resolved folder in the file. A config
-    revision from the web app passes the folder as the admin typed it, so the
-    YAML pushed back afterwards matches the revision. The server treats
-    different slashes, letter case and trailing separators as the same
-    folder, but not a path that resolves elsewhere, such as a mapped drive
-    that resolves to a UNC path or a symlink, and would record the resolved
-    form as a new edit. Loading the file resolves the folder again.
+
+def legacy_settings(path: Path) -> InstrumentConfig | None:
+    """The settings in an old `config.yaml`'s `instrument:` block, or `None` if it has none.
+
+    Watcher 1.5.0 moves them to Data Hub once (see `WatcherSupervisor.start`) and
+    then removes them from the file. `enabled` is dropped: it never had an effect.
+    Raises `ClickException` when the block is there but isn't valid, which an older
+    watcher would have refused to start with too.
+    """
+    if not has_legacy_settings(path):
+        return None
+    instrument = _read_mapping(path)["instrument"]
+    try:
+        return InstrumentConfig.model_validate(instrument)
+    except ValidationError as exc:
+        raise _validation_failed(exc, f"The settings in {path} are not valid") from exc
+
+
+def save_config(config: WatcherConfig, path: Path) -> None:
+    """Serialize *config* to YAML and write it to *path*, replacing the file in one step.
+
+    A crash part-way through leaves the old file, never half of the new one.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    data = config.model_dump(mode="python")
-    _convert_paths(data)
-    if watch_directory_text is not None:
-        data["instrument"]["watch_directory"] = watch_directory_text
-
+    data = config.model_dump(mode="json")
     raw = yaml.dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True)
-    path.write_text(raw, encoding="utf-8")
+    # Beside the file, so the replace stays on one filesystem. A plain `open` keeps the
+    # permissions an ordinary save would give the file.
+    tmp = path.with_name(f"{path.name}.tmp")
+    try:
+        tmp.write_text(raw, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def config_checksum(path: Path) -> str:
@@ -83,20 +118,3 @@ def config_checksum(path: Path) -> str:
     contents = path.read_bytes()
     digest = hashlib.sha256(contents).hexdigest()
     return f"sha256:{digest}"
-
-
-def _convert_paths(obj: object) -> None:
-    """Recursively convert `Path` values to strings for YAML serialization."""
-    if isinstance(obj, dict):
-        for key in list(obj.keys()):
-            val = obj[key]
-            if isinstance(val, Path):
-                obj[key] = str(val)
-            else:
-                _convert_paths(val)
-    elif isinstance(obj, list):
-        for i, val in enumerate(obj):
-            if isinstance(val, Path):
-                obj[i] = str(val)
-            else:
-                _convert_paths(val)

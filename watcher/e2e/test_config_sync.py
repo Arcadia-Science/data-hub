@@ -1,36 +1,38 @@
-"""Config sync: the PC's ``config.yaml`` and the server's copy, kept in step.
+"""Config revisions: settings changed in Data Hub or on the PC, applied by the running watcher.
 
 The real watcher runs from a ``uv tool`` install, and every scenario drives it from outside:
-``config.yaml`` edited while it is stopped or running, revisions an admin saves through the
-REST routes, and faults the proxy puts on the config routes. What each test checks is what the
-server holds (the watcher row, the revision history, the events) and what the PC ends up
-with (``config.yaml``, the state database).
+revisions an admin saves through the REST routes, changes made on the PC with the real
+``config edit``, and faults the proxy puts on the config routes. What each test checks is what
+the server holds (the watcher row, the revision history, the events) and what the PC ends up
+with (the watcher's record of the settings it applied, in the state database).
 
-The behavior under test lives in ``WatcherSupervisor`` (``runtime.py``: the startup push,
-``apply_config_revision``, the in-process rebuild) and, on the server, in
-``lib/api/watcher-config/revisions.ts``. Two things worth knowing before reading a test:
+From watcher 1.5.0 the settings live in Data Hub, and ``config.yaml`` says only how to reach
+it. The ``watcher`` fixture sends the settings as revision 1, as ``init`` does, and the first
+start applies them. Moving the settings out of an older ``config.yaml`` is in
+``test_settings_migration.py``.
 
-* An admin can save a revision only after the watcher has sent a heartbeat, because the server
-  needs to know its version. ``_start`` waits for the first heartbeat.
-* The watcher reads ``config.yaml`` only at start. An edit made while it runs does nothing
-  until the next start, which is intended.
+The behavior under test lives in ``WatcherSupervisor`` (``runtime.py``:
+``apply_config_revision``, the in-process rebuild, the waiting state), in ``config edit``
+(``cli.py``) and, on the server, in ``lib/api/watcher-config/revisions.ts``. An admin can save
+a revision only after the watcher has sent a heartbeat, because the server needs to know its
+version. ``_start`` waits for the first heartbeat.
 """
 
 from __future__ import annotations
-import hashlib
 import json
-import os
 import re
 import time
-import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
 from data_hub_shared.testing_proxy import FaultProxy
+from data_hub_watcher.constants import NO_SETTINGS_STATUS_REASON, ConfigEditExit
+from data_hub_watcher.runtime import NO_SETTINGS_REASON
 from e2e_support.admin import Admin
-from e2e_support.drivers import WatcherDriver
+from e2e_support.drivers import EditAnswers, RunDetection, WatcherDriver
 from e2e_support.factory import WatcherFactory
 from e2e_support.files import payload, write_file
 from e2e_support.server import ServerView, WatcherRow
@@ -42,15 +44,15 @@ pytestmark = pytest.mark.e2e
 UNSENT_RESULT_KEY = "config_revision_unsent_result"
 
 # Config routes, as the watcher calls them (the part after /api/v1/watchers/<id>/).
-CHECKSUM_ROUTE = "config-checksum"
 PUSH_ROUTE = "config"
 LATEST_ROUTE = "config-revisions/latest"
 
-# The route that takes a revision's verdict, and the route the config is pushed to. As patterns
-# for the proxy, which searches the request path and query.
+# Routes as patterns for the proxy, which searches the request path and query: the one that
+# takes a revision's verdict, the one the watcher fetches the latest revision from, and the
+# one `config edit` sends a change to.
 RESULT_PATH = r"/config-revisions/\d+/result$"
-PUSH_PATH = r"/config$"
-CHECKSUM_PATH = r"/config-checksum$"
+LATEST_PATH = r"/config-revisions/latest$"
+FROM_PC_PATH = r"/config-revisions/from-pc$"
 
 
 # ---------------------------------------------------------------------------
@@ -68,15 +70,11 @@ def _start(pc: WatcherDriver, server: ServerView) -> WatcherRow:
     return server.wait_for_watcher_status(pc.watcher_id, "watching")
 
 
-def _edit_config(pc: WatcherDriver, **instrument: Any) -> None:
-    """Change settings of the instrument in ``config.yaml``, as a person editing the file does."""
-    config = pc.load_config()
-    edited = config.instrument.model_copy(update=instrument)
-    pc.write_config(config.model_copy(update={"instrument": edited}))
-
-
-def _checksum(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+def _settings_on_pc(pc: WatcherDriver) -> dict[str, Any]:
+    """The settings the watcher applied, from its record in the state database."""
+    record = pc.applied_config()
+    assert record is not None, "the watcher has no record of applied settings"
+    return record.settings
 
 
 # The text of a `watcher_started` event starts with the role of the process, which the driver
@@ -100,10 +98,10 @@ def _running_pid(pc: WatcherDriver) -> int:
 
 
 def _config_calls(proxy: FaultProxy, watcher_id: str) -> list[str]:
-    """``METHOD route`` of each request the watcher sent to its config routes, oldest first.
+    """``METHOD route`` of each request sent to the watcher's config routes, oldest first.
 
-    The route is the part after ``/api/v1/watchers/<id>/``, so a checksum check reads
-    ``GET config-checksum`` and a push ``PUT config``.
+    The route is the part after ``/api/v1/watchers/<id>/``, so a fetch of the latest revision
+    reads ``GET config-revisions/latest`` and a push of an old config.yaml ``PUT config``.
     """
     prefix = f"/api/v1/watchers/{watcher_id}/"
     calls: list[str] = []
@@ -123,6 +121,13 @@ def _unsent_result(pc: WatcherDriver) -> dict[str, Any] | None:
 def _pending_upload_paths(pc: WatcherDriver) -> list[str]:
     rows = pc.state_query("SELECT relative_path FROM pending_uploads ORDER BY rowid")
     return [str(row[0]) for row in rows]
+
+
+def _wait_for_from_pc(proxy: FaultProxy) -> None:
+    """Wait until `config edit` has sent its change, which a ``delay`` fault holds."""
+    proxy.wait_for_request(
+        lambda r: r.method == "POST" and re.search(FROM_PC_PATH, r.path) is not None, 60
+    )
 
 
 class Revisions:
@@ -150,8 +155,10 @@ class Revisions:
         """Wait until the revision has this status and return it."""
 
         def reached() -> dict[str, Any] | None:
-            revision = self.admin.config_revision(self.watcher_id, number)
-            return revision if revision["status"] == status else None
+            matches = [
+                r for r in self.admin.config_revisions(self.watcher_id) if r["revision"] == number
+            ]
+            return matches[0] if matches and matches[0]["status"] == status else None
 
         return wait_until(
             reached,
@@ -174,116 +181,8 @@ def _wait_for_row(
 
 
 # ---------------------------------------------------------------------------
-# The push at start
+# Revisions from the web app
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.covers("config.startup->pushed", "event.config_synced->emitted")
-def test_first_start_pushes_the_config_as_a_pc_revision(
-    watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
-) -> None:
-    pc = watcher()
-    # A registered watcher has no config on the server yet.
-    before = server.watcher(pc.watcher_id)
-    assert (before.config_checksum, before.config_yaml) == (None, None)
-    assert admin.config_revisions(pc.watcher_id) == []
-
-    _start(pc, server)
-
-    # It asked for the server's checksum, found none, and pushed the file.
-    assert _config_calls(proxy, pc.watcher_id)[:2] == [
-        f"GET {CHECKSUM_ROUTE}",
-        f"PUT {PUSH_ROUTE}",
-    ]
-    row = server.watcher(pc.watcher_id)
-    assert row.config_checksum == _checksum(pc.config_path)
-    assert row.config_yaml == pc.config_path.read_text(encoding="utf-8")
-
-    # The server recorded the pushed settings as the first revision, made on the PC.
-    [first] = admin.config_revisions(pc.watcher_id)
-    assert (first["revision"], first["source"], first["status"]) == (1, "pc", "applied")
-    assert first["settings"]["watch_directory"] == str(pc.watch_dir)
-    assert first["settings"]["file_patterns"] == ["*.csv"]
-    assert first["created_by_token"] is not None
-    assert (row.config_revision, row.applied_config_revision) == (1, 1)
-
-    # And the watcher said so: one `config_synced` event, with the trigger.
-    [synced] = server.wait_for_events(
-        pc.watcher_id, event_type="config_synced", message_contains="trigger=startup"
-    )
-    assert synced.details == {"trigger": "startup"}
-    assert synced.message == "Config synced (trigger=startup)"
-
-
-@pytest.mark.covers("config.startup->push_skipped")
-def test_restart_with_an_unchanged_config_pushes_nothing(
-    watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
-) -> None:
-    pc = watcher()
-    _start(pc, server)
-    server.wait_for_event(pc.watcher_id, event_type="config_synced")
-    assert pc.stop() == 0
-    server.wait_for_watcher_status(pc.watcher_id, "stopped")
-    pushed = server.watcher(pc.watcher_id)
-    proxy.clear_log()
-
-    _start(pc, server)
-    # Its second `watcher_started` event is queued after the sync, so by the time it is
-    # stored, a `config_synced` event from this start would be too.
-    server.wait_for_events(pc.watcher_id, event_type="watcher_started", count=2)
-
-    calls = _config_calls(proxy, pc.watcher_id)
-    assert f"GET {CHECKSUM_ROUTE}" in calls
-    assert f"PUT {PUSH_ROUTE}" not in calls
-    assert len(server.events(pc.watcher_id, event_type="config_synced")) == 1
-    assert [r["revision"] for r in admin.config_revisions(pc.watcher_id)] == [1]
-    assert server.watcher(pc.watcher_id).config_checksum == pushed.config_checksum
-
-
-@pytest.mark.covers("config.startup->push_failed", "event.config_sync_failed->emitted")
-def test_a_failed_config_sync_is_reported_and_the_watcher_still_starts(
-    watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
-) -> None:
-    pc = watcher()
-    config = pc.config_path.read_text(encoding="utf-8")
-
-    # First, the checksum check fails.
-    with proxy.fault("status", path=CHECKSUM_PATH, method="GET", status=503):
-        row = _start(pc, server)
-    assert pc.is_running()
-    assert row.status == "watching"
-    failed = server.wait_for_event(pc.watcher_id, event_type="error", kind="config_sync_failed")
-    assert failed.message.startswith("Could not check remote config checksum")
-    assert failed.details["error"]
-    assert pc.stop() == 0
-    assert f"PUT {PUSH_ROUTE}" not in _config_calls(proxy, pc.watcher_id), (
-        "a push was attempted although the checksum check failed"
-    )
-
-    # Then the push fails: the server has no checksum for the file, so the watcher sends it.
-    seen = server.last_event_id(pc.watcher_id)
-    with proxy.fault("status", path=PUSH_PATH, method="PUT", status=503):
-        _start(pc, server)
-    assert pc.is_running()
-    [push_failed] = server.wait_for_events(
-        pc.watcher_id, event_type="error", kind="config_sync_failed", after_id=seen
-    )
-    assert push_failed.message.startswith("Could not push config to API")
-    assert push_failed.details["checksum"] == _checksum(pc.config_path)
-    assert pc.stop() == 0
-
-    # Nothing reached the server in either start.
-    stored = server.watcher(pc.watcher_id)
-    assert (stored.config_checksum, stored.config_yaml) == (None, None)
-    assert admin.config_revisions(pc.watcher_id) == []
-    assert server.events(pc.watcher_id, event_type="config_synced") == []
-    assert pc.config_path.read_text(encoding="utf-8") == config
-
-    # The next start, with the server reachable, pushes it.
-    _start(pc, server)
-    server.wait_for_event(pc.watcher_id, event_type="config_synced", message_contains="startup")
-    assert server.watcher(pc.watcher_id).config_checksum == _checksum(pc.config_path)
-    assert Revisions(admin, server, pc.watcher_id).history() == [(1, "pc", "applied")]
 
 
 @pytest.mark.covers("config.revision->editable_after_first_heartbeat")
@@ -305,7 +204,9 @@ def test_a_watcher_can_be_edited_from_the_web_once_its_first_heartbeat_reports_i
     refused = admin.save_config_revision(pc.watcher_id, settings, base_revision=None)
     assert refused.status_code == 409, refused
     assert refused.body["error"]["details"]["watcher_version"] == "1.3.0"
-    assert revisions.history() == []
+
+    # The settings `init` sent are there, waiting for the watcher.
+    assert revisions.history() == [(1, "pc", "pending")]
 
     # The first heartbeat of the real watcher reports its version, and then the admin may edit.
     _start(pc, server)
@@ -314,207 +215,9 @@ def test_a_watcher_can_be_edited_from_the_web_once_its_first_heartbeat_reports_i
     revisions.wait_for(2, "applied")
 
 
-# ---------------------------------------------------------------------------
-# Edits made on the PC
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.covers("config.offline_edit->pushed_as_pc_revision", "event.config_synced->emitted")
-def test_an_edit_made_while_stopped_is_pushed_as_a_pc_revision(
-    watcher: WatcherFactory,
-    server: ServerView,
-    admin: Admin,
-    proxy: FaultProxy,
-    watch_dir: Path,
-    instrument_id: str,
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    _start(pc, server)
-    assert pc.stop() == 0
-    assert revisions.history() == [(1, "pc", "applied")]
-
-    # Someone adds a file pattern in the file while the watcher is stopped.
-    _edit_config(pc, file_patterns=["*.csv", "*.txt"])
-    proxy.clear_log()
-    _start(pc, server)
-
-    # The start pushed it: a second revision, from the PC, based on the one it had applied.
-    assert f"PUT {PUSH_ROUTE}" in _config_calls(proxy, pc.watcher_id)
-    assert revisions.history() == [(2, "pc", "applied"), (1, "pc", "applied")]
-    second = admin.config_revision(pc.watcher_id, 2)
-    assert second["settings"]["file_patterns"] == ["*.csv", "*.txt"]
-    assert second["created_by"] is None
-    assert second["created_by_token"] is not None
-    row = server.watcher(pc.watcher_id)
-    assert (row.config_revision, row.applied_config_revision) == (2, 2)
-    assert row.config_checksum == _checksum(pc.config_path)
-    synced = server.wait_for_events(
-        pc.watcher_id, event_type="config_synced", message_contains="trigger=startup", count=2
-    )
-    assert len(synced) == 2
-
-    # The edit is live: a pattern the first config didn't have is now uploaded.
-    notes = write_file(watch_dir / "RUN1" / "notes.txt", 300)
-    server.wait_for_uploaded(instrument_id, "RUN1", "RUN1/notes.txt", content=notes)
-
-
-@pytest.mark.covers(
-    "config.offline_conflict->web_change_wins", "event.config_revision_applied->recorded"
-)
-def test_an_older_edit_on_the_pc_loses_to_a_newer_web_change(
-    watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    _start(pc, server)
-    assert pc.stop() == 0
-
-    # Someone edits the file on the PC, and an hour later an admin saves a change.
-    web_settings = pc.revision_settings(file_patterns=["*.csv", "*.txt"])
-    _edit_config(pc, file_patterns=["*.csv", "*.dat"])
-    an_hour_ago = time.time() - 3600
-    os.utime(pc.config_path, (an_hour_ago, an_hour_ago))
-    web = revisions.save(web_settings)
-    assert (web["revision"], web["status"]) == (2, "pending")
-    proxy.clear_log()
-
-    _start(pc, server)
-
-    # The newer web change won and was applied. The PC's edit is kept in the history, above
-    # it, as superseded.
-    revisions.wait_for(2, "applied")
-    assert revisions.history() == [
-        (3, "pc", "superseded"),
-        (2, "web", "applied"),
-        (1, "pc", "applied"),
-    ]
-    superseded = admin.config_revision(pc.watcher_id, 3)
-    assert superseded["settings"]["file_patterns"] == ["*.csv", "*.dat"]
-    assert "revision 2" in superseded["status_reason"]
-    assert pc.load_config().instrument.file_patterns == ["*.csv", "*.txt"]
-    applied = server.wait_for_event(
-        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-    )
-    assert applied.details["revision"] == 2
-
-    # The heartbeats announce revision 3. The watcher looks at it once (the second fetch of
-    # this start, after the one that found revision 2), sees that it was superseded, and
-    # neither applies nor fetches it again.
-    def fetches() -> int:
-        return _config_calls(proxy, pc.watcher_id).count(f"GET {LATEST_ROUTE}")
-
-    wait_until(
-        lambda: fetches() == 2,
-        30,
-        lambda: server.dump(pc.watcher_id),
-        what="the watcher to look at the superseded revision",
-    )
-    stays_true(
-        lambda: (
-            fetches() == 2
-            and revisions.history()
-            == [(3, "pc", "superseded"), (2, "web", "applied"), (1, "pc", "applied")]
-            and server.watcher(pc.watcher_id).applied_config_revision == 2
-            and pc.load_config().instrument.file_patterns == ["*.csv", "*.txt"]
-        ),
-        5,
-        what="the superseded revision to stay unapplied",
-    )
-
-
-@pytest.mark.covers("config.offline_conflict->pc_edit_wins")
-def test_a_newer_edit_on_the_pc_beats_an_older_web_change(
-    watcher: WatcherFactory, server: ServerView, admin: Admin
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    _start(pc, server)
-    assert pc.stop() == 0
-
-    # An admin saves a change, and later someone edits the file on the PC.
-    web = revisions.save(pc.revision_settings(file_patterns=["*.csv", "*.txt"]))
-    assert (web["revision"], web["status"]) == (2, "pending")
-    _edit_config(pc, file_patterns=["*.csv", "*.dat"])
-    later = time.time() + 60
-    os.utime(pc.config_path, (later, later))
-
-    _start(pc, server)
-
-    # The edit won: it is a new applied revision, and the web change was superseded.
-    assert revisions.history() == [
-        (3, "pc", "applied"),
-        (2, "web", "superseded"),
-        (1, "pc", "applied"),
-    ]
-    assert (
-        "newer edit on the instrument PC"
-        in admin.config_revision(pc.watcher_id, 2)["status_reason"]
-    )
-    assert pc.load_config().instrument.file_patterns == ["*.csv", "*.dat"]
-    row = _wait_for_row(
-        server, pc.watcher_id, "revision 3 to be applied", lambda r: r.applied_config_revision == 3
-    )
-    assert row.config_revision == 3
-
-    # The watcher never applied the web change.
-    stays_true(
-        lambda: (
-            server.events(pc.watcher_id, kind="config_revision_applied") == []
-            and revisions.history()[1] == (2, "web", "superseded")
-        ),
-        4,
-        what="the superseded web revision to stay unapplied",
-    )
-
-
-@pytest.mark.covers("config.running_edit->ignored_until_restart")
-def test_an_edit_made_while_running_waits_for_the_next_start(
-    watcher: WatcherFactory,
-    server: ServerView,
-    admin: Admin,
-    watch_dir: Path,
-    instrument_id: str,
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    _start(pc, server)
-    server.wait_for_event(pc.watcher_id, event_type="config_synced")
-
-    # Someone adds a pattern to the file while the watcher runs.
-    _edit_config(pc, file_patterns=["*.csv", "*.txt"])
-    run = watch_dir / "RUN1"
-    data = write_file(run / "a.csv", 300)
-    notes = write_file(run / "notes.txt", 300)
-
-    # Nothing changes: the .csv is uploaded, the .txt is not seen, and nothing is pushed.
-    server.wait_for_uploaded(instrument_id, "RUN1", "RUN1/a.csv", content=data)
-    stays_true(
-        lambda: (
-            server.file(instrument_id, "RUN1", "RUN1/notes.txt") is None
-            and revisions.history() == [(1, "pc", "applied")]
-            and len(server.events(pc.watcher_id, event_type="config_synced")) == 1
-        ),
-        4,
-        what="the running watcher to ignore the edited file",
-    )
-
-    # The next start picks it up: it pushes the edit as a PC revision and uses the new pattern.
-    assert pc.stop() == 0
-    _start(pc, server)
-    assert revisions.history() == [(2, "pc", "applied"), (1, "pc", "applied")]
-    server.wait_for_uploaded(instrument_id, "RUN1", "RUN1/notes.txt", content=notes)
-
-
-# ---------------------------------------------------------------------------
-# Revisions from the web app
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.covers(
     "config.revision->applied",
     "event.config_revision_applied->recorded",
-    "event.config_synced->emitted",
     "event.watcher_started->emitted",
 )
 def test_an_admin_revision_is_applied_by_rebuilding_in_the_same_process(
@@ -539,8 +242,10 @@ def test_an_admin_revision_is_applied_by_rebuilding_in_the_same_process(
     # The next heartbeat reply carries the number; the watcher fetches the revision, applies it
     # and reports the result.
     revisions.wait_for(2, "applied")
-    applied = pc.load_config().instrument
-    assert (applied.upload_mode, applied.file_patterns) == ("manual", ["*.csv", "*.txt"])
+    record = pc.applied_config()
+    assert record is not None and record.revision == 2
+    applied = record.settings
+    assert (applied["upload_mode"], applied["file_patterns"]) == ("manual", ["*.csv", "*.txt"])
     assert f"GET {LATEST_ROUTE}" in _config_calls(proxy, pc.watcher_id)
     assert any(
         r.method == "POST" and r.path.endswith("/config-revisions/2/result") for r in proxy.requests
@@ -557,17 +262,10 @@ def test_an_admin_revision_is_applied_by_rebuilding_in_the_same_process(
     assert pc.pid == pid
     assert "Applying config revision 2" in pc.log_text()
 
-    # The server recorded the result. The watcher then pushed the new file, which matched the
-    # revision, so the push made no PC revision.
-    done = server.wait_for_event(
-        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-    )
-    assert done.details["revision"] == 2
-    pushed = server.wait_for_events(
-        pc.watcher_id, event_type="config_synced", message_contains="trigger=config_revision"
-    )
-    assert [e.details for e in pushed] == [{"trigger": "config_revision"}]
-    assert f"PUT {PUSH_ROUTE}" in _config_calls(proxy, pc.watcher_id)
+    # The server recorded the result. Nothing was pushed back, and config.yaml has no settings.
+    server.wait_for_revision_applied(pc.watcher_id, 2)
+    assert f"PUT {PUSH_ROUTE}" not in _config_calls(proxy, pc.watcher_id)
+    assert "watch_directory" not in pc.config_path.read_text(encoding="utf-8")
     assert revisions.history() == [(2, "web", "applied"), (1, "pc", "applied")]
 
     # The heartbeat reports the applied revision. Clear it on the server so the next
@@ -582,7 +280,6 @@ def test_an_admin_revision_is_applied_by_rebuilding_in_the_same_process(
         lambda r: r.applied_config_revision == 2,
     )
     assert row.config_revision == 2
-    assert row.config_checksum == _checksum(pc.config_path)
     wait_until(
         lambda: server.heartbeats(pc.watcher_id)[-1].upload_mode == "manual",
         30,
@@ -623,16 +320,13 @@ def test_a_revision_saved_while_stopped_is_applied_before_watching_starts(
     # new pattern picks out was found by the first scan.
     revisions.wait_for(2, "applied")
     assert revisions.history() == [(2, "web", "applied"), (1, "pc", "applied")]
-    assert pc.load_config().instrument.file_patterns == ["*.csv", "*.json"]
+    assert _settings_on_pc(pc)["file_patterns"] == ["*.csv", "*.json"]
     server.wait_for_file(instrument_id, "RUN1", "RUN1/waiting.json", status="detected")
 
     # There was no rebuild: the watcher announces a plain start, after the revision was applied.
     started = server.wait_for_events(pc.watcher_id, event_type="watcher_started", count=2)[-1]
     assert _is_start_message(pc, started.message), started.message
-    applied = server.wait_for_event(
-        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-    )
-    assert applied.details["revision"] == 2
+    applied = server.wait_for_revision_applied(pc.watcher_id, 2)
     assert applied.id < started.id
     assert not any("with config revision" in e.message for e in server.events(pc.watcher_id))
     assert pc.is_running()
@@ -651,7 +345,7 @@ def test_a_revision_that_fixes_the_folder_ends_the_waiting_without_a_restart(
     watch_dir: Path,
     instrument_id: str,
 ) -> None:
-    # The folder the config names doesn't exist, so the watcher starts waiting.
+    # The folder in the settings doesn't exist, so the watcher starts waiting.
     unplugged = tmp_path / "unplugged"
     pc = watcher(watch_dir=unplugged, create_watch_dir=False)
     revisions = Revisions(admin, server, pc.watcher_id)
@@ -663,7 +357,7 @@ def test_a_revision_that_fixes_the_folder_ends_the_waiting_without_a_restart(
         pc.watcher_id, event_type="error", kind="watch_directory_unavailable"
     )
     assert str(unplugged) in unavailable.message
-    # It still pushed its config at start, so the admin has a revision to build on.
+    # It still applied the settings `init` sent, so the admin has a revision to build on.
     assert revisions.history() == [(1, "pc", "applied")]
 
     # An admin points it at a folder that exists.
@@ -672,7 +366,7 @@ def test_a_revision_that_fixes_the_folder_ends_the_waiting_without_a_restart(
     revisions.wait_for(2, "applied")
     row = server.wait_for_watcher_status(pc.watcher_id, "watching")
     assert row.status_reason is None
-    assert pc.load_config().instrument.watch_directory == watch_dir
+    assert _settings_on_pc(pc)["watch_directory"] == str(watch_dir)
     assert pc.pid == pid
     resumed = server.wait_for_event(
         pc.watcher_id, event_type="watcher_started", message_contains="with config revision 2"
@@ -695,6 +389,7 @@ def test_a_revision_whose_folder_is_missing_is_rejected_and_not_fetched_again(
     revisions = Revisions(admin, server, pc.watcher_id)
     _start(pc, server)
     config_before = pc.config_path.read_bytes()
+    settings_before = _settings_on_pc(pc)
     missing = tmp_path / "not-there"
     proxy.clear_log()
 
@@ -711,8 +406,9 @@ def test_a_revision_whose_folder_is_missing_is_rejected_and_not_fetched_again(
     assert event.details["reason"] == rejected["status_reason"]
     assert event.message.startswith("Rejected config revision 2: ")
 
-    # It keeps running with the old config, untouched.
+    # It keeps running with the old settings, untouched.
     assert pc.config_path.read_bytes() == config_before
+    assert _settings_on_pc(pc) == settings_before
     assert pc.is_running()
     assert server.watcher(pc.watcher_id).status == "watching"
     assert len(server.events(pc.watcher_id, event_type="watcher_started")) == 1
@@ -757,10 +453,9 @@ def test_a_revision_equal_to_the_running_settings_is_applied_without_a_rebuild(
         (2, "web", "rejected"),
         (1, "pc", "applied"),
     ]
-    done = server.wait_for_events(
-        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-    )
-    assert [e.details["revision"] for e in done] == [3]
+    server.wait_for_revision_applied(pc.watcher_id, 3)
+    done = server.events(pc.watcher_id, event_type="config_synced", kind="config_revision_applied")
+    assert [e.details["revision"] for e in done] == [1, 3]
     row = _wait_for_row(
         server,
         pc.watcher_id,
@@ -770,7 +465,7 @@ def test_a_revision_equal_to_the_running_settings_is_applied_without_a_rebuild(
     assert row.config_revision == 3
 
     # No rebuild: one `watcher_started` event, no stop, the same process, the file untouched,
-    # and no push of a new file.
+    # and no push.
     assert len(server.events(pc.watcher_id, event_type="watcher_started")) == 1
     assert server.events(pc.watcher_id, event_type="watcher_stopped") == []
     assert "stopped" not in [b.status for b in server.heartbeats(pc.watcher_id)]
@@ -780,122 +475,7 @@ def test_a_revision_equal_to_the_running_settings_is_applied_without_a_rebuild(
     assert f"PUT {PUSH_ROUTE}" not in _config_calls(proxy, pc.watcher_id)
 
 
-@pytest.mark.covers("config.revision->no_rebuild_file_rewritten")
-def test_a_revision_equal_to_the_running_settings_overwrites_an_unapplied_edit_of_the_file(
-    watcher: WatcherFactory,
-    server: ServerView,
-    admin: Admin,
-    proxy: FaultProxy,
-    watch_dir: Path,
-    instrument_id: str,
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    # The first push fails, so the server has no copy of the file. (A push that finds the
-    # server's copy equal to the rewritten file is skipped, and this test is about the push.)
-    with proxy.fault("status", path=PUSH_PATH, method="PUT", status=503):
-        _start(pc, server)
-        server.wait_for_event(pc.watcher_id, event_type="error", kind="config_sync_failed")
-    pid = _running_pid(pc)
-    running = pc.revision_settings()
-    running_file = pc.config_path.read_bytes()
-    assert server.watcher(pc.watcher_id).config_yaml is None
-
-    # Someone edits the file while the watcher runs. It reads the file only at start, so the edit
-    # is not running.
-    _edit_config(pc, file_patterns=["*.csv", "*.txt"])
-    assert pc.config_path.read_bytes() != running_file
-    proxy.clear_log()
-
-    # An admin saves the settings that are running. The server takes it (it has no copy of the
-    # file to compare with), and the watcher finds that it needs no rebuild.
-    revisions.save(running)
-    revisions.wait_for(1, "applied")
-
-    # It saved the running settings over the edit, so the edit won't come back at the next
-    # restart, and pushed the file.
-    assert pc.config_path.read_bytes() == running_file
-    assert pc.load_config().instrument.file_patterns == ["*.csv"]
-    pushed = server.wait_for_events(
-        pc.watcher_id, event_type="config_synced", message_contains="trigger=config_revision"
-    )
-    assert [e.details for e in pushed] == [{"trigger": "config_revision"}]
-    assert _config_calls(proxy, pc.watcher_id).count(f"PUT {PUSH_ROUTE}") == 1
-    row = server.watcher(pc.watcher_id)
-    # The watcher writes the file in text mode, so on Windows its lines end in CRLF. The server
-    # keeps the YAML with LF.
-    assert row.config_yaml == running_file.decode("utf-8").replace("\r\n", "\n")
-    assert row.config_checksum == _checksum(pc.config_path)
-    # The push made no `pc` revision: it is the file of revision 1, which the admin saved.
-    assert revisions.history() == [(1, "web", "applied")]
-    _wait_for_row(
-        server,
-        pc.watcher_id,
-        "the applied revision to show",
-        lambda r: r.applied_config_revision == 1,
-    )
-
-    # No rebuild: the same process, one start event, no stop.
-    assert pc.pid == pid
-    assert len(server.events(pc.watcher_id, event_type="watcher_started")) == 1
-    assert server.events(pc.watcher_id, event_type="watcher_stopped") == []
-    assert "Applying config revision" not in pc.log_text()
-
-    # And the edit stays gone after a restart: nothing to push, and a .txt isn't picked up.
-    assert pc.stop() == 0
-    proxy.clear_log()
-    _start(pc, server)
-    server.wait_for_events(pc.watcher_id, event_type="watcher_started", count=2)
-    assert pc.load_config().instrument.file_patterns == ["*.csv"]
-    assert f"PUT {PUSH_ROUTE}" not in _config_calls(proxy, pc.watcher_id)
-    assert revisions.history() == [(1, "web", "applied")]
-    write_file(watch_dir / "RUN1" / "notes.txt", 300)
-    data = write_file(watch_dir / "RUN1" / "a.csv", 300)  # Written last, so it is the barrier.
-    server.wait_for_uploaded(instrument_id, "RUN1", "RUN1/a.csv", content=data)
-    assert server.file(instrument_id, "RUN1", "RUN1/notes.txt") is None
-
-
-@pytest.mark.covers(
-    "config.revision->rejected_foreign_config_file", "event.config_revision_rejected->recorded"
-)
-def test_a_revision_is_rejected_when_the_config_file_now_belongs_to_another_watcher(
-    watcher: WatcherFactory, server: ServerView, admin: Admin
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    _start(pc, server)
-    pid = _running_pid(pc)
-    config = pc.load_config()
-
-    # Someone on the PC points config.yaml at another watcher, as `config set-environment` does
-    # for another deployment, and the watcher has not been restarted.
-    pc.write_config(
-        config.model_copy(update={"watcher_ids": {config.environment: str(uuid.uuid4())}})
-    )
-    foreign_file = pc.config_path.read_bytes()
-
-    # An admin changes a setting.
-    revisions.save(pc.revision_settings(upload_mode="manual"))
-
-    rejected = revisions.wait_for(2, "rejected")
-    assert "different environment, watcher or instrument" in rejected["status_reason"]
-    event = server.wait_for_event(
-        pc.watcher_id, event_type="error", kind="config_revision_rejected"
-    )
-    assert event.details["revision"] == 2
-    assert event.details["reason"] == rejected["status_reason"]
-
-    # The file was not written over, and the watcher carries on with its old config.
-    assert pc.config_path.read_bytes() == foreign_file
-    assert pc.pid == pid
-    assert len(server.events(pc.watcher_id, event_type="watcher_started")) == 1
-    assert server.events(pc.watcher_id, event_type="watcher_stopped") == []
-    assert server.heartbeats(pc.watcher_id)[-1].upload_mode == "auto"
-    row = server.watcher(pc.watcher_id)
-    assert (row.status, row.config_revision, row.applied_config_revision) == ("watching", 2, 1)
-
-
-@pytest.mark.covers("config.revision->result_retried", "event.config_sync_failed->emitted")
+@pytest.mark.covers("config.revision->result_retried")
 def test_a_revision_result_the_server_missed_is_sent_after_the_next_heartbeat(
     watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
 ) -> None:
@@ -904,12 +484,8 @@ def test_a_revision_result_the_server_missed_is_sent_after_the_next_heartbeat(
     _start(pc, server)
     pid = _running_pid(pc)
 
-    # The watcher applies a revision, but neither its result nor the push of the new file
-    # (which would show the server that it applied it) gets through.
-    with (
-        proxy.fault("status", path=RESULT_PATH, method="POST", status=503),
-        proxy.fault("status", path=PUSH_PATH, method="PUT", status=503),
-    ):
+    # The watcher applies a revision, but its result doesn't get through.
+    with proxy.fault("status", path=RESULT_PATH, method="POST", status=503):
         revisions.save(pc.revision_settings(upload_mode="manual"))
         _wait_for_row(
             server,
@@ -919,20 +495,16 @@ def test_a_revision_result_the_server_missed_is_sent_after_the_next_heartbeat(
         )
 
         # It applied the revision, and kept the result because the server never got it.
-        assert pc.load_config().instrument.upload_mode == "manual"
+        assert _settings_on_pc(pc)["upload_mode"] == "manual"
         assert admin.config_revision(pc.watcher_id, 2)["status"] == "pending"
         kept = wait_until(lambda: _unsent_result(pc), 15, what="the watcher to keep the result")
         assert kept == {"revision": 2, "status": "applied", "reason": None}
-        server.wait_for_event(pc.watcher_id, event_type="error", kind="config_sync_failed")
         assert pc.is_running()
 
     # Once the server is reachable again, the next heartbeat makes it send the result.
     revisions.wait_for(2, "applied")
     wait_until(lambda: _unsent_result(pc) is None, 15, what="the kept result to be cleared")
-    done = server.wait_for_event(
-        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-    )
-    assert done.details["revision"] == 2
+    server.wait_for_revision_applied(pc.watcher_id, 2)
     assert pc.pid == pid
 
 
@@ -944,10 +516,7 @@ def test_a_revision_result_the_server_missed_is_sent_after_a_restart(
     revisions = Revisions(admin, server, pc.watcher_id)
     _start(pc, server)
 
-    with (
-        proxy.fault("status", path=RESULT_PATH, method="POST", status=503),
-        proxy.fault("status", path=PUSH_PATH, method="PUT", status=503),
-    ):
+    with proxy.fault("status", path=RESULT_PATH, method="POST", status=503):
         revisions.save(pc.revision_settings(upload_mode="manual"))
         _wait_for_row(
             server,
@@ -971,11 +540,8 @@ def test_a_revision_result_the_server_missed_is_sent_after_a_restart(
         wait_until(lambda: _unsent_result(pc) is None, 15, what="the kept result to be cleared")
     server.wait_for_watcher_status(pc.watcher_id, "watching")
     assert revisions.history() == [(2, "web", "applied"), (1, "pc", "applied")]
-    done = server.wait_for_event(
-        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-    )
-    assert done.details["revision"] == 2
-    assert pc.load_config().instrument.upload_mode == "manual"
+    server.wait_for_revision_applied(pc.watcher_id, 2)
+    assert _settings_on_pc(pc)["upload_mode"] == "manual"
 
 
 @pytest.mark.covers(
@@ -1024,9 +590,10 @@ def test_changing_the_watch_folder_drops_pending_uploads_and_reverts_the_queue(
 
         # The watcher dropped the rows that point into the old folder.
         assert _pending_upload_paths(pc) == []
-        assert pc.load_config().instrument.watch_directory == new_dir
+        assert _settings_on_pc(pc)["watch_directory"] == str(new_dir)
 
-        # The server took the request back out of the queue, and said so.
+        # The server took the request back out of the queue when the watcher reported the
+        # revision as applied, and said so. Nothing was pushed.
         reverted = server.wait_for_file(instrument_id, "RUN1", "RUN1/a.csv", status="detected")
         assert reverted.upload_requested_at is None
         cancelled = server.wait_for_event(
@@ -1035,6 +602,7 @@ def test_changing_the_watch_folder_drops_pending_uploads_and_reverts_the_queue(
         assert cancelled.details["cancelled_count"] == 1
         assert cancelled.details["previous_watch_directory"] == str(watch_dir)
         assert cancelled.details["watch_directory"] == str(new_dir)
+        assert f"PUT {PUSH_ROUTE}" not in _config_calls(proxy, pc.watcher_id)
 
     # With the server reachable again, nothing is retried against the new folder. The new
     # runtime retries its pending uploads before it polls the queue, so once a poll got through
@@ -1063,82 +631,6 @@ def test_changing_the_watch_folder_drops_pending_uploads_and_reverts_the_queue(
     # And the watcher works in the new folder.
     data = write_file(new_dir / "RUN2" / "b.csv", 300)
     server.wait_for_uploaded(instrument_id, "RUN2", "RUN2/b.csv", content=data)
-
-
-@pytest.mark.covers(
-    "config.folder_change->queue_drained_when_push_fails",
-    "config.folder_change->pending_uploads_cleared",
-    "event.config_sync_failed->emitted",
-)
-def test_a_folder_change_whose_push_fails_still_drains_the_queue_through_the_poll(
-    watcher: WatcherFactory,
-    server: ServerView,
-    admin: Admin,
-    proxy: FaultProxy,
-    tmp_path: Path,
-    watch_dir: Path,
-    instrument_id: str,
-) -> None:
-    pc = watcher()
-    revisions = Revisions(admin, server, pc.watcher_id)
-    new_dir = (tmp_path / "moved").resolve()
-    new_dir.mkdir()
-    _start(pc, server)
-
-    # A file is unfinished on the PC (a `pending_uploads` row) and queued on the server, and the
-    # queue can't be read, so it stays queued.
-    with (
-        proxy.fault("status", path=r"/request-upload-url$", method="POST", status=503),
-        proxy.fault("status", path=r"/upload-queue$", method="GET", status=503),
-    ):
-        write_file(watch_dir / "RUN1" / "a.csv", 300)
-        # The refused upload is reported at once, so the file is `upload_failed` (watcher 1.4.5).
-        detected = server.wait_for_file(instrument_id, "RUN1", "RUN1/a.csv", status="upload_failed")
-        wait_until(
-            lambda: _pending_upload_paths(pc) == ["RUN1/a.csv"],
-            15,
-            what="the file to be a pending upload",
-        )
-        assert admin.request_upload(instrument_id, "RUN1", [detected.id]).status_code == 200
-        server.wait_for_file(instrument_id, "RUN1", "RUN1/a.csv", status="upload_requested")
-        seen = server.last_event_id(pc.watcher_id)
-
-        # An admin moves the watcher to another folder, and the push of the new file fails.
-        with proxy.fault("status", path=PUSH_PATH, method="PUT", status=503):
-            revisions.save(pc.revision_settings(watch_directory=str(new_dir)))
-            revisions.wait_for(2, "applied")
-            failed = server.wait_for_event(
-                pc.watcher_id, event_type="error", kind="config_sync_failed", after_id=seen
-            )
-            assert failed.message.startswith("Could not push config to API")
-
-        # The watcher dropped its own rows, but the server's revert is part of the push, so the
-        # request is still queued, and the server still holds the old folder.
-        assert _pending_upload_paths(pc) == []
-        assert pc.load_config().instrument.watch_directory == new_dir
-        still_queued = server.file(instrument_id, "RUN1", "RUN1/a.csv")
-        assert still_queued is not None and still_queued.status == "upload_requested"
-        assert server.events(pc.watcher_id, kind="upload_requests_cancelled") == []
-        assert str(watch_dir) in (server.watcher(pc.watcher_id).config_yaml or "")
-
-    # With the queue readable again, the poll finds the file missing from the new folder, and
-    # after three polls reports it. The run's folder isn't in the new folder either.
-    failed = server.wait_for_file(
-        instrument_id, "RUN1", "RUN1/a.csv", status="upload_failed", timeout=60
-    )
-    assert failed.upload_failure_reason == "folder_missing"
-    assert failed.upload_requested_at is None
-    # The first event is the refused upload's, from before the folder changed.
-    events = server.wait_for_events(pc.watcher_id, event_type="uploads_failed", count=2)
-    assert [(e.details["run_id"], e.details["reason"]) for e in events] == [
-        ("RUN1", "upload_error"),
-        ("RUN1", "folder_missing"),
-    ]
-    assert server.events(pc.watcher_id, kind="queued_file_missing") == []
-    assert server.events(pc.watcher_id, kind="upload_request_cancelled") == []
-    # The queue was drained by the poll's report, not by a revert that came with a push.
-    assert server.events(pc.watcher_id, kind="upload_requests_cancelled") == []
-    assert server.upload_queue(pc.watcher_id) == []
 
 
 @pytest.mark.covers(
@@ -1183,39 +675,272 @@ def test_a_wider_scope_reports_old_files_without_uploading_them(
 
 
 # ---------------------------------------------------------------------------
-# More about results and rebuilds
+# Changes made on the PC with `config edit`
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.covers("config.revision->settled_by_push")
-def test_the_push_after_applying_proves_a_revision_whose_result_was_lost(
+@pytest.mark.covers(
+    "config.pc_edit->applied_while_running", "event.config_revision_applied->recorded"
+)
+def test_an_edit_on_the_pc_is_applied_by_the_running_watcher_without_a_restart(
+    watcher: WatcherFactory,
+    server: ServerView,
+    admin: Admin,
+    proxy: FaultProxy,
+    watch_dir: Path,
+    instrument_id: str,
+) -> None:
+    pc = watcher()
+    revisions = Revisions(admin, server, pc.watcher_id)
+    _start(pc, server)
+    pid = _running_pid(pc)
+    proxy.clear_log()
+
+    # Someone on the PC adds a file pattern and switches to manual uploads.
+    result = pc.config_edit(EditAnswers(file_patterns=["*.csv", "*.txt"], upload_mode="manual"))
+
+    # The command sent it as revision 2, waited, and says the watcher applied it.
+    assert result.returncode == ConfigEditExit.APPLIED, result.output
+    assert "Saved as revision 2" in result.stdout
+    assert "The watcher applied revision 2." in result.stdout
+    assert any(r.method == "POST" and re.search(FROM_PC_PATH, r.path) for r in proxy.requests)
+    assert revisions.history() == [(2, "pc", "applied"), (1, "pc", "applied")]
+    second = admin.config_revision(pc.watcher_id, 2)
+    assert second["settings"]["file_patterns"] == ["*.csv", "*.txt"]
+    assert second["created_by"] is None
+    assert second["created_by_token"] is not None
+    server.wait_for_revision_applied(pc.watcher_id, 2)
+
+    # The same process rebuilt itself with the new settings, and config.yaml didn't change.
+    assert pc.pid == pid
+    started = server.wait_for_event(
+        pc.watcher_id, event_type="watcher_started", message_contains="with config revision 2"
+    )
+    assert _is_restart_message(pc, started.message, 2), started.message
+    assert server.events(pc.watcher_id, event_type="watcher_stopped") == []
+    assert _settings_on_pc(pc)["upload_mode"] == "manual"
+    assert "file_patterns" not in pc.config_path.read_text(encoding="utf-8")
+
+    # A .txt file now matches, and manual mode leaves it detected.
+    write_file(watch_dir / "RUN1" / "notes.txt", 300)
+    server.wait_for_file(instrument_id, "RUN1", "RUN1/notes.txt", status="detected")
+
+    # Running it again without changing anything sends nothing.
+    again = pc.config_edit(EditAnswers())
+    assert again.returncode == ConfigEditExit.APPLIED, again.output
+    assert "Nothing changed, so nothing was sent to Data Hub." in again.stdout
+    assert len(revisions.history()) == 2
+
+
+@pytest.mark.covers("config.pc_edit->applied_at_start")
+def test_an_edit_on_the_pc_while_the_watcher_is_stopped_is_applied_at_the_next_start(
+    watcher: WatcherFactory, server: ServerView, admin: Admin
+) -> None:
+    pc = watcher()
+    revisions = Revisions(admin, server, pc.watcher_id)
+    _start(pc, server)
+    assert pc.stop() == 0
+    server.wait_for_watcher_status(pc.watcher_id, "stopped")
+
+    result = pc.config_edit(EditAnswers(upload_mode="manual"))
+
+    # It saved the change and didn't wait for a watcher that isn't running.
+    assert result.returncode == ConfigEditExit.WATCHER_NOT_RUNNING, result.output
+    assert "Saved as revision 2" in result.stdout
+    assert "applies the change when it next starts" in " ".join(result.stdout.split())
+    assert revisions.history() == [(2, "pc", "pending"), (1, "pc", "applied")]
+
+    # The next start applies it before the monitor starts: a plain start, not a rebuild.
+    _start(pc, server)
+    revisions.wait_for(2, "applied")
+    assert _settings_on_pc(pc)["upload_mode"] == "manual"
+    started = server.wait_for_events(pc.watcher_id, event_type="watcher_started", count=2)[-1]
+    assert _is_start_message(pc, started.message), started.message
+    wait_until(
+        lambda: server.heartbeats(pc.watcher_id)[-1].upload_mode == "manual",
+        30,
+        what="heartbeats to report the new upload mode",
+    )
+
+
+@pytest.mark.covers("config.pc_edit->rejected", "event.config_revision_rejected->recorded")
+def test_an_edit_whose_folder_goes_before_the_watcher_applies_it_is_rejected(
+    watcher: WatcherFactory,
+    server: ServerView,
+    admin: Admin,
+    proxy: FaultProxy,
+    tmp_path: Path,
+) -> None:
+    pc = watcher()
+    revisions = Revisions(admin, server, pc.watcher_id)
+    _start(pc, server)
+    pid = _running_pid(pc)
+    settings_before = _settings_on_pc(pc)
+    soon_gone = (tmp_path / "soon-gone").resolve()
+    soon_gone.mkdir()
+
+    # `config edit` checks the folder, which exists. The proxy holds the change on its way to
+    # Data Hub, and the folder goes meanwhile.
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        proxy.fault("delay", path=FROM_PC_PATH, method="POST", delay_seconds=4, count=1),
+    ):
+        edit = pool.submit(pc.config_edit, EditAnswers(watch_directory=soon_gone))
+        _wait_for_from_pc(proxy)
+        soon_gone.rmdir()
+        result = edit.result(timeout=180)
+
+    # The watcher rejected it with the reason, and the command says so.
+    assert result.returncode == ConfigEditExit.REJECTED, result.output
+    assert "The watcher rejected revision 2" in result.stderr
+    assert "watch_directory not found" in result.stderr
+    rejected = revisions.wait_for(2, "rejected")
+    assert "watch_directory not found" in rejected["status_reason"]
+    event = server.wait_for_event(
+        pc.watcher_id, event_type="error", kind="config_revision_rejected"
+    )
+    assert event.details["revision"] == 2
+
+    # It keeps running with its old settings.
+    assert pc.pid == pid
+    assert _settings_on_pc(pc) == settings_before
+    assert server.watcher(pc.watcher_id).status == "watching"
+    assert len(server.events(pc.watcher_id, event_type="watcher_started")) == 1
+
+
+@pytest.mark.covers("config.pc_edit->stale_base")
+def test_an_edit_on_the_pc_based_on_an_old_revision_is_refused(
     watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
 ) -> None:
-    """The pushed file says which revision it is based on, so it settles a lost result."""
     pc = watcher()
     revisions = Revisions(admin, server, pc.watcher_id)
     _start(pc, server)
 
-    with proxy.fault("status", path=RESULT_PATH, method="POST", status=503):
+    # `config edit` starts from revision 1. While its change is on the way, an admin saves
+    # revision 2.
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        proxy.fault("delay", path=FROM_PC_PATH, method="POST", delay_seconds=4, count=1),
+    ):
+        edit = pool.submit(pc.config_edit, EditAnswers(file_patterns=["*.csv", "*.dat"]))
+        _wait_for_from_pc(proxy)
         revisions.save(pc.revision_settings(upload_mode="manual"))
+        result = edit.result(timeout=180)
 
-        # The result never arrives, but the push that follows the apply carries the file and
-        # says it is based on revision 2, which proves to the server that it was applied.
-        revisions.wait_for(2, "applied")
-        wait_until(lambda: _unsent_result(pc), 15, what="the watcher to keep the result")
-        applied = server.wait_for_event(
-            pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
-        )
-        assert applied.details["revision"] == 2
+    # Data Hub refused the edit, so nothing was saved, and the command says why.
+    assert result.returncode == ConfigEditExit.STALE_BASE, result.output
+    message = " ".join(result.stderr.split())
+    assert "Someone changed the settings while you were editing them" in message
+    assert "(revision 2 is the latest now)" in message
+    assert "Nothing was saved" in message
+    revisions.wait_for(2, "applied")
+    assert revisions.history() == [(2, "web", "applied"), (1, "pc", "applied")]
+    assert _settings_on_pc(pc)["file_patterns"] == ["*.csv"]
 
-    # When the server is reachable the result is sent too. It changes nothing: the history
-    # has no extra revision from the push, and the event isn't recorded twice.
-    wait_until(lambda: _unsent_result(pc) is None, 15, what="the kept result to be cleared")
+
+@pytest.mark.covers("config.pc_edit->superseded_by_web")
+def test_an_edit_on_the_pc_replaced_by_a_web_change_before_it_is_applied(
+    watcher: WatcherFactory, server: ServerView, admin: Admin, proxy: FaultProxy
+) -> None:
+    pc = watcher()
+    revisions = Revisions(admin, server, pc.watcher_id)
+    _start(pc, server)
+
+    # The watcher can't fetch revisions, so the PC's change waits. An admin saves another
+    # change on top of it.
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        proxy.fault("status", path=LATEST_PATH, method="GET", status=503),
+    ):
+        edit = pool.submit(pc.config_edit, EditAnswers(file_patterns=["*.csv", "*.dat"]))
+        revisions.wait_for(2, "pending", timeout=60)
+        revisions.save(pc.revision_settings(upload_mode="manual"))
+        result = edit.result(timeout=180)
+
+    # The command says which revision replaced the PC's change.
+    assert result.returncode == ConfigEditExit.SUPERSEDED, result.output
+    assert "Revision 2 was replaced by revision 3 (a change saved in Data Hub)" in " ".join(
+        result.stdout.split()
+    )
+    history = revisions.history()
+    assert history[0][:2] == (3, "web")
+    assert history[1:] == [(2, "pc", "superseded"), (1, "pc", "applied")]
+
+    # With the route back, the watcher applies the admin's change, never the PC's.
+    revisions.wait_for(3, "applied")
+    settings = _settings_on_pc(pc)
+    assert (settings["upload_mode"], settings["file_patterns"]) == ("manual", ["*.csv"])
+    stays_true(
+        lambda: revisions.history()[1] == (2, "pc", "superseded"),
+        3,
+        what="the superseded PC revision to stay unapplied",
+    )
+
+
+# ---------------------------------------------------------------------------
+# A watcher with no settings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.covers(
+    "config.no_settings->waiting",
+    "config.no_settings->watching_after_revision",
+    "event.no_settings->emitted",
+)
+def test_a_watcher_with_no_settings_waits_until_config_edit_sends_them(
+    watcher: WatcherFactory,
+    server: ServerView,
+    admin: Admin,
+    watch_dir: Path,
+    instrument_id: str,
+) -> None:
+    # The watcher is registered, and neither Data Hub nor the PC has settings for it, as
+    # when Data Hub refused the ones `init` sent.
+    pc = watcher(send_settings=False)
+    revisions = Revisions(admin, server, pc.watcher_id)
+    pc.start()
+    pid = _running_pid(pc)
+
+    waiting = server.wait_for_watcher_status(pc.watcher_id, "waiting")
+    # The heartbeat sends a code, and the error event the sentence the console shows.
+    assert waiting.status_reason == NO_SETTINGS_STATUS_REASON
+    event = server.wait_for_event(pc.watcher_id, event_type="error", kind="no_settings")
+    assert event.details["reason"] == NO_SETTINGS_REASON
     server.wait_for_heartbeats(
         pc.watcher_id, count=2, after_id=server.last_heartbeat_id(pc.watcher_id)
     )
-    assert revisions.history() == [(2, "web", "applied"), (1, "pc", "applied")]
-    assert len(server.events(pc.watcher_id, kind="config_revision_applied")) == 1
+    assert revisions.history() == []
+    assert pc.applied_config() is None
+
+    # Someone runs `config edit` on the PC, as the reason says. With nothing to start from,
+    # every answer is typed.
+    result = pc.config_edit(
+        EditAnswers(
+            watch_directory=watch_dir,
+            file_patterns=["*.csv"],
+            run_detection=RunDetection.TOP_SUBDIRECTORY,
+            recursive=True,
+            stability_period_seconds=1,
+            upload_mode="auto",
+        )
+    )
+
+    # The waiting watcher applied revision 1 and started watching, in the same process.
+    assert result.returncode == ConfigEditExit.APPLIED, result.output
+    assert "The watcher applied revision 1." in result.stdout
+    assert revisions.history() == [(1, "pc", "applied")]
+    row = server.wait_for_watcher_status(pc.watcher_id, "watching")
+    assert row.status_reason is None
+    assert pc.pid == pid
+    assert _settings_on_pc(pc)["watch_directory"] == str(watch_dir)
+
+    data = write_file(watch_dir / "RUN1" / "a.csv", payload(300, seed=3))
+    server.wait_for_uploaded(instrument_id, "RUN1", "RUN1/a.csv", content=data)
+
+
+# ---------------------------------------------------------------------------
+# More about results and rebuilds
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.covers("config.rebuild_same_folder->pending_uploads_kept")

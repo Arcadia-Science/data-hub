@@ -25,6 +25,7 @@ pytestmark = pytest.mark.e2e
 
 @pytest.mark.covers(
     "init.prompts->config_saved",
+    "init.settings->sent_as_revision_1",
     "watcher.none->registered",
     "startup.stopped->watching",
     "watcher.registered->watching",
@@ -61,17 +62,22 @@ def test_init_start_and_graceful_stop(
     assert result.returncode == 0, result.output
     assert "Setup complete" in result.stdout
 
-    # It registered the watcher, saved the config and the key, and pushed the config.
+    # It registered the watcher, saved the config and the key, and sent the settings to Data
+    # Hub as revision 1.
     config = pc.load_config()
     assert config.watcher_id == pc.watcher_id
-    assert config.instrument.watch_directory == watch_dir
     assert config.api_base_url == f"{proxy.base_url}/api/v1"
     assert watcher_token in pc.env_path.read_text()
     registered = server.watcher(pc.watcher_id)
     assert (registered.status, registered.last_heartbeat_at) == ("registered", None)
     assert registered.registered_by_token is not None
     assert registered.hostname
-    assert registered.config_yaml is not None and "watch_directory" in registered.config_yaml
+    assert registered.config_revision == 1
+    [settings] = server.query(
+        "SELECT settings->>'watch_directory' FROM watcher_config_revisions WHERE watcher_id = %s",
+        (pc.watcher_id,),
+    )
+    assert settings == (str(watch_dir),)
     assert server.effective_status(pc.watcher_id) == "registered"
 
     # Fast timers go into the env file next to the key that `init` saved.

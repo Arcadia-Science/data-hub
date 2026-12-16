@@ -185,10 +185,13 @@ from enum import IntEnum
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
+import yaml
+
 from data_hub_watcher import testing_overrides
 from data_hub_watcher.config_io import load_config, save_config
 from data_hub_watcher.constants import RUN_DETECTION_PRESETS
 from data_hub_watcher.models import WatcherConfig
+from data_hub_watcher.state import APPLIED_CONFIG_META_KEY, AppliedConfig
 from e2e_support.admin import revision_settings
 from e2e_support.catalog.model import DRIVER_KINDS, DriverKind
 from e2e_support.waiting import WaitTimeout, wait_until
@@ -200,6 +203,7 @@ __all__ = [
     "CliDriver",
     "CliResult",
     "DriverKind",
+    "EditAnswers",
     "InitAnswers",
     "LogMark",
     "NewInstrument",
@@ -518,6 +522,54 @@ class InitAnswers:
 
 
 @dataclass(frozen=True)
+class EditAnswers:
+    """Everything a person types into ``data-hub-watcher config edit``, in the order it asks.
+
+    :meth:`stdin_text` turns it into the lines to pipe in. ``None`` presses Enter, which keeps
+    the value shown: the latest settings in Data Hub, else the ones on the PC. The prompts, in
+    order: ``Environment``, ``Watch directory``, ``File patterns``, the run-detection menu (a
+    preset number, or a custom regex), ``Watch subdirectories recursively?``, ``Stability
+    period``, ``Upload mode``, ``Longest wait for a file to stop changing`` and ``Parallel
+    uploads``. Enter at the run-detection menu keeps a preset; for a current pattern that is
+    no preset, pass it as ``run_detection``.
+    """
+
+    environment: str | None = None
+    watch_directory: str | Path | None = None
+    file_patterns: Sequence[str] | None = None
+    run_detection: int | str | None = None
+    recursive: bool | None = None
+    stability_period_seconds: int | None = None
+    upload_mode: Literal["auto", "manual"] | None = None
+    max_stability_wait_seconds: int | None = None
+    upload_parallelism: int | None = None
+
+    def stdin_text(self) -> str:
+        """The answers, one per line, ready to pipe into ``config edit``."""
+
+        def text(value: object) -> str:
+            return "" if value is None else str(value)
+
+        lines = [
+            text(self.environment),
+            text(self.watch_directory),
+            ",".join(self.file_patterns) if self.file_patterns else "",
+        ]
+        if isinstance(self.run_detection, str):
+            lines += [str(len(RUN_DETECTION_PRESETS) + 1), self.run_detection]
+        else:
+            lines.append(text(None if self.run_detection is None else int(self.run_detection)))
+        lines.append("" if self.recursive is None else ("y" if self.recursive else "n"))
+        lines += [
+            text(self.stability_period_seconds),
+            text(self.upload_mode),
+            text(self.max_stability_wait_seconds),
+            text(self.upload_parallelism),
+        ]
+        return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
 class CliResult:
     """The outcome of a one-shot ``data-hub-watcher`` command."""
 
@@ -599,6 +651,9 @@ class WatcherDriver(ABC):
         self.api_base_url = api_base_url
         self.api_key = api_key
         self._watcher_id = watcher_id
+        # The settings the ``watcher`` fixture gave this PC: sent to Data Hub as revision 1,
+        # as ``init`` sends them, or written into an old config.yaml.
+        self.initial_settings: dict[str, Any] | None = None
         # Where each log file starts for this driver, for a log that something else wrote to
         # before the driver existed (the service's machine-wide `watcher.log`).
         self._log_baseline: dict[Path, int] = {}
@@ -830,6 +885,17 @@ class WatcherDriver(ABC):
         save_config(config, self.config_path)
         return self.config_path
 
+    def write_legacy_config(self, config: WatcherConfig, settings: dict[str, Any]) -> Path:
+        """Write ``config.yaml`` the way a watcher before 1.5.0 did, with *settings* in it."""
+        data = config.model_dump(mode="json")
+        data["instrument"] = {"id": config.instrument.id, **settings}
+        return self.write_config_text(yaml.safe_dump(data, sort_keys=False))
+
+    def applied_config(self) -> AppliedConfig | None:
+        """The watcher's record of the settings it applied (``state.AppliedConfig``)."""
+        rows = self.state_query("SELECT value FROM meta WHERE key = ?", (APPLIED_CONFIG_META_KEY,))
+        return AppliedConfig.from_json(rows[0][0]) if rows else None
+
     def write_config_text(self, text: str) -> Path:
         """Write ``config.yaml`` as raw text, for a broken or hand-edited file."""
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -875,20 +941,34 @@ class WatcherDriver(ABC):
         self._watcher_id = None
         return self.run_cli("init", "--show-key", input=answers.stdin_text(), timeout=timeout)
 
+    def config_edit(self, answers: EditAnswers, *, timeout: float = 180.0) -> CliResult:
+        """Run the real ``data-hub-watcher config edit`` with ``answers`` piped to stdin.
+
+        It sends the change to Data Hub and, while the watcher runs, waits up to two minutes
+        for the result. Its exit code says the outcome (``ConfigEditExit``).
+        """
+        return self.run_cli("config", "edit", input=answers.stdin_text(), timeout=timeout)
+
     def revision_settings(self, **overrides: Any) -> dict[str, Any]:
-        """The ``settings`` of a config revision equal to the config on this PC, with
+        """The ``settings`` of a config revision equal to the settings on this PC, with
         ``overrides`` applied to the top-level keys (``upload_mode="manual"``,
-        ``file_patterns=["*.csv", "*.txt"]``, ``watch_directory=str(other)``)."""
-        inst = self.load_config().instrument
+        ``file_patterns=["*.csv", "*.txt"]``, ``watch_directory=str(other)``).
+
+        The settings on this PC are the watcher's record of the ones it applied, or before
+        it has applied any, the ones the ``watcher`` fixture gave it."""
+        record = self.applied_config()
+        current = record.settings if record is not None else self.initial_settings
+        if current is None:
+            raise RuntimeError("This PC has no settings yet")
         settings = revision_settings(
-            inst.watch_directory,
-            file_patterns=inst.file_patterns,
-            run_pattern=inst.run_detection.pattern,
-            recursive=inst.run_detection.recursive,
-            upload_mode=inst.upload_mode,
-            stability_period_seconds=inst.stability_period_seconds,
-            max_stability_wait_seconds=inst.max_stability_wait_seconds,
-            upload_parallelism=inst.upload_parallelism,
+            current["watch_directory"],
+            file_patterns=current["file_patterns"],
+            run_pattern=current["run_detection"]["pattern"],
+            recursive=current["run_detection"]["recursive"],
+            upload_mode=current["upload_mode"],
+            stability_period_seconds=current["stability_period_seconds"],
+            max_stability_wait_seconds=current["max_stability_wait_seconds"],
+            upload_parallelism=current["upload_parallelism"],
         )
         settings.update(overrides)
         return settings

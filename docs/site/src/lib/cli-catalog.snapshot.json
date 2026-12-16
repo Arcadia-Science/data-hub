@@ -5,35 +5,13 @@
       {
         "commands": [
           {
-            "help": "Re-prompt each config field with current values as defaults.",
+            "help": "Change the watcher's settings and send them to Data Hub. Asks for each setting, starting from the latest settings in Data Hub, and sends the change as a new config revision. A running watcher applies it within about a minute, without a restart; the command waits up to two minutes to say how it went. A change of environment switches first, as `config set-environment` does. Exit codes: 0 the watcher applied the change, or nothing changed; 4 saved, and the watcher applies it when it next starts; 5 still waiting for the watcher; 6 a newer change replaced it; 7 the watcher rejected it; 8 someone changed the settings first, so nothing was saved; 9 Data Hub refused the settings; 10 the watch folder can't be watched, so nothing was sent; 1 any other error.",
             "name": "edit",
             "params": [],
             "path": [
               "data-hub-watcher",
               "config",
               "edit"
-            ]
-          },
-          {
-            "help": "Open the config file in your editor, then re-validate.",
-            "name": "open",
-            "params": [
-              {
-                "help": "Editor command (e.g. --editor code).",
-                "isFlag": false,
-                "name": "--editor",
-                "names": [
-                  "--editor"
-                ],
-                "paramType": "option",
-                "required": false,
-                "type": "text"
-              }
-            ],
-            "path": [
-              "data-hub-watcher",
-              "config",
-              "open"
             ]
           },
           {
@@ -118,7 +96,7 @@
             ]
           },
           {
-            "help": "Pretty-print the current config.",
+            "help": "Print the config file and the settings the watcher runs. The settings are the watcher's own record of the ones it last applied, kept in its state database. Data Hub holds every change as a config revision.",
             "name": "show",
             "params": [],
             "path": [
@@ -128,7 +106,7 @@
             ]
           },
           {
-            "help": "Validate the config file (offline, no network calls).",
+            "help": "Check the config file and the watch folder (offline, no network calls).",
             "name": "validate",
             "params": [],
             "path": [
@@ -138,7 +116,7 @@
             ]
           }
         ],
-        "help": "View and manage the watcher config file.",
+        "help": "View and change the watcher's settings and config file.",
         "name": "config",
         "params": [],
         "path": [
@@ -450,5 +428,5 @@
     ]
   },
   "prog": "data-hub-watcher",
-  "version": "1.4.8"
+  "version": "1.5.0"
 }

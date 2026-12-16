@@ -8,7 +8,6 @@ file can run against the Windows service driver.
 """
 
 from __future__ import annotations
-import hashlib
 import re
 import shutil
 import uuid
@@ -79,13 +78,15 @@ def reporting_requests(proxy: FaultProxy) -> list[str]:
     ]
 
 
-def config_pushes(proxy: FaultProxy, watcher_id: str) -> int:
-    """How many times the watcher pushed config.yaml (``PUT /watchers/<id>/config``)."""
-    return sum(
-        1
+def config_writes(proxy: FaultProxy, watcher_id: str) -> list[str]:
+    """``METHOD path`` of each request that would change the watcher's config on the server:
+    a push of config.yaml (``PUT /watchers/<id>/config``) or a new revision (``POST``)."""
+    prefix = f"/watchers/{watcher_id}/config"
+    return [
+        f"{r.method} {r.path}"
         for r in proxy.requests
-        if r.method == "PUT" and r.path.split("?", 1)[0].endswith(f"/watchers/{watcher_id}/config")
-    )
+        if r.method in ("PUT", "POST") and prefix in r.path and not r.path.endswith("/result")
+    ]
 
 
 def requests_about_the_watcher(proxy: FaultProxy) -> list[str]:
@@ -140,8 +141,10 @@ def failed_start_attempts(pc: WatcherDriver) -> list[tuple[float, int]]:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.covers("init.prompts->config_saved", "watcher.none->registered")
-def test_init_registers_the_watcher_and_saves_what_was_typed(
+@pytest.mark.covers(
+    "init.prompts->config_saved", "watcher.none->registered", "init.settings->sent_as_revision_1"
+)
+def test_init_registers_the_watcher_and_sends_what_was_typed(
     watcher: WatcherFactory,
     server: ServerView,
     admin: Admin,
@@ -164,24 +167,30 @@ def test_init_registers_the_watcher_and_saves_what_was_typed(
 
     assert result.returncode == 0, result.output
     assert "Setup complete" in result.stdout
-    assert "Config synced to Data Hub." in result.stdout
+    assert "Settings sent to Data Hub as revision 1." in result.stdout
 
-    # Every answer ended up in config.yaml, and the key in the env file next to it.
+    # config.yaml says how to reach Data Hub, without the settings, and the key is in the env
+    # file next to it.
     config = pc.load_config()
     assert config.watcher_id == pc.watcher_id
     assert config.api_base_url == f"{proxy.base_url}/api/v1"
-    inst = config.instrument
-    assert inst.id == instrument_id
-    assert inst.watch_directory == watch_dir
-    assert inst.file_patterns == ["*.csv", "*.txt"]
-    assert inst.upload_mode == "manual"
-    assert inst.stability_period_seconds == 3
-    assert inst.run_detection.pattern == r"^([^_]+)"
-    assert inst.run_detection.recursive is False
+    assert config.instrument.id == instrument_id
+    assert "watch_directory" not in pc.config_path.read_text()
     assert watcher_token in pc.env_path.read_text()
 
-    # The server has the watcher, bound to the token that registered it, and the config
-    # file as it is on disk.
+    # Every answer went to Data Hub as revision 1, made on the PC, waiting for the watcher.
+    [first] = admin.config_revisions(pc.watcher_id)
+    assert (first["revision"], first["source"], first["status"]) == (1, "pc", "pending")
+    assert first["created_by_token"] is not None
+    settings = first["settings"]
+    assert settings["watch_directory"] == str(watch_dir)
+    assert settings["file_patterns"] == ["*.csv", "*.txt"]
+    assert settings["upload_mode"] == "manual"
+    assert settings["stability_period_seconds"] == 3
+    assert settings["run_detection"] == {"pattern": r"^([^_]+)", "recursive": False}
+
+    # The server has the watcher, bound to the token that registered it. Nothing pushed the
+    # config file.
     registered = server.watcher(pc.watcher_id)
     assert registered.instrument_id == instrument_id
     assert (registered.status, registered.last_heartbeat_at, registered.deleted_at) == (
@@ -192,9 +201,8 @@ def test_init_registers_the_watcher_and_saves_what_was_typed(
     assert registered.registered_by_token == admin.token_id(watcher_token)
     assert registered.hostname
     assert server.effective_status(pc.watcher_id) == "registered"
-    assert registered.config_yaml == pc.config_path.read_text()
-    digest = hashlib.sha256(pc.config_path.read_bytes()).hexdigest()
-    assert registered.config_checksum == f"sha256:{digest}"
+    assert (registered.config_yaml, registered.config_checksum) == (None, None)
+    assert (registered.config_revision, registered.applied_config_revision) == (1, None)
 
 
 @pytest.mark.covers("init.existing_config->overwrite_declined")
@@ -317,31 +325,47 @@ def test_init_refuses_a_watch_directory_that_does_not_exist(
 
 @pytest.mark.covers(
     "startup.stopped->watching",
+    "startup.revision_1->applied_at_first_start",
     "event.watcher_started->emitted",
-    "event.config_synced->emitted",
 )
-def test_start_syncs_the_config_and_reports_watching(
-    watcher: WatcherFactory, server: ServerView, current_version: str, instrument_id: str
+def test_the_first_start_applies_revision_1_and_reports_watching(
+    watcher: WatcherFactory,
+    server: ServerView,
+    admin: Admin,
+    proxy: FaultProxy,
+    current_version: str,
+    instrument_id: str,
 ) -> None:
-    pc = watcher()
-    assert server.watcher(pc.watcher_id).config_yaml is None
+    # The settings `init` sent are waiting in Data Hub as revision 1.
+    pc = watcher(upload_mode="manual")
+    assert [r["status"] for r in admin.config_revisions(pc.watcher_id)] == ["pending"]
 
     pc.start()
 
     row = server.wait_for_watcher_status(pc.watcher_id, "watching")
     assert row.watcher_version == current_version
     assert row.status_reason is None
-    # The registration had no config, so the start pushed the file on disk.
-    assert row.config_yaml == pc.config_path.read_text()
     assert pc.state_db_path().exists()
     assert pc.is_running()
 
-    first = server.heartbeats(pc.watcher_id)[0]
-    assert (first.status, first.upload_mode) == ("watching", "auto")
+    # It took revision 1 from Data Hub before watching, recorded it, reported it applied, and
+    # pushed nothing.
+    [first_revision] = admin.config_revisions(pc.watcher_id)
+    assert (first_revision["revision"], first_revision["status"]) == (1, "applied")
+    record = pc.applied_config()
+    assert record is not None and record.revision == 1
+    assert record.settings["upload_mode"] == "manual"
+    assert config_writes(proxy, pc.watcher_id) == []
+    assert row.config_yaml is None
+    applied = server.wait_for_event(
+        pc.watcher_id, event_type="config_synced", kind="config_revision_applied"
+    )
     started = server.wait_for_event(pc.watcher_id, event_type="watcher_started")
     assert started.message.startswith(pc.started_prefix)
-    synced = server.wait_for_event(pc.watcher_id, event_type="config_synced")
-    assert synced.details["trigger"] == "startup"
+    assert applied.id < started.id
+
+    first = server.heartbeats(pc.watcher_id)[0]
+    assert (first.status, first.upload_mode) == ("watching", "manual")
 
 
 @pytest.mark.covers("startup.dry_run->validated")
@@ -383,21 +407,13 @@ def test_dry_run_checks_everything_and_starts_nothing(
     assert not pc.state_db_path().exists()
     assert not pc.is_running()
 
-    # What it does change on the server: it pushes config.yaml when the server's copy differs
-    # (the registration left it empty), which makes the first `pc` revision.
-    assert "Syncing config to Data Hub" in result.stdout
-    assert config_pushes(proxy, pc.watcher_id) == 1
-    assert row.config_yaml == pc.config_path.read_text(encoding="utf-8")
+    # Nor does it change the config on the server. Before the first start the PC has no
+    # settings of its own, so it scanned with the latest ones in Data Hub, which stay pending.
+    assert "Using the latest settings in Data Hub." in result.stdout
+    assert config_writes(proxy, pc.watcher_id) == []
+    assert row.config_yaml is None
     [revision] = admin.config_revisions(pc.watcher_id)
-    assert (revision["revision"], revision["source"]) == (1, "pc")
-
-    # With the server's copy up to date, a second dry run pushes nothing.
-    proxy.clear_log()
-    again = pc.run_cli("watch", "--dry-run")
-    assert again.returncode == 0, again.output
-    assert "Syncing config to Data Hub" not in again.stdout
-    assert config_pushes(proxy, pc.watcher_id) == 0
-    assert len(admin.config_revisions(pc.watcher_id)) == 1
+    assert (revision["revision"], revision["status"]) == (1, "pending")
 
 
 @pytest.mark.covers("startup.config_invalid->refused")
@@ -414,7 +430,7 @@ def test_start_refuses_a_config_that_is_missing_or_broken(
         expected = "Malformed YAML"
     else:
         pc.write_config_text(
-            pc.config_path.read_text().replace("upload_mode: auto", "upload_mode: sometimes")
+            pc.config_path.read_text().replace("initial_scan: full", "initial_scan: sometimes")
         )
         expected = "Config validation failed"
 

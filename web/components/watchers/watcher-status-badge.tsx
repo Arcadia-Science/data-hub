@@ -1,6 +1,6 @@
 "use client";
 
-import { Clock, FolderX, Power, Radio, Unplug, WifiOff } from "lucide-react";
+import { Fragment } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   Tooltip,
@@ -9,83 +9,19 @@ import {
 } from "@/components/ui/tooltip";
 import { useViewerTimeZone } from "@/components/viewer-time-zone-provider";
 import {
+  type WatcherBadgeStatus,
+  waitingTooltip,
+  watcherBadgeLook,
+} from "@/components/watchers/watcher-status-badge-config";
+import {
   AUTO_UPDATE_STATUS_REASON,
-  type EffectiveStatus,
   isRestartStopReason,
   type RestartStopReason,
   SYSTEM_SHUTDOWN_STATUS_REASON,
   UPLOAD_REQUEST_REVERT_GRACE_MS,
 } from "@/lib/api/watcher-status";
 import { formatTime } from "@/lib/date";
-import { GREEN_BADGE_COLORS, RED_BADGE_COLORS } from "@/lib/ui-classes";
 import { cn, formatRelativeTime } from "@/lib/utils";
-
-/**
- * Every status this badge can render: the per-watcher state on the watchers
- * table and the watcher page's header, and `deregistered` for a past watcher.
- * The instrument's own badge, for scientists, is `InstrumentBadge`.
- *
- * `watching` reads "Online" and `stale` reads "Unresponsive", since the badge
- * knows why a watcher is silent.
- */
-export type WatcherBadgeStatus = EffectiveStatus | "deregistered";
-
-const ONLINE_CLASSNAME = GREEN_BADGE_COLORS;
-
-const OFFLINE_CLASSNAME = RED_BADGE_COLORS;
-
-// The badge's default variant sets a blue fill for dark mode, and `bg-muted`
-// alone doesn't replace that one, so the dark fill is set here as well. It is
-// the neutral dark fill of the instrument badge's Restarting and Connecting.
-const MUTED_FILLED_CLASSNAME =
-  "bg-muted text-muted-foreground dark:bg-slate-950 dark:text-slate-300";
-
-const WARNING_CLASSNAME =
-  "bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300";
-
-const MUTED_NEUTRAL_CLASSNAME =
-  "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300";
-
-const STATUS_CONFIG: Record<
-  WatcherBadgeStatus,
-  {
-    label: string;
-    Icon: typeof Radio;
-    className: string;
-  }
-> = {
-  deregistered: {
-    label: "Deregistered",
-    Icon: Unplug,
-    className: MUTED_NEUTRAL_CLASSNAME,
-  },
-  watching: { label: "Online", Icon: Radio, className: ONLINE_CLASSNAME },
-  stale: {
-    label: "Unresponsive",
-    Icon: WifiOff,
-    className: OFFLINE_CLASSNAME,
-  },
-  // Distinct from `stale`: someone (or the host) shut the watcher down
-  // gracefully, so it's expected to be silent and shouldn't read as an alarm.
-  // A stop for a restart turns `stale` if the watcher isn't back in time, and
-  // its tooltip says when.
-  stopped: { label: "Stopped", Icon: Power, className: MUTED_FILLED_CLASSNAME },
-  // Running and heartbeating, but the watch folder is missing, so nothing is
-  // being watched. The watcher keeps checking for the folder and for config
-  // changes from Data Hub.
-  waiting: {
-    label: "Waiting: folder not found",
-    Icon: FolderX,
-    className: WARNING_CLASSNAME,
-  },
-  // Registered but hasn't sent its first heartbeat yet. It turns `stale` if
-  // none arrives in time (see `FIRST_CHECK_IN_GRACE_MS`).
-  registered: {
-    label: "Registered",
-    Icon: Clock,
-    className: MUTED_NEUTRAL_CLASSNAME,
-  },
-};
 
 // Statuses where the watcher *should* be reporting but isn't, so the tooltip
 // explains the check-in delay. Excludes `stopped` (intentional) and
@@ -109,7 +45,8 @@ export function WatcherStatusBadge({
   status: WatcherBadgeStatus;
   /**
    * Why a `waiting` watcher is waiting, or why a `stopped` watcher stopped
-   * for a restart. Shown in its tooltip.
+   * for a restart. It picks the badge of a watcher waiting for settings, and
+   * the tooltip.
    */
   reason?: string | null;
   /**
@@ -124,7 +61,11 @@ export function WatcherStatusBadge({
   className?: string;
 }) {
   const timeZone = useViewerTimeZone();
-  const { label, Icon, className: variantClassName } = STATUS_CONFIG[status];
+  const {
+    label,
+    Icon,
+    className: variantClassName,
+  } = watcherBadgeLook(status, reason);
 
   const badge = (
     <Badge className={cn(variantClassName, className)}>
@@ -134,14 +75,22 @@ export function WatcherStatusBadge({
   );
 
   if (status === "waiting") {
+    const { detail, sentence } = waitingTooltip(reason);
     return (
       <Tooltip>
         <TooltipTrigger asChild>{badge}</TooltipTrigger>
         <TooltipContent className="flex max-w-80 flex-col items-start gap-0.5">
-          {reason ? <p className="break-all font-medium">{reason}</p> : null}
+          {detail ? <p className="break-all font-medium">{detail}</p> : null}
           <p>
-            The watcher is running but can&apos;t find its watch folder. Fix the
-            folder on the PC, or change it on the watcher&apos;s Settings tab.
+            {sentence.map((part, index) =>
+              typeof part === "string" ? (
+                <Fragment key={index}>{part}</Fragment>
+              ) : (
+                <code className="font-mono" key={index}>
+                  {part.code}
+                </code>
+              )
+            )}
           </p>
         </TooltipContent>
       </Tooltip>

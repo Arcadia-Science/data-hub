@@ -1,9 +1,14 @@
-"""Keeping the PC's config.yaml and the server's copy in step: pushes, revisions and rebuilds.
+"""Config revisions: settings changed in Data Hub or on the PC, applied by the running watcher.
 
-Code: ``runtime.py`` (``WatcherSupervisor``: startup sync, ``apply_config_revision``, the
-in-process rebuild), ``remote_config.py``, ``state.py`` (the ``meta`` bookkeeping); server
-side ``app/api/v1/watchers/[watcherId]/config``, ``config-revisions`` and
-``lib/api/watcher-config``. Admin changes need a token that lists ``watchers:admin``.
+From watcher 1.5.0 the settings live in Data Hub. ``config.yaml`` on the PC says only how to
+reach it, and the watcher keeps a record of the settings it applied in its state database.
+
+Code: ``runtime.py`` (``WatcherSupervisor``: ``apply_config_revision``, the in-process
+rebuild, the waiting state), ``cli.py`` (``config edit``), ``remote_config.py``, ``state.py``
+(the record and the ``meta`` bookkeeping); server side ``app/api/v1/watchers/[watcherId]/
+config-revisions`` (including ``from-pc``) and ``lib/api/watcher-config``. Admin changes need
+a token that lists ``watchers:admin``. Moving the settings out of an old ``config.yaml`` is
+its own machine, ``settings_migration``.
 """
 
 from __future__ import annotations
@@ -13,51 +18,6 @@ from e2e_support.catalog.model import Transition, covered, excluded
 MACHINE = "config_sync"
 
 TRANSITIONS: tuple[Transition, ...] = (
-    # --- the push at start ------------------------------------------------------------------
-    covered(
-        MACHINE,
-        "config.startup->pushed",
-        "At start the watcher pushes config.yaml when its checksum differs from the "
-        "server's and queues `config_synced` (trigger `startup`); the server stores the "
-        "YAML and a first `pc` revision.",
-    ),
-    covered(
-        MACHINE,
-        "config.startup->push_skipped",
-        "A restart with an unchanged config.yaml sends no push and queues no "
-        "`config_synced` event.",
-    ),
-    covered(
-        MACHINE,
-        "config.startup->push_failed",
-        "When the checksum check or the push fails, the watcher queues `config_sync_failed` "
-        "and still starts watching.",
-    ),
-    covered(
-        MACHINE,
-        "config.offline_edit->pushed_as_pc_revision",
-        "A change made to config.yaml while the watcher was stopped is pushed at the next "
-        "start as a new `pc` revision, based on the revision the watcher had applied.",
-    ),
-    covered(
-        MACHINE,
-        "config.offline_conflict->web_change_wins",
-        "When the PC's offline edit is older than a pending web change, the web change "
-        "stays pending and the watcher applies it, and the PC's edit is kept as a "
-        "`superseded` revision.",
-    ),
-    covered(
-        MACHINE,
-        "config.offline_conflict->pc_edit_wins",
-        "When the PC's offline edit is newer than a pending web change, the edit wins and "
-        "the web revision becomes `superseded`.",
-    ),
-    covered(
-        MACHINE,
-        "config.running_edit->ignored_until_restart",
-        "Editing config.yaml while the watcher runs changes nothing until the next start, "
-        "which pushes the edit as a `pc` revision.",
-    ),
     # --- revisions from the web app ---------------------------------------------------------
     covered(
         MACHINE,
@@ -69,10 +29,10 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "config.revision->applied",
-        "An admin's revision reaches the watcher in a heartbeat reply, is checked and "
-        "written to config.yaml, takes effect by rebuilding the runtime in the same "
-        "process, is reported `applied` and pushed back, and shows up as the applied "
-        "revision in the next heartbeat.",
+        "An admin's revision reaches the watcher in a heartbeat reply, is checked, takes "
+        "effect by rebuilding the runtime in the same process, is recorded on the PC, is "
+        "reported `applied`, and shows up as the applied revision in the next heartbeat. "
+        "Nothing is pushed back.",
     ),
     covered(
         MACHINE,
@@ -91,41 +51,13 @@ TRANSITIONS: tuple[Transition, ...] = (
         "config.revision->rejected_missing_folder",
         "A revision whose folder is missing on the PC is rejected with a reason, the "
         "server stores `config_revision_rejected`, and the watcher keeps running with its "
-        "old config and does not fetch that revision again.",
+        "old settings and does not fetch that revision again.",
     ),
     covered(
         MACHINE,
         "config.revision->no_rebuild_when_unchanged",
         "A revision equal to the running settings is recorded as applied without a rebuild: "
         "no new `watcher_started` event and the same process.",
-    ),
-    covered(
-        MACHINE,
-        "config.revision->no_rebuild_file_rewritten",
-        "A revision equal to the running settings, while config.yaml on the PC holds an "
-        "edit the watcher has not loaded (it reads the file only at start), saves the "
-        "running settings over the file, so the edit does not come back at the next "
-        "restart. The watcher records the revision as applied, reports the result, and "
-        "pushes the rewritten file, with no rebuild. (A push that finds the server's copy "
-        "already equal to the file is skipped, so the test starts from a server that has "
-        "none, after a first push that failed.)",
-    ),
-    covered(
-        MACHINE,
-        "config.revision->rejected_foreign_config_file",
-        "A revision that would change the settings is rejected, with a reason, when "
-        "config.yaml on the PC now names another environment, watcher or instrument than "
-        "the one running (as after `config set-environment`, which asks for a restart). "
-        "The file is not overwritten, the watcher keeps running with its old config, and "
-        "the server stores `config_revision_rejected`.",
-    ),
-    covered(
-        MACHINE,
-        "config.revision->settled_by_push",
-        "When the result of an applied revision is lost, the push of the new config.yaml "
-        "that follows (it names the revision it is based on) settles it on the server: the "
-        "revision becomes `applied` without a new `pc` revision, and the result sent "
-        "later changes nothing.",
     ),
     covered(
         MACHINE,
@@ -143,18 +75,9 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "config.folder_change->queue_reverted",
-        "The same change makes the server revert the instrument's queued uploads to "
-        "`detected`, with an `upload_requests_cancelled` event.",
-    ),
-    covered(
-        MACHINE,
-        "config.folder_change->queue_drained_when_push_fails",
-        "The server reverts the queued uploads of a folder change only in the push of the "
-        "new config.yaml. When that push fails (`config_sync_failed`), the queue is not "
-        "reverted by it: the new runtime's queue poll finds the queued files missing from "
-        "the new folder and, after three polls, reports them, so the server marks each "
-        "`upload_failed` with reason `folder_missing` (the run's folder isn't in the new "
-        "watch folder). So the queue still drains without anyone's help, a few polls later.",
+        "When the watcher reports that revision as applied, the result route makes the "
+        "server revert the instrument's queued uploads to `detected`, with an "
+        "`upload_requests_cancelled` event (for a watcher that sends version 1.5.0 or later).",
     ),
     covered(
         MACHINE,
@@ -168,15 +91,102 @@ TRANSITIONS: tuple[Transition, ...] = (
         MACHINE,
         "config.scope_widened->report_only_scan",
         "A revision that widens what matches (a new file pattern) reports files already on "
-        "disk that only the new config matches as `detected` without uploading them, even "
+        "disk that only the new settings match as `detected` without uploading them, even "
         "in auto mode, while files written later follow `upload_mode`.",
     ),
     excluded(
         MACHINE,
         "config.rebuild->rolled_back_on_failure",
-        "If the new runtime fails to start after the old loops stopped, the watcher writes "
-        "the previous config.yaml back, starts the old config and rejects the revision.",
+        "If the new runtime fails to start after the old loops stopped, the watcher starts "
+        "the old settings again, keeps its record of them, and rejects the revision.",
         "It needs a fault inside the process after the teardown; test_config_revisions.py "
         "in watcher/tests covers it with a stubbed start.",
+    ),
+    # --- changes made on the PC with `config edit` -------------------------------------------
+    covered(
+        MACHINE,
+        "config.pc_edit->applied_while_running",
+        "`config edit` sends the change through `from-pc` as a pending `pc` revision based on "
+        "the latest one. The running watcher applies it like a change saved in Data Hub, "
+        "without a restart, and the command says it was applied and exits 0.",
+    ),
+    covered(
+        MACHINE,
+        "config.pc_edit->applied_at_start",
+        "`config edit` while the watcher is stopped saves the revision, says the watcher "
+        "applies it when it next starts, and exits 4. The next start applies it.",
+    ),
+    covered(
+        MACHINE,
+        "config.pc_edit->rejected",
+        "When the folder `config edit` checked is gone by the time the watcher applies the "
+        "change, the watcher rejects the revision with the reason, and the command prints "
+        "it and exits 7.",
+    ),
+    covered(
+        MACHINE,
+        "config.pc_edit->stale_base",
+        "When someone saves a change in Data Hub while `config edit` is asking its "
+        "questions, the server refuses the edit as `stale_revision`. Nothing is saved, and "
+        "the command names the latest revision and exits 8.",
+    ),
+    covered(
+        MACHINE,
+        "config.pc_edit->superseded_by_web",
+        "When an admin saves a change before the watcher applied the PC's, the PC's "
+        "revision becomes `superseded`. `config edit` says which revision replaced it and "
+        "exits 6, and the watcher applies the admin's change.",
+    ),
+    excluded(
+        MACHINE,
+        "config.pc_edit->still_pending",
+        "When the running watcher hasn't applied the change after two minutes, `config "
+        "edit` says the revision is still waiting and exits 5.",
+        "It takes the full two-minute wait; test_cli_config.py covers it with the wait set to "
+        "zero.",
+    ),
+    # --- a watcher with no settings ----------------------------------------------------------
+    covered(
+        MACHINE,
+        "config.no_settings->waiting",
+        "A watcher with no settings on the PC or in Data Hub (Data Hub refused the ones "
+        "`init` sent) starts in `waiting` with the reason `no_settings`, and keeps sending "
+        "heartbeats.",
+    ),
+    covered(
+        MACHINE,
+        "config.no_settings->watching_after_revision",
+        "The first revision, sent with `config edit` on the PC, takes the waiting watcher to "
+        "`watching` without a restart.",
+    ),
+    # --- switching environments ----------------------------------------------------------------
+    excluded(
+        MACHINE,
+        "config.env_switch->uses_target_settings",
+        "After `config set-environment`, a target registration that has config revisions "
+        "keeps its own settings, and the watcher uses them at its next start.",
+        "Environment switching is left to unit tests, like "
+        "`environment.switch->active_environment_changed`: TestSwitchSettings in "
+        "test_cli_set_environment.py.",
+    ),
+    excluded(
+        MACHINE,
+        "config.env_switch->seeds_target_without_revisions",
+        "A target registration with no config revisions gets the current environment's "
+        "settings as its revision 1. When they can't be sent, they stay on the PC for the "
+        "target, and its first start sends them.",
+        "Environment switching is left to unit tests, like "
+        "`environment.switch->active_environment_changed`: TestSwitchSettings in "
+        "test_cli_set_environment.py.",
+    ),
+    excluded(
+        MACHINE,
+        "config.env_switch->moves_old_file_settings",
+        "A switch before 1.5.0 first starts, with the settings still in config.yaml, copies "
+        "them to the target and keeps them on the PC for the environment it leaves, whose "
+        "next start there sends them.",
+        "Environment switching is left to unit tests, like "
+        "`environment.switch->active_environment_changed`: TestSwitchSettings in "
+        "test_cli_set_environment.py.",
     ),
 )

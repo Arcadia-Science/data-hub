@@ -38,7 +38,7 @@ data-hub-watcher init
 
 The wizard asks for the environment, API key, instrument, watch folder, file patterns, run detection, stability period, and upload mode. New instruments start as `pending` until an admin confirms them; see [Set up an instrument](/docs/set-up-an-instrument).
 
-The wizard saves the config to `~/.data-hub/config.yaml` and sends it to Data Hub. [Configure run detection and uploads](/docs/configure-run-detection) explains how to choose those settings, and [Watcher configuration](/docs/configuration-reference) lists every field.
+The wizard saves how to reach Data Hub to `~/.data-hub/config.yaml`, and sends the settings to Data Hub, where they live from watcher 1.5.0. The watcher applies them when it first starts. [Configure run detection and uploads](/docs/configure-run-detection) explains how to choose those settings, and [Watcher configuration](/docs/configuration-reference) lists every field.
 
 ## Verify
 
@@ -46,7 +46,7 @@ The wizard saves the config to `~/.data-hub/config.yaml` and sends it to Data Hu
 data-hub-watcher watch --dry-run
 ```
 
-The dry run checks the config, checks that Data Hub is reachable and the instrument is active, and lists the files it would upload, without starting to watch.
+The dry run checks the config, checks that Data Hub is reachable and the instrument is active, and lists the files it would upload with the settings, without starting to watch or changing anything.
 
 ## Run
 
@@ -82,12 +82,11 @@ If the watcher runs as a Windows service, then run `data-hub-watcher service rei
 ## Change configuration later
 
 ```sh
-data-hub-watcher config edit   # re-prompt each field
-data-hub-watcher config open   # open the YAML in your editor
-data-hub-watcher config show   # print the current config
+data-hub-watcher config edit   # ask for each setting and send the change to Data Hub
+data-hub-watcher config show   # print the config and the settings the watcher runs
 ```
 
-The watcher sends the changes to Data Hub. A running watcher keeps its old settings until it restarts; see [Edits made on the PC](/docs/manage-watchers#edits-on-the-pc).
+`config edit` sends the change to Data Hub, and a running watcher applies it within about a minute, without a restart. An admin can also change the settings on the watcher’s **Settings** tab. See [Edits made on the PC](/docs/manage-watchers#edits-on-the-pc).
 
 ## Manual update (`self-update`)
 

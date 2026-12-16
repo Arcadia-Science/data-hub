@@ -16,7 +16,7 @@ This catalog comes from the installed CLI’s help text and lists every command,
 
 ## Interactive setup notes
 
-`init` and `config edit` ask for values in the terminal. Those prompts aren’t CLI flags, so they don’t appear in the catalog.
+`init` and `config edit` ask for values in the terminal. Those prompts aren’t CLI flags, so they don’t appear in the catalog. Both send the settings to Data Hub, where they live from watcher 1.5.0. `config edit` waits for the running watcher to apply the change and exits with a code for each outcome; see [Edits made on the PC](/docs/manage-watchers#edits-on-the-pc).
 
 API keys must start with `dhub_`. The watcher removes zero-width and non-breaking space characters, which some Windows clipboards add to a pasted key. See [Install and update the watcher → Configure](/docs/install-the-watcher#configure).
 
@@ -34,7 +34,7 @@ Pass both `--file` and `--run-id` to upload one file. Leave out both to work thr
 
 ## Switching environments
 
-`config set-environment` can take `--api-base-url`, `--api-key`, `--show-key`, and `--no-register`, and so can `config edit` when the environment changes. Switching to a preview deployment needs `--api-base-url` the first time. See [Watcher configuration → Switching environments](/docs/configuration-reference#switching-environments).
+`config set-environment` can take `--api-base-url`, `--api-key`, `--show-key`, and `--no-register`. `config edit` asks for the environment first, and switches the same way when you pick another one. Switching to a preview deployment needs `--api-base-url` the first time. See [Watcher configuration → Switching environments](/docs/configuration-reference#switching-environments).
 
 ## Windows service notes
 

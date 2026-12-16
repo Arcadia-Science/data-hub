@@ -29,12 +29,15 @@ from data_hub_watcher.constants import DEREGISTERED_EXIT_CODE, DEREGISTERED_MESS
 from data_hub_watcher.models import (
     ApiErrorDetail,
     ConfigChecksumResponse,
+    ConfigRevisionResponse,
     HeartbeatResponse,
     InstrumentConfig,
     RunDetectionConfig,
-    WatcherConfig,
+    RunningConfig,
 )
+from data_hub_watcher.remote_config import settings_dict
 from data_hub_watcher.runtime import ShutdownReason, WatcherSupervisor
+from data_hub_watcher.state import AppliedConfig, StateDB
 
 
 class _FakeSupervisor:
@@ -47,9 +50,11 @@ class _FakeSupervisor:
     # the signal to send. Other tests never send one.
     signal_handlers: dict[int, Callable[[int, Any], None]] = {}
     signal_during_start: int | None = None
+    # The settings a real supervisor would find at start: `_stub_watch_command` sets them.
+    running: RunningConfig | None = None
 
     def __init__(self, **kwargs: Any) -> None:
-        self.cfg: WatcherConfig = kwargs["cfg"]
+        self.cfg: RunningConfig | None = _FakeSupervisor.running
         self.waiting_reason: str | None = None
         self.stops: list[dict[str, Any]] = []
         self.stop_requested = threading.Event()
@@ -97,11 +102,20 @@ class _SignalDuringStart(WatcherSupervisor):
         super().start()
 
 
-def _stub_watch_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: MagicMock) -> None:
-    """Point `watch` at a config for an empty watch folder, and at *client* for the API."""
+def _stub_watch_command(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    client: MagicMock,
+    *,
+    record_settings: bool = True,
+) -> None:
+    """Point `watch` at a config for an empty watch folder, and at *client* for the API.
+
+    With *record_settings* false the PC has no settings yet, as after `init`.
+    """
     watch_dir = tmp_path / "data"
     watch_dir.mkdir()
-    cfg = WatcherConfig(
+    cfg = RunningConfig(
         version=1,
         environment="staging",
         api_base_urls={"staging": "https://staging.example.test/api/v1"},
@@ -114,7 +128,15 @@ def _stub_watch_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client:
         ),
     )
     config_path = tmp_path / "config.yaml"
-    save_config(cfg, config_path)
+    save_config(cfg.connection(), config_path)
+    _FakeSupervisor.running = cfg
+    # The settings, as a watcher that has run before has them.
+    if record_settings:
+        db = StateDB(tmp_path / "watcher-staging.db")
+        try:
+            db.record_applied_config(AppliedConfig("w-test", 1, settings_dict(cfg.instrument)))
+        finally:
+            db.close()
     monkeypatch.setattr(cli_module, "resolve_config_path", lambda _override: config_path)
     monkeypatch.setattr(cli_module, "load_env", lambda *a, **k: None)
     monkeypatch.setattr(cli_module, "_make_client", lambda *a, **k: client)
@@ -373,6 +395,67 @@ class TestWatchRefusesADeregisteredWatcher:
         assert result.exit_code == 0, result.output
         assert DEREGISTERED_MESSAGE not in " ".join(result.output.split())
         assert len(_FakeSupervisor.instances) == 1
+
+
+class TestWatchDryRunSettings:
+    """`watch --dry-run` scans with this PC's settings, or before it has any, Data Hub's."""
+
+    def _revision(self, tmp_path: Path, status: str) -> ConfigRevisionResponse:
+        return ConfigRevisionResponse(
+            revision=1,
+            source="pc",
+            status=status,
+            settings={
+                "watch_directory": str(tmp_path / "data"),
+                "file_patterns": ["*.txt"],
+                "run_detection": {"pattern": r"^([^_]+)", "recursive": False},
+                "upload_mode": "auto",
+                "stability_period_seconds": 5,
+                "max_stability_wait_seconds": 300,
+                "upload_parallelism": 4,
+            },
+        )
+
+    def test_it_uses_the_settings_on_this_pc(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        (tmp_path / "data" / "RUN1_a.csv").write_text("a\n")
+
+        result = CliRunner().invoke(cli_module.cli, ["watch", "--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "Run RUN1 (1 file(s))" in result.output
+        assert "latest settings in Data Hub" not in result.output
+        api_client.list_config_revisions.assert_not_called()
+
+    def test_before_the_first_start_it_uses_the_latest_settings_in_data_hub(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        # `init` sent the settings as revision 1, and the watcher hasn't started since.
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "pending")]
+        (tmp_path / "data" / "RUN1_a.txt").write_text("a\n")
+
+        result = CliRunner().invoke(cli_module.cli, ["watch", "--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "Using the latest settings in Data Hub." in result.output
+        assert "Run RUN1 (1 file(s))" in result.output
+        api_client.create_pc_config_revision.assert_not_called()
+        api_client.send_heartbeat.assert_not_called()
+
+    def test_with_no_settings_anywhere_it_says_the_watcher_would_wait(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "rejected")]
+
+        result = CliRunner().invoke(cli_module.cli, ["watch", "--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "no settings on this PC or in Data Hub yet" in " ".join(result.output.split())
+        assert "Dry run complete" in result.output
 
 
 class TestStopDuringStartUp:

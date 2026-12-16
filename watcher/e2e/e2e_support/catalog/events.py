@@ -97,8 +97,8 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "event.config_synced->emitted",
-        "`config_synced` is stored when the watcher pushes its config, with the `trigger` "
-        "(`startup`, `init`, `config_revision`).",
+        "`config_synced` is stored when the watcher pushes an old config.yaml, once, as it "
+        "moves the settings to Data Hub, with the `trigger` `migration`.",
     ),
     covered(
         MACHINE,
@@ -134,8 +134,8 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "event.config_sync_failed->emitted",
-        "An `error` event of kind `config_sync_failed` is stored when the startup checksum "
-        "check or config push fails.",
+        "An `error` event of kind `config_sync_failed` is stored when the checksum check or "
+        "the push of an old config.yaml fails, as the watcher moves the settings to Data Hub.",
     ),
     covered(
         MACHINE,
@@ -206,6 +206,19 @@ TRANSITIONS: tuple[Transition, ...] = (
         "event.watch_directory_unavailable->emitted",
         "An `error` event of kind `watch_directory_unavailable` is stored when the watcher "
         "starts waiting or the waiting reason changes, with the folder and the reason.",
+    ),
+    covered(
+        MACHINE,
+        "event.no_settings->emitted",
+        "An `error` event of kind `no_settings` is stored when a watcher with no settings, "
+        "on the PC or in Data Hub, starts waiting for them, with the reason.",
+    ),
+    covered(
+        MACHINE,
+        "event.settings_not_recorded->emitted",
+        "An `error` event of kind `settings_not_recorded` is stored when Data Hub refuses "
+        "the settings an old config.yaml had, which the watcher runs anyway, with Data Hub's "
+        "reason.",
     ),
     covered(
         MACHINE,

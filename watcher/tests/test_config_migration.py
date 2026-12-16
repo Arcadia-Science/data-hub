@@ -6,19 +6,11 @@ from pathlib import Path
 import yaml
 
 from data_hub_watcher.config_io import load_config, save_config
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
+from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
 
 
-def _instrument(tmp_path: Path) -> InstrumentConfig:
-    watch_dir = tmp_path / "data"
-    watch_dir.mkdir(exist_ok=True)
-    (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
-    return InstrumentConfig(
-        id="test-instrument",
-        watch_directory=watch_dir,
-        file_patterns=["*.csv"],
-        run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
-    )
+def _instrument(tmp_path: Path) -> InstrumentIdentity:
+    return InstrumentIdentity(id="test-instrument")
 
 
 def _legacy_yaml(watch_dir: Path) -> dict:

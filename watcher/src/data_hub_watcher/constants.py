@@ -2,6 +2,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+from enum import IntEnum
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
@@ -99,6 +100,44 @@ DEREGISTERED_MESSAGE = (
 # exits 0 for a stop of this kind instead, so that the SCM's recovery actions, which restart a
 # service that fails, leave it stopped. Its refused start exits 1, so that the SCM tries again.
 DEREGISTERED_EXIT_CODE = 3
+
+
+class ConfigEditExit(IntEnum):
+    """The exit code of `data-hub-watcher config edit`, one per way it ends.
+
+    These are the outcomes of machine F in `docs/developer/watcher.md`. 0 is a change
+    the watcher applied, or no change at all. 1 stays what it is for every command (an
+    error, such as Data Hub being unreachable), and 2 is click's code for a usage error,
+    and 3 is `DEREGISTERED_EXIT_CODE`. The rest start at 4, so a script can tell them
+    apart from those.
+    """
+
+    # The watcher applied the change.
+    APPLIED = 0
+    # Saved in Data Hub, but the watcher isn't watching or waiting: it applies the
+    # change when it next starts.
+    WATCHER_NOT_RUNNING = 4
+    # The watcher didn't report a result within `CONFIG_EDIT_WAIT_SECONDS`.
+    STILL_PENDING = 5
+    # A newer change replaced this one before the watcher picked it up.
+    SUPERSEDED = 6
+    # The watcher rejected the change, for example because the folder is missing on the
+    # PC by the time it applied it. It keeps its previous settings.
+    REJECTED = 7
+    # Someone changed the settings after the command read them. Nothing was saved.
+    STALE_BASE = 8
+    # Data Hub refused the settings (a 400). Nothing was saved.
+    INVALID = 9
+    # The watch folder can't be watched, so nothing was sent.
+    FOLDER_MISSING = 10
+
+
+# How long `config edit` waits for the watcher to apply a change, and how often it asks
+# Data Hub in the meantime. A watcher that is watching or waiting picks a change up from
+# its next heartbeat reply, within about a minute.
+CONFIG_EDIT_WAIT_SECONDS = 120
+CONFIG_EDIT_POLL_SECONDS = 3
+
 # The `status_reason` on the final `stopped` heartbeat when the stop was caused by
 # Windows shutting down or restarting. A server that knows the value keeps the
 # instrument's requested uploads queued, for the watcher to upload after the PC
@@ -110,6 +149,11 @@ SYSTEM_SHUTDOWN_STATUS_REASON = "system_shutdown"
 # watcher as Unresponsive if it hasn't come back after 15 minutes. The server's
 # `AUTO_UPDATE_STATUS_REASON` must say the same.
 AUTO_UPDATE_STATUS_REASON = "auto_update"
+# The `status_reason` on the `waiting` heartbeats of a watcher with no settings, on the PC
+# or in Data Hub (watcher 1.5.0 and later). The web app shows such a watcher as waiting for
+# settings, not for its folder. A watcher waiting for its folder sends the problem in
+# words. The server's `NO_SETTINGS_STATUS_REASON` must say the same.
+NO_SETTINGS_STATUS_REASON = "no_settings"
 # How long the watcher remembers that it handed an upgrade to the Windows upgrade
 # worker (`UpgradeHandoff`). The worker stops the service within seconds, so a service
 # still running after this long was not stopped by it. For this long the updater

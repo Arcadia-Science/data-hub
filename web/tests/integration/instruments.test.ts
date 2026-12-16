@@ -6,6 +6,7 @@ import {
   instrumentListItem,
   instrumentRecord,
 } from "@/lib/api/openapi";
+import { NO_SETTINGS_STATUS_REASON } from "@/lib/api/watcher-status";
 import { instruments, watcherConfigRevisions, watchers } from "@/lib/db/schema";
 import {
   api,
@@ -436,6 +437,16 @@ describe("Instruments API: watcher and connection", () => {
       name: "a watcher that can't find its folder is offline for that reason",
       watcher: { status: "waiting", reason: "D:\\Missing", ageMs: MINUTE },
       expected: { state: "offline", reason: "folder_missing" },
+    },
+    {
+      id: "conn-no-settings",
+      name: "a watcher that has no settings is offline for that reason",
+      watcher: {
+        status: "waiting",
+        reason: NO_SETTINGS_STATUS_REASON,
+        ageMs: MINUTE,
+      },
+      expected: { state: "offline", reason: "no_settings" },
     },
   ];
 

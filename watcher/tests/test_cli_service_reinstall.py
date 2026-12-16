@@ -21,23 +21,15 @@ import pytest
 from click.testing import CliRunner
 
 from data_hub_watcher import cli as cli_module
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
+from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
 
 
 def _make_config(tmp_path: Path) -> WatcherConfig:
-    watch_dir = tmp_path / "data"
-    watch_dir.mkdir()
-    (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
     return WatcherConfig(
         version=1,
         environment="staging",
         watcher_ids={"staging": "w-test"},
-        instrument=InstrumentConfig(
-            id="test-instrument",
-            watch_directory=watch_dir,
-            file_patterns=["*.csv"],
-            run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
-        ),
+        instrument=InstrumentIdentity(id="test-instrument"),
     )
 
 

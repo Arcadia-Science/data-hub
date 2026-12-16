@@ -16,8 +16,24 @@ TRANSITIONS: tuple[Transition, ...] = (
         MACHINE,
         "init.prompts->config_saved",
         "The real `init --show-key` wizard registers the watcher (a `registered` watcher "
-        "bound to the key's token, with its hostname), saves config.yaml and the API key "
-        "file, and pushes the config to the server.",
+        "bound to the key's token, with its hostname), and saves config.yaml (how to reach "
+        "Data Hub, without the settings) and the API key file.",
+    ),
+    covered(
+        MACHINE,
+        "init.settings->sent_as_revision_1",
+        "`init` sends the settings it asked for through `from-pc` as revision 1, a pending "
+        "`pc` revision, and says so.",
+    ),
+    excluded(
+        MACHINE,
+        "init.settings->kept_when_not_sent",
+        "When `init` can't send the settings (no answer, or any error but a 400), it keeps "
+        "them on the PC without a revision, and the first start sends them as revision 1 "
+        "instead of waiting with no settings.",
+        "Needs the send to fail and only that request; covered by test_cli_init_conflict.py, "
+        "and the first start by TestSettingsAtStart in test_config_revisions.py and the "
+        "integration test test_settings_init_could_not_send_are_sent_at_the_first_start.",
     ),
     covered(
         MACHINE,
@@ -59,17 +75,23 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "startup.stopped->watching",
-        "`watch` checks the instrument, syncs the config, opens the state database, sends "
-        "its first heartbeat as `watching` and queues `watcher_started`.",
+        "`watch` checks the instrument, opens the state database, sends its first "
+        "heartbeat as `watching` and queues `watcher_started`.",
+    ),
+    covered(
+        MACHINE,
+        "startup.revision_1->applied_at_first_start",
+        "The first start takes revision 1, the settings `init` sent, from Data Hub: it "
+        "applies them, records them on the PC and reports them `applied` before the monitor "
+        "starts, and pushes nothing.",
     ),
     covered(
         MACHINE,
         "startup.dry_run->validated",
         "`watch --dry-run` validates the config, checks the API and the instrument, lists "
-        "what it would scan, and exits 0 without starting any loop or sending a heartbeat, "
-        "an event or a run. It does change one thing on the server: when the server's copy "
-        "of config.yaml differs from the file, it pushes the file, which creates a `pc` "
-        "config revision. With the copy up to date it pushes nothing.",
+        "what it would scan with the settings on the PC (before the first start, the latest "
+        "ones in Data Hub), and exits 0 without changing anything: no loop, heartbeat, "
+        "event, run, push or revision.",
     ),
     covered(
         MACHINE,
@@ -81,7 +103,7 @@ TRANSITIONS: tuple[Transition, ...] = (
         MACHINE,
         "startup.watcher_id_missing->refused",
         "A config with no watcher id for its environment makes `watch` exit and say to run "
-        "`init` first, without a heartbeat, an event, a config push or a run. (It may have "
+        "`init` first, without a heartbeat, an event, a config revision or a run. (It may have "
         "asked the server about the instrument: the Windows service does that before it "
         "checks for the id.)",
     ),
@@ -173,10 +195,11 @@ TRANSITIONS: tuple[Transition, ...] = (
     ),
     excluded(
         MACHINE,
-        "cli.config_commands->files_edited",
-        "`config show`, `validate`, `edit`, `open` and `path` read and rewrite config.yaml "
-        "on the PC.",
-        "Offline commands that edit a file, covered by test_cli_config.py.",
+        "cli.config_commands->files_read",
+        "`config show`, `validate` and `path` read config.yaml and the record of the "
+        "settings on the PC.",
+        "Offline commands that read files, covered by test_cli_config.py. (`config edit` "
+        "sends a revision: see the `config.pc_edit` transitions.)",
     ),
     excluded(
         MACHINE,

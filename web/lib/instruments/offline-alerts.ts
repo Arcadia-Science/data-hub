@@ -216,6 +216,8 @@ export function offlineAlertMessage(
   switch (reason) {
     case "folder_missing":
       return `The watcher can't find ${input.watchDirectory ?? "its watch folder"}, so it isn't picking up new files from this instrument.`;
+    case "no_settings":
+      return `The watcher${input.hostname ? ` on ${input.hostname}` : ""} has no settings yet, so it isn't picking up new files. Run data-hub-watcher config edit on the instrument PC to set them.`;
     case "unresponsive":
       return input.lastHeartbeatAt
         ? `The watcher hasn't checked in for ${formatOutageDuration(input.lastHeartbeatAt, input.now)}. New files won't appear until it's back.`

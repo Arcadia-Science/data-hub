@@ -34,6 +34,7 @@ from unittest.mock import MagicMock
 
 import click
 import pytest
+import yaml
 
 from data_hub_watcher import runtime as _runtime_module
 from data_hub_watcher.api_client import ApiError
@@ -46,8 +47,10 @@ from data_hub_watcher.models import (
     InstrumentConfig,
     InstrumentDetailResponse,
     RunDetectionConfig,
-    WatcherConfig,
+    RunningConfig,
 )
+from data_hub_watcher.remote_config import settings_dict
+from data_hub_watcher.state import AppliedConfig, StateDB
 
 # The runtime functions as they are, for the tests that run the service over a real runtime. The
 # `harness` fixture replaces them with stand-ins.
@@ -1009,8 +1012,8 @@ def _make_config(
     *,
     watcher_id: str | None = "w-test",
     environment: str = "staging",
-) -> WatcherConfig:
-    """Build a minimal valid `WatcherConfig` rooted in *tmp_path*.
+) -> RunningConfig:
+    """Build a minimal valid `RunningConfig` rooted in *tmp_path*.
 
     Mirrors the helper in ``test_runtime.py`` so the two suites share
     the same fixture shape.
@@ -1025,7 +1028,7 @@ def _make_config(
         upload_mode="auto",
         run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
     )
-    return WatcherConfig(
+    return RunningConfig(
         version=1,
         environment=environment,  # ty: ignore[invalid-argument-type]
         api_base_urls={environment: f"https://{environment}.example.test/api/v1"},
@@ -1065,7 +1068,11 @@ class _LoopHarness:
         self.env_path = tmp_path / ".env.staging"
         self.config_path.write_text("# placeholder, content is mocked away\n")
         self.env_path.write_text("")
+        # The settings the service runs. `load_config` returns their connection fields, and
+        # stores the settings as the watcher's record of its applied settings, as a watcher
+        # that has run before has them. `seed_settings = False` leaves the record out.
         self.cfg = _make_config(tmp_path)
+        self.seed_settings = True
         self.client = MagicMock(name="DataHubClient")
         self.client.get_instrument.return_value = _make_instrument_detail("active")
         self.client.get_config_checksum.return_value = None
@@ -1120,7 +1127,7 @@ class _LoopHarness:
 
         monkeypatch.setattr(api_client, "DataHubClient", lambda *_a, **_kw: self.client)
         monkeypatch.setattr(runtime, "EventReporter", lambda *_a, **_kw: self.reporter)
-        monkeypatch.setattr(config_io, "load_config", lambda _p: self.cfg)
+        monkeypatch.setattr(config_io, "load_config", lambda _p: self.load_config())
         monkeypatch.setattr(config_io, "config_checksum", lambda _p: "deadbeef")
         # env_file_path is called with no argument in _run_service_loop;
         # return a path that's not on disk so the "if base_env != env_path
@@ -1198,6 +1205,24 @@ class _LoopHarness:
         # developer's shell.
         monkeypatch.delenv("DATA_HUB_WATCHER_LOG_LEVEL", raising=False)
 
+    def load_config(self) -> Any:
+        """Stand in for `config_io.load_config`: see `cfg` in `__init__`."""
+        if self.seed_settings and self.cfg.watcher_id:
+            db = StateDB(self.config_path.parent / f"watcher-{self.cfg.environment}.db")
+            try:
+                db.record_applied_config(
+                    AppliedConfig(self.cfg.watcher_id, 1, settings_dict(self.cfg.instrument))
+                )
+            finally:
+                db.close()
+        return self.cfg.connection()
+
+    def write_legacy_config(self) -> None:
+        """Write `cfg` to `config_path` the way a watcher before 1.5.0 did, settings included."""
+        data = self.cfg.connection().model_dump(mode="json")
+        data["instrument"] = {"id": self.cfg.instrument.id, **settings_dict(self.cfg.instrument)}
+        self.config_path.write_text(yaml.safe_dump(data))
+
     def stop_after_it_is_running(self, stop_event: threading.Event) -> None:
         """Set *stop_event* from the first `poll`, which the loop makes once the service runs.
 
@@ -1255,9 +1280,9 @@ class TestRunServiceLoopHappyPath:
 
         # The full sequence ran in order:
         harness.client.get_instrument.assert_called_once_with("test-instrument")
-        # Checksum sync was attempted (remote was None -> push_config).
-        harness.client.get_config_checksum.assert_called_once_with("w-test")
-        harness.client.push_config.assert_called_once()
+        # The settings live in Data Hub, so nothing is pushed.
+        harness.client.get_config_checksum.assert_not_called()
+        harness.client.push_config.assert_not_called()
         assert len(harness.start_calls) == 1
         assert len(harness.stop_calls) == 1
         # Sanity-check the start/stop messages reach the runtime so the
@@ -1460,7 +1485,7 @@ class TestRunServiceLoopFailures:
 
         extra = harness.tmp_path / "extra"
         extra.mkdir()
-        cfg = _make_config(extra, watcher_id=None)
+        cfg = _make_config(extra, watcher_id=None).connection()
         harness.monkeypatch.setattr(config_io, "load_config", lambda _p: cfg)
 
         with pytest.raises(SystemExit) as excinfo:
@@ -1779,7 +1804,7 @@ class TestRunServiceLoopDeregistered:
         harness.client.get_config_checksum.assert_not_called()
         harness.client.push_config.assert_not_called()
 
-    def test_the_check_comes_after_the_instrument_and_before_the_config_sync(
+    def test_the_check_comes_after_the_instrument_and_before_the_settings_check(
         self, harness: _LoopHarness
     ) -> None:
         stop_event = threading.Event()
@@ -1789,7 +1814,7 @@ class TestRunServiceLoopDeregistered:
 
         calls = [c[0] for c in harness.client.method_calls]
         assert calls.index("get_instrument") < calls.index("get_watcher")
-        assert calls.index("get_watcher") < calls.index("get_config_checksum")
+        assert calls.index("get_watcher") < calls.index("get_latest_config_revision")
         harness.client.get_watcher.assert_called_once_with("w-test")
 
     @pytest.mark.parametrize(
@@ -1849,46 +1874,46 @@ class TestRunServiceLoopStopReason:
         assert harness.stop_reason == [None]
 
 
-class TestRunServiceLoopChecksumSync:
-    def test_checksum_api_error_is_a_warning_not_a_fatal(self, harness: _LoopHarness) -> None:
-        # If the API is reachable enough to answer get_instrument but
-        # the checksum endpoint blips, the service must still come up.
-        # This is an explicit design choice: don't punish operators for
-        # transient sync failures, the next heartbeat will retry.
-        # The failure now surfaces as a kind=config_sync_failed event
-        # on the runtime's reporter rather than only as a Windows event
-        # log warning, so the dashboard can flag stale configs across
-        # the fleet.
+class TestRunServiceLoopSettingsMigration:
+    """A service whose config.yaml a watcher before 1.5.0 wrote moves the settings out once."""
+
+    def test_a_failed_push_is_a_warning_not_a_fatal(self, harness: _LoopHarness) -> None:
+        # The push is only for the history of the settings: the service still comes up,
+        # runs the settings from the file, and reports the failure centrally.
+        harness.seed_settings = False
+        harness.write_legacy_config()
         harness.client.get_config_checksum.side_effect = ApiError("transient 500", status_code=500)
+        harness.client.list_config_revisions.side_effect = ApiError("down", status_code=503)
 
         stop_event = threading.Event()
         stop_event.set()
         harness.svc._run_service_loop(stop_event, harness.sm)
 
-        # Service still came up.
         assert len(harness.start_calls) == 1
         harness.sm.LogErrorMsg.assert_not_called()
-        # And the structured event was queued so the failure is
-        # visible centrally.
-        report_error_calls = harness.runtime.reporter.report_error.call_args_list
-        kinds = [c.args[0] for c in report_error_calls]
+        kinds = [c.args[0] for c in harness.runtime.reporter.report_error.call_args_list]
         assert "config_sync_failed" in kinds
+        # The settings are stored on the PC, so the file no longer holds them.
+        assert "watch_directory" not in harness.config_path.read_text()
+        db = StateDB(harness.config_path.parent / "watcher-staging.db")
+        try:
+            record = db.applied_config()
+        finally:
+            db.close()
+        assert record is not None
+        assert record.revision is None
+        assert record.settings == settings_dict(harness.cfg.instrument)
 
-    def test_matching_checksum_skips_push(self, harness: _LoopHarness) -> None:
-        # When the remote checksum already matches, push_config must
-        # NOT be called -- otherwise every reboot would no-op rewrite
-        # the config and flood the audit log.
-        from data_hub_watcher.models import ConfigChecksumResponse
-
-        harness.client.get_config_checksum.return_value = ConfigChecksumResponse(
-            config_checksum="deadbeef"
-        )
-
+    def test_recorded_settings_are_not_pushed(self, harness: _LoopHarness) -> None:
+        # A watcher that has run 1.5.0 has its settings in Data Hub, so no reboot pushes
+        # them again.
         stop_event = threading.Event()
         stop_event.set()
         harness.svc._run_service_loop(stop_event, harness.sm)
 
+        harness.client.get_config_checksum.assert_not_called()
         harness.client.push_config.assert_not_called()
+        harness.client.create_pc_config_revision.assert_not_called()
         assert len(harness.start_calls) == 1
 
 

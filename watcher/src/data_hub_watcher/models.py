@@ -1,5 +1,4 @@
 from __future__ import annotations
-import fnmatch
 import logging
 import os
 import re
@@ -69,17 +68,67 @@ class RunDetectionConfig(BaseModel):
         return check_run_pattern(v)
 
 
+def _check_instrument_id(v: str) -> str:
+    if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", v):
+        raise ValueError(f"Instrument id must be kebab-case (a-z, 0-9, hyphens): {v!r}")
+    return v
+
+
+# The keys under `instrument:` that held the settings before watcher 1.5.0, when
+# they lived in `config.yaml`. `enabled` never had an effect and is dropped.
+LEGACY_SETTINGS_KEYS = frozenset(
+    {
+        "watch_directory",
+        "file_patterns",
+        "enabled",
+        "upload_mode",
+        "stability_period_seconds",
+        "max_stability_wait_seconds",
+        "upload_parallelism",
+        "run_detection",
+    }
+)
+
+
+class InstrumentIdentity(BaseModel):
+    """The `instrument:` block of `config.yaml`: only the instrument's ID.
+
+    Before watcher 1.5.0 the block also held the settings. A file that still
+    has them loads, and the keys are ignored here: `config_io.legacy_settings`
+    reads them once, for the move to Data Hub (see `WatcherSupervisor.start`).
+    """
+
+    id: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_settings(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return {k: v for k, v in data.items() if k not in LEGACY_SETTINGS_KEYS}
+        return data
+
+    @field_validator("id")
+    @classmethod
+    def _validate_kebab_case(cls, v: str) -> str:
+        return _check_instrument_id(v)
+
+
 class InstrumentConfig(BaseModel):
+    """The settings the watcher runs, with the instrument's ID.
+
+    Built from the watcher's record of its applied settings (`state.AppliedConfig`),
+    from a config revision, or once from the settings block of an old `config.yaml`.
+    """
+
     id: str
     watch_directory: Path
     file_patterns: list[str] = Field(min_length=1)
-    enabled: bool = True
     upload_mode: Literal["auto", "manual"] = "auto"
     stability_period_seconds: int = Field(default=5, ge=1, le=300)
     # Cap on how long a still-changing file may stay pending before the
     # monitor abandons it with a stability_timeout event. Defaults to
-    # MAX_STABILITY_WAIT_SECONDS so existing YAMLs keep today's 5-minute
-    # behaviour; raise for instruments that write large files for longer.
+    # MAX_STABILITY_WAIT_SECONDS (5 minutes); raise it for instruments that
+    # write large files for longer.
     max_stability_wait_seconds: int = Field(default=MAX_STABILITY_WAIT_SECONDS, ge=1, le=86400)
     # The most S3 uploads the watcher runs at once. Whole files and the parts
     # of a large file share this one budget, across auto mode, the upload
@@ -87,25 +136,30 @@ class InstrumentConfig(BaseModel):
     # count from watcher 1.3.0; before that it only limited files). The
     # default of 4 balances S3 throughput against lab-PC network and CPU
     # budgets; instruments on slow shared uplinks can dial it down to 1 and
-    # PCs with fast links can push toward the cap. Defaulted, so existing
-    # config YAMLs need no migration.
+    # PCs with fast links can push toward the cap.
     upload_parallelism: int = Field(default=4, ge=1, le=32)
     run_detection: RunDetectionConfig
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_enabled(cls, data: Any) -> Any:
+        # `enabled` was in config.yaml before watcher 1.5.0 and never had an effect.
+        if isinstance(data, dict) and "enabled" in data:
+            return {k: v for k, v in data.items() if k != "enabled"}
+        return data
 
     @field_validator("id")
     @classmethod
     def _validate_kebab_case(cls, v: str) -> str:
-        if not re.match(r"^[a-z0-9]+(-[a-z0-9]+)*$", v):
-            raise ValueError(f"Instrument id must be kebab-case (a-z, 0-9, hyphens): {v!r}")
-        return v
+        return _check_instrument_id(v)
 
     @field_validator("watch_directory")
     @classmethod
     def _validate_directory(cls, v: Path) -> Path:
         # Existence is checked at runtime (see `watch_directory_problem`), not
-        # here: a missing folder must not stop the config from loading, so the
-        # watcher can start in its waiting state and pick up a fix from the
-        # web app.
+        # here: a missing folder must not stop the settings from loading, so
+        # the watcher can start in its waiting state and pick up a fix from
+        # Data Hub.
         return Path(str(v)).expanduser().resolve()
 
     @model_validator(mode="after")
@@ -122,7 +176,9 @@ class InstrumentConfig(BaseModel):
         return self
 
 
-class WatcherConfig(BaseModel):
+class _ConnectionFields(BaseModel):
+    """What `config.yaml` holds besides the instrument: how to reach Data Hub."""
+
     version: Literal[1]
     environment: Literal["staging", "production", "preview"]
     # One API base URL per environment, keyed by the `environment` literal, so
@@ -140,7 +196,6 @@ class WatcherConfig(BaseModel):
     # `resolve_initial_scan`): production uploads its existing backlog, other
     # environments skip it. Set explicitly to override per host.
     initial_scan: Literal["full", "new-only"] | None = None
-    instrument: InstrumentConfig
 
     @model_validator(mode="before")
     @classmethod
@@ -188,36 +243,41 @@ class WatcherConfig(BaseModel):
             return self.initial_scan
         return "full" if self.environment == "production" else "new-only"
 
-    @model_validator(mode="after")
-    def _emit_warnings(self) -> WatcherConfig:
-        # Surface common misconfigurations as warnings at load time rather
-        # than silently doing nothing when the watcher starts.
-        if not self.instrument.enabled:
-            logger.warning("Instrument %r is disabled in config", self.instrument.id)
-        watch_dir = self.instrument.watch_directory
-        problem = watch_directory_problem(watch_dir)
-        if problem is not None:
-            logger.warning("%s", problem)
-            return self
-        patterns = self.instrument.file_patterns
-        try:
-            if self.instrument.run_detection.recursive:
-                file_iter = (e for e in watch_dir.rglob("*") if e.is_file())
-            else:
-                file_iter = (e for e in watch_dir.iterdir() if e.is_file())
-            has_match = any(
-                fnmatch.fnmatch(entry.name, pat) for entry in file_iter for pat in patterns
-            )
-        except OSError as exc:
-            logger.warning("Could not list watch directory %s: %s", watch_dir, exc)
-            return self
-        if not has_match:
-            logger.warning(
-                "Watch directory %s contains no files matching patterns %s",
-                watch_dir,
-                patterns,
-            )
-        return self
+    def _connection(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "environment": self.environment,
+            "api_base_urls": dict(self.api_base_urls),
+            "watcher_ids": dict(self.watcher_ids),
+            "initial_scan": self.initial_scan,
+        }
+
+
+class WatcherConfig(_ConnectionFields):
+    """`config.yaml`: how to reach Data Hub, and which instrument this PC is.
+
+    From watcher 1.5.0 the settings (watch folder, file patterns and so on)
+    live in Data Hub as config revisions, and the watcher keeps a copy of the
+    ones it runs in its state database. `RunningConfig` joins the two.
+    """
+
+    instrument: InstrumentIdentity
+
+    def running(self, instrument: InstrumentConfig) -> RunningConfig:
+        """This connection with *instrument*'s settings, for the runtime."""
+        return RunningConfig(**self._connection(), instrument=instrument)
+
+
+class RunningConfig(_ConnectionFields):
+    """What the watcher runs: `config.yaml`'s connection fields and the applied settings."""
+
+    instrument: InstrumentConfig
+
+    def connection(self) -> WatcherConfig:
+        """The `config.yaml` part of this config."""
+        return WatcherConfig(
+            **self._connection(), instrument=InstrumentIdentity(id=self.instrument.id)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -308,11 +368,11 @@ class RunDetectionSettings(BaseModel):
 
 
 class WatcherConfigSettings(BaseModel):
-    """The settings an admin can edit from the web app.
+    """A watcher's settings, as a config revision carries them.
 
     Mirrors the server's `WatcherConfigSettings` (the wire contract) so both
-    sides accept and reject the same values. Names match the YAML keys under
-    `instrument:`.
+    sides accept and reject the same values. Names match the keys a watcher
+    before 1.5.0 kept under `instrument:` in `config.yaml`.
     """
 
     model_config = _API_MODEL_CONFIG
@@ -373,6 +433,29 @@ class ConfigRevisionResponse(BaseModel):
     settings: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
     resolved_at: datetime | None = None
+
+
+class ConfigRevisionListResponse(BaseModel):
+    """`GET /watchers/{id}/config-revisions`: the revisions, newest first."""
+
+    model_config = _API_MODEL_CONFIG
+
+    data: list[ConfigRevisionResponse]
+
+
+class PcConfigRevisionCreated(BaseModel):
+    """What `POST /watchers/{id}/config-revisions/from-pc` returns (watcher 1.5.0).
+
+    *watcher_status* is the status the watcher list shows (`watching`, `waiting`,
+    `stopped`, `stale` or `registered`). A watching or waiting watcher picks the
+    revision up from its next heartbeat reply; any other applies it when it starts.
+    """
+
+    model_config = _API_MODEL_CONFIG
+
+    revision: int
+    status: str
+    watcher_status: str
 
 
 class EventsResponse(BaseModel):

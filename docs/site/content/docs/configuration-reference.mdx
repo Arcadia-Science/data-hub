@@ -1,12 +1,14 @@
 ---
 title: Watcher configuration
-description: Every config.yaml field, the ~/.data-hub file layout, environment variables, run-detection presets, upload modes, and the initial-scan behavior.
+description: Every config.yaml field and watcher setting, the ~/.data-hub file layout, environment variables, run-detection presets, upload modes, and the initial-scan behavior.
 contentType: Reference
 ---
 
 <Audience>Lab operators</Audience>
 
-This page is the complete reference for the watcher’s configuration. It covers the `config.yaml` schema, where the watcher’s files live, and the environment variables that affect it. It also covers the behavior those fields control: run detection, upload modes, and the initial scan.
+This page is the complete reference for the watcher’s configuration. It covers the `config.yaml` schema, the watcher’s settings, where the watcher’s files live, and the environment variables that affect it. It also covers the behavior those fields control: run detection, upload modes, and the initial scan.
+
+From watcher 1.5.0, the settings live in Data Hub, and `config.yaml` only says how to reach Data Hub. You change the settings on the watcher’s **Settings** tab in Data Hub, or with `data-hub-watcher config edit` on the PC. Either way, the running watcher applies the change within about a minute, without a restart.
 
 ## File locations
 
@@ -14,9 +16,9 @@ The watcher keeps all its files under `~/.data-hub/`:
 
 | Path | Contents |
 | --- | --- |
-| `~/.data-hub/config.yaml` | The main config, described below. Use `--config` or `DATA_HUB_CONFIG_PATH` to read a different file. |
+| `~/.data-hub/config.yaml` | How to reach Data Hub, described below. Use `--config` or `DATA_HUB_CONFIG_PATH` to read a different file. |
 | `~/.data-hub/.env.<environment>` | The API key for an environment (for example `.env.staging`, `.env.production`, `.env.preview`). The watcher still loads the older `~/.data-hub/.env`, but the file for the environment takes precedence. |
-| `~/.data-hub/watcher-<environment>.db` | The watcher’s SQLite state for one environment: uploaded files, runs, detected files, and the baseline. |
+| `~/.data-hub/watcher-<environment>.db` | The watcher’s SQLite state for one environment: uploaded files, runs, detected files, the baseline, and a copy of the settings it applied last. |
 | `~/.data-hub/watcher.log` | Rotating log (10 MB × 5 backups). On Windows: `C:\ProgramData\DataHubWatcher\watcher.log`. |
 | `~/.data-hub/upgrade-worker.log` | Transcript of Windows upgrades that run through `uv tool`. |
 
@@ -30,6 +32,8 @@ The watcher keeps all its files under `~/.data-hub/`:
 
 ## `config.yaml`
 
+`init` writes this file. It says which environment the watcher uses, how to reach Data Hub there, and which instrument the PC belongs to.
+
 ```yaml
 version: 1
 environment: production          # "staging", "production", or "preview"
@@ -40,53 +44,53 @@ watcher_ids:                     # one registration id per environment
 initial_scan: null               # null (default), "full", or "new-only"
 instrument:
   id: akta-fplc                  # kebab-case instrument ID
-  watch_directory: /path/to/data
-  file_patterns:
-    - "*.csv"
-    - "*.xlsx"
-  enabled: true
-  upload_mode: auto              # "auto" or "manual"
-  stability_period_seconds: 5    # 1–300
-  max_stability_wait_seconds: 300  # 1–86400; must be >= stability_period_seconds
-  upload_parallelism: 4          # 1–32
-  run_detection:
-    pattern: '^([^/]+)/'         # regex with one capture group (run ID)
-    recursive: true
 ```
 
-### Field reference [#field-reference]
-
-An admin can also change the fields marked **Web** from the web app, and the watcher saves those changes to this file. See [Change a watcher’s settings](/docs/manage-watchers#change-a-watchers-config).
-
-| Field | Type | Web | Description |
-| --- | --- | --- | --- |
-| `version` | int | | Config schema version. Currently `1`. |
-| `environment` | enum | | `staging`, `production`, or `preview`. |
-| `api_base_urls` | map | | One API base URL per environment, keyed by environment name. Set at `init`, or by `config set-environment --api-base-url`. A config with a single top-level `api_base_url` is moved into this map on load. |
-| `watcher_ids` | map | | One watcher registration ID per environment. The API assigns them. |
-| `initial_scan` | enum \| null | | `null` (the environment’s default), `full`, or `new-only`. See [Initial scan](#initial-scan). |
-| `instrument.id` | string | | Kebab-case instrument ID. It never changes, and it starts every storage key. |
-| `instrument.watch_directory` | string | Web | Absolute path of the watch folder, where the instrument writes its files. |
-| `instrument.file_patterns` | string[] | Web | Glob patterns matched against each file’s name, case-sensitive. The watcher uploads only matching files. 1–50 patterns. |
-| `instrument.enabled` | bool | | Whether the watcher processes this instrument. |
-| `instrument.upload_mode` | enum | Web | `auto` or `manual`. See [Upload modes](#upload-modes). |
-| `instrument.stability_period_seconds` | int (1–300) | Web | Seconds a file must stay unchanged before the watcher treats it as finished. Default `5`. |
-| `instrument.max_stability_wait_seconds` | int (1–86400) | Web | Seconds a file that’s still changing may stay pending before the watcher gives up on it and records a `stability_timeout` event. Must be at least `stability_period_seconds`. Default `300` (5 minutes). |
-| `instrument.upload_parallelism` | int (1–32) | Web | The most uploads the watcher runs at the same time. Each part of a large file counts as one upload, so a single file can use several connections. Default `4`. Raise it on PCs with a fast network link; lower it on a slow or shared one. |
-| `instrument.run_detection.pattern` | regex | Web | Regular expression with one capture group, applied to each file’s path relative to `watch_directory`. |
-| `instrument.run_detection.recursive` | bool | Web | `true` also watches subfolders; `false` watches only the top level. Default `true`. |
+| Field | Type | Description |
+| --- | --- | --- |
+| `version` | int | Config schema version. Currently `1`. |
+| `environment` | enum | `staging`, `production`, or `preview`. |
+| `api_base_urls` | map | One API base URL per environment, keyed by environment name. Set at `init`, or by `config set-environment --api-base-url`. A config with a single top-level `api_base_url` is moved into this map on load. |
+| `watcher_ids` | map | One watcher registration ID per environment. The API assigns them. |
+| `initial_scan` | enum \| null | `null` (the environment’s default), `full`, or `new-only`. See [Initial scan](#initial-scan). |
+| `instrument.id` | string | Kebab-case instrument ID. It never changes, and it starts every storage key. |
 
 <Callout type="info">
 A config written by an older watcher has a single top-level `watcher_id` and `api_base_url`. When the watcher loads that config, it moves both values into `watcher_ids` and `api_base_urls` under the active environment. It removes the old fields the next time it saves the config, so you don’t need to edit anything.
 </Callout>
 
+## Settings [#field-reference]
+
+The settings say what the watcher watches and how it uploads. They live in Data Hub, with a history of every change. Each change is a numbered config revision. `init` sends the settings you type as revision 1, and the watcher applies them when it first starts. If `init` can’t reach Data Hub to send them, it keeps them on the PC, and the watcher sends them when it first starts.
+
+To change them, use the watcher’s **Settings** tab in Data Hub (see [Change a watcher’s settings](/docs/manage-watchers#change-a-watchers-config)), or run `data-hub-watcher config edit` on the PC. To see the settings the watcher runs, run `data-hub-watcher config show`.
+
+| Setting | Type | Description |
+| --- | --- | --- |
+| `watch_directory` | string | Absolute path of the watch folder, where the instrument writes its files. |
+| `file_patterns` | string[] | Glob patterns matched against each file’s name, case-sensitive. The watcher uploads only matching files. 1–50 patterns. |
+| `upload_mode` | enum | `auto` or `manual`. See [Upload modes](#upload-modes). |
+| `stability_period_seconds` | int (1–300) | Seconds a file must stay unchanged before the watcher treats it as finished. Default `5`. |
+| `max_stability_wait_seconds` | int (1–86400) | Seconds a file that’s still changing may stay pending before the watcher gives up on it and records a `stability_timeout` event. Must be at least `stability_period_seconds`. Default `300` (5 minutes). |
+| `upload_parallelism` | int (1–32) | The most uploads the watcher runs at the same time. Each part of a large file counts as one upload, so a single file can use several connections. Default `4`. Raise it on PCs with a fast network link; lower it on a slow or shared one. |
+| `run_detection.pattern` | regex | Regular expression with one capture group, applied to each file’s path relative to `watch_directory`. |
+| `run_detection.recursive` | bool | `true` also watches subfolders; `false` watches only the top level. Default `true`. |
+
+### Settings from an older watcher [#settings-from-an-older-watcher]
+
+Before 1.5.0, the settings were in the `instrument:` section of `config.yaml`, next to `id`. The first time watcher 1.5.0 starts, it moves them to Data Hub and then removes them from the file. You don’t need to do anything. The old `enabled` field is dropped, because it never had an effect.
+
+If you switch environments before 1.5.0 first starts, the switch moves the settings instead. It copies them to the new environment, and keeps them on the PC for the old one, whose watcher sends them to Data Hub when it next starts there.
+
+If Data Hub can’t be reached at that start, the watcher keeps the settings on the PC, watches with them, and sends them at a later start. If Data Hub refuses them, for example because a run-detection pattern uses a named group, the watcher still watches with them. `config show` then says why Data Hub refused them, and `config edit` fixes them.
+
 ## Run detection
 
-The watcher applies the `pattern` regular expression (regex) with `re.search` to each file’s path relative to `watch_directory`, with backslashes changed to `/`. Capture group 1 is the run ID, and the pattern must have exactly one capture group. In YAML, put patterns in single quotes so backslash sequences like `\d` don’t need escaping.
+The watcher applies the `pattern` regular expression (regex) with `re.search` to each file’s path relative to `watch_directory`, with backslashes changed to `/`. Capture group 1 is the run ID, and the pattern must have exactly one capture group.
 
-The web app also checks patterns in JavaScript, so it refuses syntax that only Python supports, such as named groups (`(?P<name>…)`). Use a plain capture group instead.
+Data Hub also checks patterns in JavaScript, so it refuses syntax that only Python supports, such as named groups (`(?P<name>…)`). Use a plain capture group instead.
 
-The `init` wizard offers these presets, or you can enter your own regex:
+`init` and `config edit` offer these presets, or you can enter your own regex:
 
 | Preset | Pattern | Recursive | Run ID is… |
 | --- | --- | --- | --- |
@@ -131,7 +135,7 @@ A switch does these things:
 
 - checks that it can reach the target API with the key
 - reuses the watcher ID stored for that environment, or registers a new one
-- sends the config to the new environment
+- keeps the settings the target registration has in Data Hub, or, when it has none yet, sends the current settings as its revision 1. If it can’t send them, it keeps them on the PC, and the watcher sends them when it starts in the new environment
 - records a `watcher_stopped` event in the old environment, with a message that names the environment it switched to
 
 A running `watch` process or service keeps using the old environment until you restart it. On Windows, run `service stop && service start`; elsewhere, restart `watch`.

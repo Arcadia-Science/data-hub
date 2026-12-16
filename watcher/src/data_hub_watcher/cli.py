@@ -5,28 +5,37 @@ import os
 import platform
 import re
 import signal
-import subprocess
+import sqlite3
 import sys
 import threading
-from datetime import datetime, timezone
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from urllib.parse import quote
 
 import click
 from pydantic import ValidationError
 
 from data_hub_watcher import testing_overrides
-from data_hub_watcher.api_client import ApiError, DataHubClient
-from data_hub_watcher.config_io import config_checksum, load_config, save_config
+from data_hub_watcher.api_client import ApiError, DataHubClient, is_stale_revision
+from data_hub_watcher.config_io import (
+    has_legacy_settings,
+    legacy_settings,
+    load_config,
+    save_config,
+)
 from data_hub_watcher.constants import (
+    CONFIG_EDIT_POLL_SECONDS,
+    CONFIG_EDIT_WAIT_SECONDS,
     DEFAULT_CONFIG_DIR,
     DEFAULT_STABILITY_PERIOD_SECONDS,
     DEREGISTERED_EXIT_CODE,
     DEREGISTERED_MESSAGE,
+    MAX_STABILITY_WAIT_SECONDS,
     RUN_DETECTION_PRESETS,
     SUPPORTED_ENVIRONMENTS,
     WATCHER_VERSION,
+    ConfigEditExit,
     env_file_path,
     load_env,
     reset_state_db,
@@ -42,13 +51,25 @@ from data_hub_watcher.logging_setup import keep_urllib3_at_info
 from data_hub_watcher.models import (
     FILE_PATTERN_MAX_LENGTH,
     FILE_PATTERNS_MAX,
-    InstrumentConfig,
-    RunDetectionConfig,
+    ConfigRevisionResponse,
+    InstrumentIdentity,
+    RunningConfig,
     WatcherConfig,
+    WatcherConfigSettings,
     watch_directory_problem,
 )
-from data_hub_watcher.remote_config import editable_settings_problem
-from data_hub_watcher.runtime import WatcherSupervisor, run_supervisor, watcher_is_deregistered
+from data_hub_watcher.remote_config import (
+    format_validation_error,
+    instrument_from_settings,
+    same_settings,
+    settings_dict,
+)
+from data_hub_watcher.runtime import (
+    NO_SETTINGS_REASON,
+    WatcherSupervisor,
+    run_supervisor,
+    watcher_is_deregistered,
+)
 from data_hub_watcher.self_update import (
     InstallMethod,
     UvExecutableNotFoundError,
@@ -57,7 +78,7 @@ from data_hub_watcher.self_update import (
     evaluate_update,
     run_upgrade,
 )
-from data_hub_watcher.state import StateDB, clean_forget_prefix
+from data_hub_watcher.state import AppliedConfig, StateDB, clean_forget_prefix
 from data_hub_watcher.uploader import CantReadYet, Uploader
 
 logger = logging.getLogger(__name__)
@@ -196,25 +217,11 @@ def _setup_file_logging() -> None:
     setup_file_logging()
 
 
-def _prompted_watch_directory(value: str) -> Path:
-    """Resolve a typed watch folder, failing clearly if it can't be watched.
-
-    The config itself loads with a missing folder (the watcher then waits for
-    it), but an operator typing a path at the PC should hear about a typo now.
-    """
-    watch_dir = Path(value).expanduser().resolve()
-    problem = watch_directory_problem(watch_dir)
-    if problem is not None:
-        raise click.ClickException(problem)
-    return watch_dir
-
-
 def _prompted_file_patterns(value: str) -> list[str]:
-    """Split typed file patterns, within the limits Data Hub can read.
+    """Split typed file patterns, within the limits Data Hub accepts.
 
-    The watcher would run with more or longer patterns, but the server
-    couldn't parse the pushed config, so it couldn't be edited from the web
-    app and PC edits wouldn't show in its history.
+    The watcher would run with more or longer patterns, but Data Hub would
+    refuse the settings.
     """
     patterns = [p.strip() for p in value.split(",") if p.strip()]
     if not patterns:
@@ -324,36 +331,20 @@ def init(ctx: click.Context, show_key: bool) -> None:
         click.echo("No instruments found. Let's register one.")
         selected = _register_new_instrument(client)
 
-    # 4. Watch directory
-    watch_dir_str = click.prompt("Watch directory (absolute path)")
-    watch_dir = _prompted_watch_directory(watch_dir_str)
-
-    # 5. File patterns
+    # 4. The settings: the watch folder, file patterns, run detection, stability and
+    # upload mode. They go to Data Hub, not to config.yaml, once the watcher is registered.
     default_patterns = ",".join(selected.file_patterns) if selected.file_patterns else "*.*"
-    patterns_raw = click.prompt("File patterns (comma-separated)", default=default_patterns)
-    file_patterns = _prompted_file_patterns(patterns_raw)
+    settings = _prompt_settings(None, default_patterns=default_patterns, ask_all=False)
+    try:
+        # Data Hub's rules, checked before registering, so settings it would refuse
+        # don't leave a registered watcher with none.
+        WatcherConfigSettings.model_validate(settings)
+    except ValidationError as exc:
+        raise click.ClickException(
+            f"These settings aren't valid: {format_validation_error(exc)}"
+        ) from exc
 
-    run_pattern, run_recursive = _prompt_run_detection(watch_dir)
-
-    # How long a file's size + mtime must remain unchanged before we consider
-    # it fully written. Instruments that produce large files may need a longer
-    # period to avoid uploading partial writes.
-    stability = click.prompt(
-        "Stability period (seconds)",
-        type=click.IntRange(1, 300),
-        default=DEFAULT_STABILITY_PERIOD_SECONDS,
-    )
-
-    # "auto": files are uploaded to S3 immediately after run detection.
-    # "manual": the server decides which files to upload via a queue, polled
-    # on each heartbeat tick. Useful when uploads need human approval.
-    upload_mode = click.prompt(
-        "Upload mode",
-        type=click.Choice(["auto", "manual"], case_sensitive=False),
-        default="auto",
-    )
-
-    # 9. Register watcher
+    # 5. Register watcher
     click.echo("\nRegistering watcher…")
     try:
         reg = client.register_watcher(
@@ -383,33 +374,57 @@ def init(ctx: click.Context, show_key: bool) -> None:
     watcher_id = reg.watcher_id
     click.echo(f"Watcher registered: {watcher_id}")
 
-    # 10. Build and save config
+    # 6. Save config.yaml: only how to reach Data Hub, and which instrument this is.
     config = WatcherConfig(
         version=1,
         environment=environment,
         api_base_urls={environment: api_base_url},
         watcher_ids={environment: watcher_id},
-        instrument=InstrumentConfig(
-            id=selected.id,
-            watch_directory=watch_dir,
-            file_patterns=file_patterns,
-            upload_mode=upload_mode,
-            stability_period_seconds=stability,
-            run_detection=RunDetectionConfig(
-                pattern=run_pattern,
-                recursive=run_recursive,
-            ),
-        ),
+        instrument=InstrumentIdentity(id=selected.id),
     )
-
     save_config(config, path)
     click.echo(f"Config saved to {path}")
 
-    # 11. Push config to API
-    _push_config_to_api(client, watcher_id, path, trigger="init")
+    # 7. Send the settings as revision 1. The watcher applies it when it starts.
+    try:
+        created = client.create_pc_config_revision(watcher_id, None, settings)
+    except ApiError as exc:
+        # Unless Data Hub refused them, the PC keeps them and the watcher's first start
+        # sends them again. A successful send keeps nothing here: the first start applies
+        # revision 1 from Data Hub.
+        refused = exc.status_code == 400
+        kept = not refused and _keep_settings_for_next_start(
+            path, environment, watcher_id, settings
+        )
+        _warn_settings_not_sent(
+            f"could not send the settings to Data Hub: {exc.message}", kept=kept, refused=refused
+        )
+    else:
+        click.echo(f"Settings sent to Data Hub as revision {created.revision}.")
 
     click.echo(click.style("\n✓ Setup complete!", fg="green", bold=True))
     click.echo("  Start watching with: data-hub-watcher watch")
+
+
+def _warn_settings_not_sent(problem: str, *, kept: bool, refused: bool) -> None:
+    """Say that settings for a new registration didn't reach Data Hub, and what happens next.
+
+    *kept* is whether they are stored on this PC for the watcher's next start
+    (`_keep_settings_for_next_start`), and *refused* whether Data Hub refused them.
+    """
+    if kept:
+        then = "They are saved on this PC, and the watcher sends them when it starts."
+    elif refused:
+        then = (
+            "Run `data-hub-watcher config edit` to change them. Until then the watcher "
+            "waits for settings."
+        )
+    else:
+        then = (
+            "Run `data-hub-watcher config edit` to send them again. Until then the watcher "
+            "waits for settings."
+        )
+    click.echo(click.style(f"Warning: {problem}\n{then}", fg="yellow"))
 
 
 def _register_new_instrument(client: DataHubClient) -> Any:
@@ -440,7 +455,19 @@ def _prompt_run_detection(
     custom_idx = len(RUN_DETECTION_PRESETS) + 1
     click.echo(f"  {custom_idx}. Custom regex")
 
-    choice = click.prompt("Select", type=click.IntRange(1, custom_idx), default=1)
+    # The preset that matches the current pattern, else "Custom regex" when there is a
+    # current pattern, so pressing Enter keeps it.
+    default_choice = 1
+    if current_pattern is not None:
+        default_choice = next(
+            (
+                i
+                for i, (_key, _desc, pat, _rec) in enumerate(RUN_DETECTION_PRESETS, 1)
+                if pat == current_pattern
+            ),
+            custom_idx,
+        )
+    choice = click.prompt("Select", type=click.IntRange(1, custom_idx), default=default_choice)
 
     if choice == custom_idx:
         prompt_default = current_pattern or RUN_DETECTION_PRESETS[0][2]
@@ -476,6 +503,8 @@ def _prompt_run_detection(
         default_rec = current_recursive if current_recursive is not None else True
     else:
         _key, _desc, pattern, default_rec = RUN_DETECTION_PRESETS[choice - 1]
+        if current_pattern == pattern and current_recursive is not None:
+            default_rec = current_recursive
         click.echo(f"  Pattern: {pattern}")
 
     recursive = click.confirm(
@@ -521,35 +550,199 @@ def _preview_run_pattern(pattern: str, directory: Path, recursive: bool) -> None
         click.echo("  (no matching files found for preview)")
 
 
-def _push_config_to_api(
-    client: DataHubClient,
-    watcher_id: str,
-    path: Path,
+class SettingsFolderProblem(click.ClickException):
+    """The watch folder typed at a settings prompt can't be watched. Nothing was sent."""
+
+
+def _prompt_settings(
+    current: dict[str, Any] | None,
     *,
-    trigger: str = "init",
-    reporter: EventReporter | None = None,
-) -> None:
-    """Push config YAML and checksum to the API."""
-    try:
-        yaml_content = path.read_text(encoding="utf-8")
-        checksum = config_checksum(path)
-        # `modified_at` lets the server tell that this PC edit is newer than
-        # a change from the web app that the running watcher hasn't applied.
-        modified_at = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
-        client.push_config(watcher_id, yaml_content, checksum, modified_at=modified_at)
-        click.echo("Config synced to Data Hub.")
-        if reporter is not None:
-            reporter.queue_event(
-                WatcherEvent(
-                    event_type=EventType.CONFIG_SYNCED,
-                    message=f"Config synced (trigger={trigger})",
-                    details={"trigger": trigger},
-                )
-            )
-    except ApiError as exc:
-        click.echo(
-            click.style(f"Warning: could not sync config to API: {exc.message}", fg="yellow")
+    default_patterns: str = "*.*",
+    ask_all: bool = True,
+) -> dict[str, Any]:
+    """Ask for each setting, with *current*'s values as the defaults.
+
+    Returns the settings in the shape of a config revision's settings. Raises
+    `SettingsFolderProblem` as soon as the folder fails the local check. `init` asks
+    for fewer settings (*ask_all* false) and leaves the rest at their defaults.
+    """
+    cur = current or {}
+    folder_default = cur.get("watch_directory")
+    if folder_default:
+        watch_dir_str = click.prompt("Watch directory (absolute path)", default=folder_default)
+    else:
+        watch_dir_str = click.prompt("Watch directory (absolute path)")
+    watch_dir = Path(watch_dir_str).expanduser().resolve()
+    problem = watch_directory_problem(watch_dir)
+    if problem is not None:
+        raise SettingsFolderProblem(problem)
+
+    current_patterns = cur.get("file_patterns")
+    patterns_raw = click.prompt(
+        "File patterns (comma-separated)",
+        default=",".join(current_patterns) if current_patterns else default_patterns,
+    )
+    file_patterns = _prompted_file_patterns(patterns_raw)
+
+    run_detection = cur.get("run_detection") or {}
+    run_pattern, run_recursive = _prompt_run_detection(
+        watch_dir,
+        current_pattern=run_detection.get("pattern"),
+        current_recursive=run_detection.get("recursive"),
+    )
+
+    # How long a file's size + mtime must remain unchanged before we consider
+    # it fully written. Instruments that produce large files may need a longer
+    # period to avoid uploading partial writes.
+    stability = click.prompt(
+        "Stability period (seconds)",
+        type=click.IntRange(1, 300),
+        default=cur.get("stability_period_seconds", DEFAULT_STABILITY_PERIOD_SECONDS),
+    )
+
+    # "auto": files are uploaded to S3 immediately after run detection.
+    # "manual": the server decides which files to upload via a queue, polled
+    # on each heartbeat tick. Useful when uploads need human approval.
+    upload_mode = click.prompt(
+        "Upload mode",
+        type=click.Choice(["auto", "manual"], case_sensitive=False),
+        default=cur.get("upload_mode", "auto"),
+    )
+
+    max_wait = max(cur.get("max_stability_wait_seconds", MAX_STABILITY_WAIT_SECONDS), stability)
+    parallelism = cur.get("upload_parallelism", 4)
+    if ask_all:
+        max_wait = click.prompt(
+            "Longest wait for a file to stop changing (seconds)",
+            type=click.IntRange(stability, 86400),
+            default=max_wait,
         )
+        parallelism = click.prompt(
+            "Parallel uploads", type=click.IntRange(1, 32), default=parallelism
+        )
+
+    return {
+        "watch_directory": str(watch_dir),
+        "file_patterns": file_patterns,
+        "run_detection": {"pattern": run_pattern, "recursive": run_recursive},
+        "upload_mode": upload_mode,
+        "stability_period_seconds": stability,
+        "max_stability_wait_seconds": max_wait,
+        "upload_parallelism": parallelism,
+    }
+
+
+def _read_applied_config(path: Path, cfg: WatcherConfig) -> AppliedConfig | None:
+    """The watcher's record of the settings it runs, for *cfg*'s active watcher.
+
+    Looks in every state database a watcher on this PC opens (`_state_db_candidates`)
+    and opens none that doesn't exist. With records in more than one, the one with the
+    highest revision wins. As at the watcher's start, a record is ignored when config.yaml
+    has the settings block again and a watcher before 1.5.0 ran after the record was
+    stored: the file is newer.
+    """
+    watcher_id = cfg.watcher_id
+    if not watcher_id:
+        return None
+    file_has_settings = has_legacy_settings(path)
+    best: AppliedConfig | None = None
+    for db_path in _state_db_candidates(path, cfg):
+        if not db_path.is_file():
+            continue
+        try:
+            db = StateDB(db_path)
+            try:
+                record = db.applied_config()
+                older_watcher_ran = db.has_legacy_config_keys()
+            finally:
+                db.close()
+        except Exception:
+            logger.debug("Could not read %s", db_path, exc_info=True)
+            continue
+        if record is None or record.watcher_id != watcher_id:
+            continue
+        if file_has_settings and older_watcher_ran:
+            continue
+        if best is None or (record.revision or 0) > (best.revision or 0):
+            best = record
+    return best
+
+
+def _local_settings(path: Path, cfg: WatcherConfig) -> dict[str, Any] | None:
+    """The settings this PC has: the watcher's record, else an old config.yaml's block."""
+    record = _read_applied_config(path, cfg)
+    if record is not None:
+        return record.settings
+    legacy = legacy_settings(path)
+    return settings_dict(legacy) if legacy is not None else None
+
+
+def _keep_settings_for_next_start(
+    path: Path, environment: str, watcher_id: str, settings: dict[str, Any]
+) -> bool:
+    """Store *settings* on this PC as settings that Data Hub doesn't have yet.
+
+    The record has no revision, so the next start of the watcher sends them to Data Hub and
+    runs them meanwhile (row RESEND of table D in `docs/developer/watcher.md`). It goes in
+    each state database the watcher for *path* opens in *environment*. Returns whether it
+    could be stored.
+    """
+    directories = [state_db_dir(path, service=False)]
+    if sys.platform == "win32":
+        directories.append(state_db_dir(path, service=True))
+    stored: set[Path] = set()
+    try:
+        for directory in directories:
+            db_path = resolve_state_db_path(directory, environment)
+            if db_path.resolve() in stored:
+                continue
+            db = StateDB(db_path)
+            try:
+                # Drops what an earlier registration left in this database, so the watcher's
+                # own claim at start keeps the record.
+                db.claim_config_revisions(watcher_id)
+                db.record_applied_config(AppliedConfig(watcher_id, None, dict(settings)))
+            finally:
+                db.close()
+            stored.add(db_path.resolve())
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("Could not store the settings on this PC: %s", exc)
+        return False
+    return True
+
+
+def _local_running_config(path: Path, cfg: WatcherConfig) -> RunningConfig | None:
+    """*cfg* with this PC's settings (`_local_settings`), or `None` when it has none."""
+    settings = _local_settings(path, cfg)
+    if settings is None:
+        return None
+    try:
+        instrument = instrument_from_settings(cfg.instrument.id, settings)
+    except ValidationError as exc:
+        raise click.ClickException(
+            f"The settings on this PC can't be read: {format_validation_error(exc)}"
+        ) from exc
+    return cfg.running(instrument)
+
+
+def _latest_running_config(client: DataHubClient, cfg: WatcherConfig) -> RunningConfig | None:
+    """*cfg* with the newest pending or applied settings in Data Hub, or `None`."""
+    assert cfg.watcher_id is not None
+    try:
+        revisions = client.list_config_revisions(cfg.watcher_id)
+    except ApiError as exc:
+        raise click.ClickException(f"Cannot reach API: {exc.message}") from exc
+    latest = next((r for r in revisions if r.status in ("pending", "applied")), None)
+    if latest is None:
+        return None
+    try:
+        instrument = instrument_from_settings(cfg.instrument.id, latest.settings)
+    except ValidationError as exc:
+        raise click.ClickException(
+            f"The settings of revision {latest.revision} can't be read: "
+            f"{format_validation_error(exc)}"
+        ) from exc
+    return cfg.running(instrument)
 
 
 def _register_watcher_for_switch(
@@ -640,13 +833,25 @@ def _switch_environment(
 
     Returns the persisted config for *target* (so `config edit` can continue
     editing from it). Raises `ClickException` and leaves the on-disk config
-    untouched on any validation or registration failure. The config is saved
-    before the (non-fatal) push to the target API, so a push failure leaves
-    the on-disk config updated while the API copy lags behind — by design,
-    since a push failure is a warning, not a hard error.
+    untouched on any validation or registration failure.
+
+    Each environment has its own settings, in Data Hub (machine H in
+    `docs/developer/watcher.md`). A target registration that has config
+    revisions keeps them, and the watcher uses them at its next start. One that
+    has none, new or reused, gets the current environment's settings as its
+    revision 1. Sending them is not fatal: a failure is a warning, and unless
+    Data Hub refused them, they stay on this PC for the watcher to send when it
+    starts. Settings still in an old config.yaml are also kept for the
+    environment being left, before the file is saved without them.
     """
     inst = cfg.instrument
     config_dir = path.parent
+    # Read before anything else: a preview redeploy resets the state database below.
+    current_settings = _local_settings(path, cfg)
+    # A watcher before 1.5.0 wrote this file, and this version hasn't started since it was
+    # installed, so the settings are only in the file. Saving the switch removes them from
+    # it, so they are stored for the environment being left first.
+    settings_only_in_file = has_legacy_settings(path) and _read_applied_config(path, cfg) is None
 
     # Resolve the target environment's API base URL: an explicit --api-base-url
     # wins, otherwise reuse the URL already stored for that environment so
@@ -731,8 +936,17 @@ def _switch_environment(
         api_base_urls=api_base_urls,
         watcher_ids=watcher_ids,
         initial_scan=cfg.initial_scan,
-        instrument=inst,
+        instrument=InstrumentIdentity(id=inst.id),
     )
+    old_id = cfg.watcher_id
+    if settings_only_in_file and old_id and current_settings is not None and not preview_redeploy:
+        # Saving the switch removes the settings from config.yaml. The watcher sends them
+        # to Data Hub when it next starts in the environment being left.
+        if not _keep_settings_for_next_start(path, cfg.environment, old_id, current_settings):
+            raise click.ClickException(
+                f"Could not store the settings from {path} on this PC, so the environment "
+                "was not switched."
+            )
     save_config(new_cfg, path)
     click.echo(f"Config saved to {path}")
 
@@ -747,11 +961,11 @@ def _switch_environment(
         except Exception:
             logger.debug("Could not record preview deployment URL", exc_info=True)
 
-    _push_config_to_api(client, watcher_id, path, trigger="env-switch")
+    _seed_target_settings(client, path, watcher_id, target, cfg.environment, current_settings)
     _emit_switch_breadcrumb(cfg, target)
     # The breadcrumb reloads the old env's `.env` with override, so restore the
     # target key; otherwise a same-process follow-up like `config edit`'s
-    # post-edit push would hit the new env with the old key and fail silently.
+    # requests would hit the new env with the old key.
     os.environ["DATA_HUB_API_KEY"] = api_key
 
     if sys.platform == "win32":
@@ -769,7 +983,62 @@ def _switch_environment(
     return new_cfg
 
 
-def _dry_run_scan(cfg: WatcherConfig) -> None:
+def _seed_target_settings(
+    client: DataHubClient,
+    path: Path,
+    watcher_id: str,
+    target: str,
+    source: str,
+    current_settings: dict[str, Any] | None,
+) -> None:
+    """Give a target registration with no config revisions the current settings (machine H).
+
+    When they can't be sent, they are stored on this PC for the target, and the watcher
+    sends them when it starts there. Not when the target's revisions couldn't be read: it
+    may have settings of its own, which must win.
+    """
+    try:
+        revisions = client.list_config_revisions(watcher_id, limit=1)
+    except ApiError as exc:
+        click.echo(
+            click.style(
+                f"Warning: could not read the {target} watcher's settings: {exc.message}\n"
+                "If it has none, run `data-hub-watcher config edit` after the switch.",
+                fg="yellow",
+            )
+        )
+        return
+    if revisions:
+        click.echo(
+            f"The {target} watcher has its own settings (revision {revisions[0].revision}). "
+            "The watcher uses them when it starts."
+        )
+        return
+    if current_settings is None:
+        click.echo(
+            f"The {target} watcher has no settings yet, and neither does {source} on this PC. "
+            "Run `data-hub-watcher config edit` to set them."
+        )
+        return
+    try:
+        created = client.create_pc_config_revision(watcher_id, None, current_settings)
+    except ApiError as exc:
+        refused = exc.status_code == 400
+        kept = not refused and _keep_settings_for_next_start(
+            path, target, watcher_id, current_settings
+        )
+        _warn_settings_not_sent(
+            f"could not copy the {source} settings to {target}: {exc.message}",
+            kept=kept,
+            refused=refused,
+        )
+        return
+    click.echo(
+        f"Copied the {source} settings to the {target} watcher as revision {created.revision}."
+    )
+
+
+def _dry_run_scan(cfg: RunningConfig) -> None:
     """Scan the watch directory and log what `watch` would do, without side effects."""
     inst = cfg.instrument
     problem = watch_directory_problem(inst.watch_directory)
@@ -952,57 +1221,90 @@ def _installed_service_config() -> Path | None:
 
 @cli.group()
 def config() -> None:
-    """View and manage the watcher config file."""
+    """View and change the watcher's settings and config file."""
+
+
+def _echo_settings(settings: dict[str, Any]) -> None:
+    run_detection = settings.get("run_detection") or {}
+    click.echo(f"    Watch directory: {settings.get('watch_directory')}")
+    click.echo(f"    File patterns:   {', '.join(settings.get('file_patterns') or [])}")
+    click.echo(f"    Upload mode:     {settings.get('upload_mode')}")
+    click.echo(f"    Stability (s):   {settings.get('stability_period_seconds')}")
+    click.echo(f"    Max wait (s):    {settings.get('max_stability_wait_seconds')}")
+    click.echo(f"    Parallel uploads: {settings.get('upload_parallelism')}")
+    click.echo(f"    Run pattern:     {run_detection.get('pattern')}")
+    click.echo(f"    Recursive:       {run_detection.get('recursive')}")
 
 
 @config.command("show")
 @click.pass_context
 def config_show(ctx: click.Context) -> None:
-    """Pretty-print the current config."""
+    """Print the config file and the settings the watcher runs.
+
+    The settings are the watcher's own record of the ones it last applied, kept in
+    its state database. Data Hub holds every change as a config revision.
+    """
     path = _resolve_path(ctx)
     cfg = load_config(path)
 
-    inst = cfg.instrument
     click.echo(f"Config: {path}")
     click.echo(f"  Version:     {cfg.version}")
     click.echo(f"  Environment: {cfg.environment}")
     if cfg.api_base_url:
         click.echo(f"  API base URL: {cfg.api_base_url}")
     click.echo(f"  Watcher ID:  {cfg.watcher_id or '(not registered)'}")
-    click.echo("  Instrument:")
-    click.echo(f"    ID:              {inst.id}")
-    click.echo(f"    Watch directory: {inst.watch_directory}")
-    click.echo(f"    File patterns:   {', '.join(inst.file_patterns)}")
-    click.echo(f"    Enabled:         {inst.enabled}")
-    click.echo(f"    Upload mode:     {inst.upload_mode}")
-    click.echo(f"    Stability (s):   {inst.stability_period_seconds}")
-    click.echo(f"    Run pattern:     {inst.run_detection.pattern}")
-    click.echo(f"    Recursive:       {inst.run_detection.recursive}")
+    click.echo(f"  Instrument:  {cfg.instrument.id}")
+
+    record = _read_applied_config(path, cfg)
+    if record is not None:
+        if record.revision is not None:
+            click.echo(f"  Settings (config revision {record.revision}):")
+        elif record.unrecorded_reason is not None:
+            click.echo("  Settings (not in Data Hub: it refused them):")
+            click.echo(f"    Reason:          {record.unrecorded_reason}")
+        else:
+            click.echo("  Settings (not in Data Hub yet: the watcher sends them when it starts):")
+        _echo_settings(record.settings)
+        return
+    legacy = legacy_settings(path)
+    if legacy is not None:
+        click.echo(
+            "  Settings (still in the config file: the watcher moves them to Data Hub "
+            "when it starts):"
+        )
+        _echo_settings(settings_dict(legacy))
+        return
+    click.echo("  Settings:    none on this PC yet. Run `data-hub-watcher config edit`.")
 
 
 @config.command("validate")
 @click.pass_context
 def config_validate(ctx: click.Context) -> None:
-    """Validate the config file (offline, no network calls)."""
+    """Check the config file and the watch folder (offline, no network calls)."""
     path = _resolve_path(ctx)
     cfg = load_config(path)  # raises on validation error
-    # A missing folder no longer stops the config from loading (the watcher
-    # waits for it instead), so check it here where an operator will see it.
-    problem = watch_directory_problem(cfg.instrument.watch_directory)
+    running = _local_running_config(path, cfg)
+    if running is None:
+        raise click.ClickException(
+            "There are no settings on this PC yet. The watcher will start and take them "
+            "from Data Hub, or wait for them. Run `data-hub-watcher config edit` to set them."
+        )
+    # A missing folder doesn't stop the watcher from starting (it waits for it
+    # instead), so check it here where an operator will see it.
+    problem = watch_directory_problem(running.instrument.watch_directory)
     if problem is not None:
         raise click.ClickException(
             f"{problem}\nThe watcher will start but wait until the folder exists "
-            "or its config is fixed."
+            "or its settings are fixed."
         )
     click.echo(click.style(f"✓ Config is valid: {path}", fg="green"))
-    unreadable = editable_settings_problem(cfg.instrument)
-    if unreadable is not None:
-        # The watcher runs this config, so it isn't an error.
+    record = _read_applied_config(path, cfg)
+    if record is not None and record.unrecorded_reason is not None:
+        # The watcher runs these settings, so it isn't an error.
         click.echo(
             click.style(
-                f"Warning: Data Hub can't read these settings ({unreadable}). The config "
-                "can't be edited from the web app, and edits made here won't appear in "
-                "its history.",
+                f"Warning: Data Hub refused these settings ({record.unrecorded_reason}). "
+                "Run `data-hub-watcher config edit` to fix them.",
                 fg="yellow",
             )
         )
@@ -1056,13 +1358,25 @@ def config_set_environment(
 @config.command("edit")
 @click.pass_context
 def config_edit(ctx: click.Context) -> None:
-    """Re-prompt each config field with current values as defaults."""
+    """Change the watcher's settings and send them to Data Hub.
+
+    Asks for each setting, starting from the latest settings in Data Hub, and sends the
+    change as a new config revision. A running watcher applies it within about a
+    minute, without a restart; the command waits up to two minutes to say how it went.
+    A change of environment switches first, as `config set-environment` does.
+
+    Exit codes: 0 the watcher applied the change, or nothing changed; 4 saved, and the
+    watcher applies it when it next starts; 5 still waiting for the watcher; 6 a newer
+    change replaced it; 7 the watcher rejected it; 8 someone changed the settings
+    first, so nothing was saved; 9 Data Hub refused the settings; 10 the watch folder
+    can't be watched, so nothing was sent; 1 any other error.
+    """
     path = _resolve_path(ctx)
     cfg = load_config(path)
 
     # Re-prompt for environment first; a change delegates to the full switch
     # flow (re-registration, key resolution, state reset) before the rest of
-    # the edit runs against the freshly-saved config. The switch reuses the
+    # the edit runs against the target's settings. The switch reuses the
     # target env's stored URL, prompting via --api-base-url only when none is
     # saved yet, so no URL prompt is needed here.
     target_env = click.prompt(
@@ -1077,97 +1391,154 @@ def config_edit(ctx: click.Context) -> None:
             api_base_url = click.prompt(f"Data Hub API base URL for {target_env}").rstrip("/")
         cfg = _switch_environment(path, cfg, target_env, api_base_url=api_base_url)
 
-    inst = cfg.instrument
+    watcher_id = cfg.watcher_id
+    if not watcher_id:
+        raise click.ClickException("No watcher_id in config. Run 'data-hub-watcher init' first.")
+    load_env(cfg.environment)
+    client = _make_client(cfg.environment, api_base_url=cfg.api_base_url)
 
-    watch_dir_str = click.prompt("Watch directory", default=str(inst.watch_directory))
-    watch_dir = _prompted_watch_directory(watch_dir_str)
-
-    patterns_raw = click.prompt(
-        "File patterns (comma-separated)",
-        default=",".join(inst.file_patterns),
+    # Start from the latest settings in Data Hub: a change still waiting for the watcher,
+    # else the applied one. Without any, from this PC's own, which Data Hub doesn't have,
+    # so they are sent even when nothing changed. The edit is based on the highest
+    # revision, whatever its status, as Data Hub requires.
+    try:
+        revisions = client.list_config_revisions(watcher_id)
+    except ApiError as exc:
+        raise click.ClickException(f"Cannot reach Data Hub: {exc.message}") from exc
+    base = revisions[0].revision if revisions else None
+    in_data_hub = next(
+        (r.settings for r in revisions if r.status in ("pending", "applied")),
+        None,
     )
-    file_patterns = _prompted_file_patterns(patterns_raw)
-
-    run_pattern, run_recursive = _prompt_run_detection(
-        watch_dir,
-        current_pattern=inst.run_detection.pattern,
-        current_recursive=inst.run_detection.recursive,
-    )
-
-    stability = click.prompt(
-        "Stability period (seconds)",
-        type=click.IntRange(1, 300),
-        default=inst.stability_period_seconds,
-    )
-
-    upload_mode = click.prompt(
-        "Upload mode",
-        type=click.Choice(["auto", "manual"], case_sensitive=False),
-        default=inst.upload_mode,
-    )
-
-    enabled = click.confirm("Enabled?", default=inst.enabled)
+    current = in_data_hub if in_data_hub is not None else _local_settings(path, cfg)
 
     try:
-        new_config = WatcherConfig(
-            version=cfg.version,
-            environment=cfg.environment,
-            api_base_urls=cfg.api_base_urls,
-            watcher_ids=cfg.watcher_ids,
-            initial_scan=cfg.initial_scan,
-            instrument=InstrumentConfig(
-                id=inst.id,
-                watch_directory=watch_dir,
-                file_patterns=file_patterns,
-                enabled=enabled,
-                upload_mode=upload_mode,
-                stability_period_seconds=stability,
-                # Not prompted, so keep the current values. Leaving them out
-                # reset them to their defaults, which silently undid changes
-                # made in the config file or from the web app.
-                max_stability_wait_seconds=inst.max_stability_wait_seconds,
-                upload_parallelism=inst.upload_parallelism,
-                run_detection=RunDetectionConfig(pattern=run_pattern, recursive=run_recursive),
-            ),
+        settings = _prompt_settings(current)
+    except SettingsFolderProblem as exc:
+        _end_edit(
+            ConfigEditExit.FOLDER_MISSING,
+            f"{exc.format_message()}. Nothing was sent to Data Hub.",
+            error=True,
         )
+    except click.ClickException as exc:
+        # A typed value Data Hub wouldn't accept, such as too many file patterns.
+        _end_edit(
+            ConfigEditExit.INVALID,
+            f"{exc.format_message()} Nothing was sent to Data Hub.",
+            error=True,
+        )
+    try:
+        WatcherConfigSettings.model_validate(settings)
     except ValidationError as exc:
-        messages = "; ".join(err["msg"] for err in exc.errors())
-        raise click.ClickException(f"Invalid config: {messages}") from exc
+        _end_edit(
+            ConfigEditExit.INVALID,
+            f"These settings aren't valid: {format_validation_error(exc)}",
+            error=True,
+        )
+    if in_data_hub is not None and same_settings(settings, in_data_hub):
+        _end_edit(ConfigEditExit.APPLIED, "Nothing changed, so nothing was sent to Data Hub.")
 
-    save_config(new_config, path)
-    click.echo(f"Config saved to {path}")
+    try:
+        created = client.create_pc_config_revision(watcher_id, base, settings)
+    except ApiError as exc:
+        if is_stale_revision(exc):
+            latest = (exc.detail.details or {}).get("latest_revision") if exc.detail else None
+            latest_text = f" (revision {latest} is the latest now)" if latest else ""
+            _end_edit(
+                ConfigEditExit.STALE_BASE,
+                f"Someone changed the settings while you were editing them{latest_text}. "
+                "Nothing was saved. Run `data-hub-watcher config edit` again to start from "
+                "the latest settings.",
+                error=True,
+            )
+        if exc.status_code == 400:
+            _end_edit(
+                ConfigEditExit.INVALID,
+                f"Data Hub refused the settings: {exc.message}. Nothing was saved.",
+                error=True,
+            )
+        raise click.ClickException(
+            f"Could not send the settings to Data Hub: {exc.message}"
+        ) from exc
 
-    if cfg.watcher_id:
-        client = _make_client(cfg.environment, api_base_url=cfg.api_base_url)
-        _push_config_to_api(client, cfg.watcher_id, path, trigger="edit")
+    number = created.revision
+    if created.watcher_status not in ("watching", "waiting"):
+        _end_edit(
+            ConfigEditExit.WATCHER_NOT_RUNNING,
+            f"Saved as revision {number}. The watcher isn't running "
+            f"(Data Hub shows it as {created.watcher_status}), so it applies the change when "
+            "it next starts.",
+        )
+    click.echo(f"Saved as revision {number}. Waiting for the watcher to apply it…")
+    _report_edit_result(client, watcher_id, number)
 
 
-@config.command("open")
-@click.option(
-    "--editor", "editor_override", default=None, help="Editor command (e.g. --editor code)."
-)
-@click.pass_context
-def config_open(ctx: click.Context, editor_override: str | None) -> None:
-    """Open the config file in your editor, then re-validate."""
-    path = _resolve_path(ctx)
-    if not path.exists():
-        raise click.ClickException(f"Config file not found: {path}")
-
-    editor = editor_override or os.environ.get("EDITOR", os.environ.get("VISUAL"))
-    if editor:
-        subprocess.call([editor, str(path)])
+def _end_edit(outcome: ConfigEditExit, message: str, *, error: bool = False) -> NoReturn:
+    """End `config edit` with *outcome*'s exit code, after saying *message*."""
+    if error:
+        click.echo(click.style(f"Error: {message}", fg="red"), err=True)
     else:
-        result = click.edit(filename=str(path))
-        if result is None:
-            click.echo("Editor returned no changes.")
-            return
+        click.echo(message)
+    raise SystemExit(int(outcome))
 
-    cfg = load_config(path)
-    click.echo(click.style("✓ Config is valid after editing.", fg="green"))
 
-    if cfg.watcher_id:
-        client = _make_client(cfg.environment, api_base_url=cfg.api_base_url)
-        _push_config_to_api(client, cfg.watcher_id, path, trigger="open")
+def _wait_for_result(
+    client: DataHubClient, watcher_id: str, number: int
+) -> tuple[ConfigRevisionResponse | None, list[ConfigRevisionResponse]]:
+    """Revision *number* once it is no longer pending, with the revisions read then.
+
+    Asks Data Hub every `CONFIG_EDIT_POLL_SECONDS` for up to `CONFIG_EDIT_WAIT_SECONDS`.
+    Returns `None` for the revision when it is still pending at the end. A failed request
+    is tried again at the next poll.
+    """
+    deadline = time.monotonic() + CONFIG_EDIT_WAIT_SECONDS
+    revisions: list[ConfigRevisionResponse] = []
+    while True:
+        time.sleep(CONFIG_EDIT_POLL_SECONDS)
+        try:
+            revisions = client.list_config_revisions(watcher_id)
+        except ApiError as exc:
+            logger.debug("Could not read the revisions: %s", exc.message)
+        else:
+            mine = next((r for r in revisions if r.revision == number), None)
+            if mine is not None and mine.status != "pending":
+                return mine, revisions
+        if time.monotonic() >= deadline:
+            return None, revisions
+
+
+def _report_edit_result(client: DataHubClient, watcher_id: str, number: int) -> NoReturn:
+    """Wait for revision *number*'s result and end `config edit` with its outcome."""
+    mine, revisions = _wait_for_result(client, watcher_id, number)
+    if mine is None:
+        _end_edit(
+            ConfigEditExit.STILL_PENDING,
+            f"Revision {number} is still waiting for the watcher after "
+            f"{CONFIG_EDIT_WAIT_SECONDS // 60} minutes. Check later with "
+            "`data-hub-watcher config show`, or on the watcher's Settings tab in Data Hub.",
+        )
+    if mine.status == "applied":
+        _end_edit(ConfigEditExit.APPLIED, f"✓ The watcher applied revision {number}.")
+    if mine.status == "rejected":
+        reason = mine.status_reason or "no reason given"
+        _end_edit(
+            ConfigEditExit.REJECTED,
+            f"The watcher rejected revision {number}: {reason}. It keeps running with its "
+            "previous settings.",
+            error=True,
+        )
+    newer = [r for r in revisions if r.revision > number]
+    if newer:
+        replacement = max(newer, key=lambda r: r.revision)
+        author = "a change saved in Data Hub" if replacement.source == "web" else "another change"
+        replaced_by = f"revision {replacement.revision} ({author})"
+    else:
+        replaced_by = "a newer revision"
+    _end_edit(
+        ConfigEditExit.SUPERSEDED,
+        f"Revision {number} was replaced by {replaced_by} before the watcher picked it up. "
+        "Run `data-hub-watcher config show` to see the settings it runs.",
+    )
 
 
 @config.command("path")
@@ -1231,18 +1602,24 @@ def watch(ctx: click.Context, dry_run: bool) -> None:
     if watcher_is_deregistered(client, cfg.watcher_id):
         raise DeregisteredStartError(DEREGISTERED_MESSAGE)
 
-    # Step 2 (dry-run only): sync config checksum without a reporter
-    # so dry-run still validates the API path. The watch path defers
-    # its sync until *after* build_runtime so we have a reporter to
-    # surface failures via kind=config_sync_failed.
+    # Step 2 (dry-run only): scan with the settings this PC has, or before it has any,
+    # the latest ones in Data Hub (what `watch` takes at its first start). Sends nothing.
     if dry_run:
-        local_checksum = config_checksum(path)
-        remote = client.get_config_checksum(cfg.watcher_id)
-        if remote is None or remote.config_checksum != local_checksum:
-            click.echo("Syncing config to Data Hub…")
-            _push_config_to_api(client, cfg.watcher_id, path, trigger="startup")
-
-        _dry_run_scan(cfg)
+        running = _local_running_config(path, cfg)
+        if running is None:
+            running = _latest_running_config(client, cfg)
+            if running is not None:
+                click.echo("Using the latest settings in Data Hub.")
+        if running is None:
+            click.echo(
+                click.style(
+                    "\nThere are no settings on this PC or in Data Hub yet. `watch` would "
+                    "wait for them.",
+                    fg="yellow",
+                )
+            )
+        else:
+            _dry_run_scan(running)
         click.echo(
             click.style(
                 "\n✓ Dry run complete. Config is valid, API reachable, instrument active.",
@@ -1254,12 +1631,11 @@ def watch(ctx: click.Context, dry_run: bool) -> None:
     # Step 3: File logging
     _setup_file_logging()
 
-    # Step 4: Start the supervisor. It syncs the config (failures surface in
-    # the dashboard as kind=config_sync_failed), applies a config revision
-    # saved in Data Hub while the watcher was stopped, then builds and starts
-    # the runtime (state DB, uploader, detector, monitor, heartbeat), wired
-    # identically to the Windows-service path. A missing watch folder starts
-    # the waiting state instead.
+    # Step 4: Start the supervisor. It settles the settings (it moves them out of an
+    # old config.yaml once, and applies a config revision saved in Data Hub while the
+    # watcher was stopped), then builds and starts the runtime (state DB, uploader,
+    # detector, monitor, heartbeat), wired identically to the Windows-service path. A
+    # missing watch folder, or no settings at all, starts the waiting state instead.
     db_path = resolve_state_db_path(state_db_dir(path, service=False), cfg.environment)
     supervisor = WatcherSupervisor(
         client=client,
@@ -1284,12 +1660,20 @@ def watch(ctx: click.Context, dry_run: bool) -> None:
     signal.signal(signal.SIGINT, _shutdown)
     signal.signal(signal.SIGTERM, _shutdown)
 
-    click.echo("Syncing config to Data Hub and scanning for existing files…")
+    click.echo("Checking the settings with Data Hub and scanning for existing files…")
     supervisor.start()
 
     # A stop during start-up makes these status lines untrue, so they are skipped.
     if not stop_requested.is_set():
-        if supervisor.waiting_reason is not None:
+        if supervisor.waiting_reason == NO_SETTINGS_REASON:
+            click.echo(
+                click.style(
+                    f"Waiting: {NO_SETTINGS_REASON} Heartbeats continue, and watching starts "
+                    "once the settings reach Data Hub.",
+                    fg="yellow",
+                )
+            )
+        elif supervisor.waiting_reason is not None:
             click.echo(
                 click.style(
                     f"Waiting: {supervisor.waiting_reason}. Heartbeats continue, and watching "
@@ -1298,6 +1682,7 @@ def watch(ctx: click.Context, dry_run: bool) -> None:
                 )
             )
         else:
+            assert supervisor.cfg is not None
             running = supervisor.cfg.instrument
             click.echo(
                 f"Watcher is running (instrument={running.id}, dir={running.watch_directory})…"
@@ -1369,10 +1754,16 @@ def upload(ctx: click.Context, file_path: str | None, run_id: str | None, dry_ru
         raise click.ClickException("--file is required when --run-id is specified.")
 
     cfg, client, path = _load_and_client(ctx)
-    inst = cfg.instrument
 
     if not cfg.watcher_id:
         raise click.ClickException("No watcher_id in config. Run 'data-hub-watcher init' first.")
+    running = _local_running_config(path, cfg)
+    if running is None:
+        raise click.ClickException(
+            "There are no settings on this PC yet. Start the watcher, or run "
+            "`data-hub-watcher config edit`, first."
+        )
+    inst = running.instrument
 
     # Check instrument status
     try:

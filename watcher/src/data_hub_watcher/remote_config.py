@@ -1,9 +1,9 @@
-"""Turn a config revision from the web app into a `WatcherConfig`.
+"""Turn a config revision's settings into a `RunningConfig`.
 
-Pure helpers used by `runtime.WatcherSupervisor`: validating a revision's
-settings, merging them into the running config, comparing settings, and
-working out whether a change widens what the watcher sees. Nothing here talks
-to the API or touches the runtime.
+Pure helpers used by `runtime.WatcherSupervisor` and the CLI: validating a
+revision's settings, joining them with `config.yaml`'s connection fields,
+comparing settings, and working out whether a change widens what the watcher
+sees. Nothing here talks to the API or touches the runtime.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from data_hub_watcher.models import (
     InstrumentConfig,
     RunDetectionConfig,
     RunDetectionSettings,
+    RunningConfig,
     WatcherConfig,
     WatcherConfigSettings,
     watch_directory_problem,
@@ -56,26 +57,20 @@ def settings_from_config(inst: InstrumentConfig) -> WatcherConfigSettings:
     )
 
 
-def editable_settings_problem(inst: InstrumentConfig) -> str | None:
-    """Why Data Hub can't read the editable settings of *inst*, or `None`.
+def settings_dict(inst: InstrumentConfig) -> dict[str, Any]:
+    """The editable settings of *inst* as a plain dict, as a revision carries them."""
+    return settings_from_config(inst).model_dump(mode="json")
 
-    The watcher accepts some configs the server's rules don't, such as more
-    than 50 file patterns, a pattern longer than 200 characters, or a
-    Python-only named group in the run regex. The watcher runs them fine, but
-    the server can't parse the pushed YAML, so it records no revision for the
-    PC's edits and the web form can't start from them.
+
+def instrument_from_settings(instrument_id: str, raw_settings: dict[str, Any]) -> InstrumentConfig:
+    """The `InstrumentConfig` for *raw_settings*, checked by the watcher's own rules only.
+
+    For settings the watcher already runs (its record of them, or an applied
+    revision): Data Hub's limits and the folder check don't apply, so a missing
+    folder still loads and the watcher waits for it. Raises `ValidationError`.
     """
-    try:
-        WatcherConfigSettings.model_validate(settings_from_config(inst).model_dump())
-    except ValidationError as exc:
-        return format_validation_error(exc)
-    pattern = inst.run_detection.pattern
-    if "(?P<" in pattern or "(?P=" in pattern:
-        return (
-            "run_detection.pattern: Python-style named groups, such as (?P<name>…), "
-            "can't be read by Data Hub; use a plain capture group, such as (…)"
-        )
-    return None
+    data = {key: value for key, value in raw_settings.items() if key != "enabled"}
+    return InstrumentConfig.model_validate({**data, "id": instrument_id})
 
 
 def _normalized_dir(path: str | Path) -> str:
@@ -99,24 +94,53 @@ def settings_match(inst: InstrumentConfig, raw_settings: dict[str, Any]) -> bool
     return _comparable(settings) == _comparable(settings_from_config(inst))
 
 
-def config_with_revision(cfg: WatcherConfig, raw_settings: dict[str, Any]) -> WatcherConfig:
-    """Return *cfg* with a revision's settings merged in, or raise `RevisionRejected`.
+def runs_same_settings(inst: InstrumentConfig, raw_settings: dict[str, Any]) -> bool:
+    """Whether the watcher running *inst* would run *raw_settings* (from a revision) unchanged.
 
-    Only the editable fields change. The environment, API URLs, watcher IDs,
-    `initial_scan`, the instrument ID and `enabled` always come from *cfg*.
-    Checks the same rules as the server, plus that the folder exists and can
-    be listed, which only the PC can check.
+    Like `settings_match`, but the revision's folder is also resolved the way the watcher
+    resolves the one it runs, so a folder typed as a mapped drive or a link matches its
+    target. An older watcher kept the folder in config.yaml as typed, and Data Hub stored
+    that text when it pushed the file.
+    """
+    if settings_match(inst, raw_settings):
+        return True
+    try:
+        other = instrument_from_settings(inst.id, raw_settings)
+    except (ValueError, OSError):
+        # Settings it can't read (`ValidationError` is a `ValueError`), or a folder that
+        # can't be resolved.
+        return False
+    return _comparable(settings_from_config(other)) == _comparable(settings_from_config(inst))
+
+
+def same_settings(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two settings dicts are the same change, treating folder spellings alike."""
+
+    def comparable(settings: dict[str, Any]) -> dict[str, Any]:
+        folder = settings.get("watch_directory")
+        return {**settings, "watch_directory": _normalized_dir(folder) if folder else folder}
+
+    return comparable(a) == comparable(b)
+
+
+def config_with_revision(
+    connection: WatcherConfig, raw_settings: dict[str, Any], *, check_folder: bool = True
+) -> RunningConfig:
+    """Return *connection* with a revision's settings, or raise `RevisionRejected`.
+
+    The environment, API URLs, watcher IDs, `initial_scan` and the instrument ID
+    always come from *connection* (`config.yaml`). Checks the same rules as the
+    server, plus, with *check_folder*, that the folder exists and can be listed,
+    which only the PC can check.
     """
     try:
         settings = WatcherConfigSettings.model_validate(raw_settings)
     except ValidationError as exc:
         raise RevisionRejected(format_validation_error(exc)) from exc
 
-    inst = cfg.instrument
     try:
         new_inst = InstrumentConfig(
-            id=inst.id,
-            enabled=inst.enabled,
+            id=connection.instrument.id,
             watch_directory=Path(settings.watch_directory),
             file_patterns=list(settings.file_patterns),
             upload_mode=settings.upload_mode,
@@ -131,13 +155,12 @@ def config_with_revision(cfg: WatcherConfig, raw_settings: dict[str, Any]) -> Wa
     except ValidationError as exc:
         raise RevisionRejected(format_validation_error(exc)) from exc
 
-    problem = watch_directory_problem(new_inst.watch_directory)
-    if problem is not None:
-        raise RevisionRejected(problem)
+    if check_folder:
+        problem = watch_directory_problem(new_inst.watch_directory)
+        if problem is not None:
+            raise RevisionRejected(problem)
 
-    # `model_copy` skips `WatcherConfig`'s load-time warnings, which walk the
-    # whole folder looking for a matching file.
-    return cfg.model_copy(update={"instrument": new_inst})
+    return connection.running(new_inst)
 
 
 def folder_changed(old: InstrumentConfig, new: InstrumentConfig) -> bool:

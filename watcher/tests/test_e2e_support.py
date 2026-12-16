@@ -1,10 +1,11 @@
 """Unit tests for the helpers behind the end-to-end suite (``watcher/e2e/e2e_support``).
 
-They need no server. The one that matters most for the rest of the suite is that
-``InitAnswers`` still matches the prompts of the real ``init`` wizard: it is checked here, by
-running ``init`` with a fake API client, so changing a prompt in ``cli.py`` fails this normal
-test and not only the end-to-end run. The drivers are tried against a stand-in for
-``data-hub-watcher``, and every test that starts one stops it and checks nothing was left behind.
+They need no server. The ones that matter most for the rest of the suite are that
+``InitAnswers`` and ``EditAnswers`` still match the prompts of the real ``init`` wizard and
+``config edit``: they are checked here, by running the commands with a fake API client, so
+changing a prompt in ``cli.py`` fails this normal test and not only the end-to-end run. The
+drivers are tried against a stand-in for ``data-hub-watcher``, and every test that starts one
+stops it and checks nothing was left behind.
 """
 
 from __future__ import annotations
@@ -31,11 +32,20 @@ from click.testing import CliRunner
 
 from data_hub_shared.testing_proxy import FaultProxy
 from data_hub_watcher import cli as cli_module
-from data_hub_watcher.config_io import load_config
-from data_hub_watcher.models import InstrumentResponse, RegisterWatcherResponse
+from data_hub_watcher.config_io import load_config, save_config
+from data_hub_watcher.constants import ConfigEditExit
+from data_hub_watcher.models import (
+    ConfigRevisionResponse,
+    InstrumentIdentity,
+    InstrumentResponse,
+    PcConfigRevisionCreated,
+    RegisterWatcherResponse,
+    WatcherConfig,
+)
 from e2e_support import drivers
 from e2e_support.drivers import (
     CliDriver,
+    EditAnswers,
     InitAnswers,
     NewInstrument,
     RunDetection,
@@ -272,6 +282,8 @@ class FakeClient:
         self.listed = listed
         self.registered_for: str | None = None
         self.created: tuple[str, str] | None = None
+        # The settings `init` sent as revision 1: `(watcher_id, base_revision, settings)`.
+        self.sent: tuple[str, int | None, dict[str, Any]] | None = None
 
     def list_instruments(self) -> list[InstrumentResponse]:
         return self.instruments[: self.listed]
@@ -284,8 +296,15 @@ class FakeClient:
         self.registered_for = instrument_id
         return RegisterWatcherResponse(watcher_id="00000000-0000-4000-8000-000000000001")
 
-    def push_config(self, *_: Any, **__: Any) -> None:
-        return None
+    def create_pc_config_revision(
+        self, watcher_id: str, base_revision: int | None, settings: dict[str, Any]
+    ) -> PcConfigRevisionCreated:
+        self.sent = (watcher_id, base_revision, settings)
+        return PcConfigRevisionCreated(revision=1, status="pending", watcher_status="registered")
+
+    def sent_settings(self) -> dict[str, Any]:
+        assert self.sent is not None
+        return self.sent[2]
 
 
 @pytest.fixture
@@ -347,12 +366,20 @@ class TestInitAnswers:
         assert cfg.environment == "production"
         assert cfg.api_base_url == "http://proxy.test/api/v1"
         assert cfg.watcher_id == "00000000-0000-4000-8000-000000000001"
-        assert cfg.instrument.watch_directory == init_env["watch"].resolve()
-        assert cfg.instrument.file_patterns == ["*.csv", "*.txt"]
-        assert cfg.instrument.run_detection.pattern == r"([^/]+)/[^/]+$"
-        assert cfg.instrument.run_detection.recursive is False
-        assert cfg.instrument.stability_period_seconds == 7
-        assert cfg.instrument.upload_mode == "manual"
+        # The settings go to Data Hub as revision 1, not into config.yaml.
+        assert "watch_directory" not in config_path.read_text()
+        assert client.sent is not None
+        assert client.sent[:2] == ("00000000-0000-4000-8000-000000000001", None)
+        assert client.sent_settings() == {
+            "watch_directory": str(init_env["watch"].resolve()),
+            "file_patterns": ["*.csv", "*.txt"],
+            "run_detection": {"pattern": r"([^/]+)/[^/]+$", "recursive": False},
+            "upload_mode": "manual",
+            "stability_period_seconds": 7,
+            "max_stability_wait_seconds": 300,
+            "upload_parallelism": 4,
+        }
+        assert "Settings sent to Data Hub as revision 1" in result.output
         assert init_env["saved_keys"] == ["dhub_abc"]
 
     def test_enter_takes_the_wizards_defaults(
@@ -368,14 +395,13 @@ class TestInitAnswers:
         result, client, config_path = run_init(init_env, monkeypatch, answers, listed=2)
 
         assert result.exit_code == 0, result.output
-        cfg = load_config(config_path)
         assert client.registered_for == "existing-one"
+        sent = client.sent_settings()
         # The default patterns of an instrument with none are `*.*`.
-        assert cfg.instrument.file_patterns == ["*.*"]
-        assert cfg.instrument.run_detection.pattern == r"^([^/]+)/"
-        assert cfg.instrument.run_detection.recursive is True
-        assert cfg.instrument.stability_period_seconds == 5
-        assert cfg.instrument.upload_mode == "auto"
+        assert sent["file_patterns"] == ["*.*"]
+        assert sent["run_detection"] == {"pattern": r"^([^/]+)/", "recursive": True}
+        assert sent["stability_period_seconds"] == 5
+        assert sent["upload_mode"] == "auto"
 
     def test_registering_a_new_instrument(
         self, init_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
@@ -424,10 +450,10 @@ class TestInitAnswers:
             recursive=True,
         )
 
-        result, _, config_path = run_init(init_env, monkeypatch, answers, listed=2)
+        result, client, _ = run_init(init_env, monkeypatch, answers, listed=2)
 
         assert result.exit_code == 0, result.output
-        assert load_config(config_path).instrument.run_detection.pattern == r"^run-(\d+)/"
+        assert client.sent_settings()["run_detection"]["pattern"] == r"^run-(\d+)/"
 
     def test_the_saved_key_and_the_overwrite_question(
         self, init_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
@@ -501,6 +527,140 @@ class TestInitAnswers:
             "3",
             "manual",
         ]
+
+
+# ---------------------------------------------------------------------------
+# EditAnswers against the real `config edit`
+# ---------------------------------------------------------------------------
+
+
+class EditClient:
+    """Stands in for `DataHubClient` during `config edit`, for a watcher that is stopped."""
+
+    def __init__(self, revisions: list[ConfigRevisionResponse]) -> None:
+        self.revisions = revisions
+        self.sent: dict[str, Any] | None = None
+
+    def list_config_revisions(
+        self, watcher_id: str, *, limit: int | None = None
+    ) -> list[ConfigRevisionResponse]:
+        return self.revisions
+
+    def create_pc_config_revision(
+        self, watcher_id: str, base_revision: int | None, settings: dict[str, Any]
+    ) -> PcConfigRevisionCreated:
+        self.sent = settings
+        return PcConfigRevisionCreated(
+            revision=(base_revision or 0) + 1, status="pending", watcher_status="stopped"
+        )
+
+
+def run_edit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: EditAnswers,
+    revisions: list[ConfigRevisionResponse],
+) -> tuple[Any, EditClient]:
+    config_path = tmp_path / "config.yaml"
+    save_config(
+        WatcherConfig(
+            version=1,
+            environment="production",
+            api_base_urls={"production": "http://proxy.test/api/v1"},
+            watcher_ids={"production": "w-1"},
+            instrument=InstrumentIdentity(id="inst-one"),
+        ),
+        config_path,
+    )
+    client = EditClient(revisions)
+    monkeypatch.setattr(cli_module, "load_env", lambda *a, **k: None)
+    monkeypatch.setattr(cli_module, "_make_client", lambda *a, **k: client)
+    # No state database of this PC's watcher is looked at.
+    monkeypatch.setattr(cli_module, "_state_db_candidates", lambda *_a: [])
+    result = CliRunner().invoke(
+        cli_module.cli,
+        ["--config", str(config_path), "config", "edit"],
+        input=answers.stdin_text(),
+    )
+    return result, client
+
+
+def _revision(settings: dict[str, Any]) -> ConfigRevisionResponse:
+    return ConfigRevisionResponse(revision=1, source="pc", status="applied", settings=settings)
+
+
+class TestEditAnswers:
+    def _settings(self, folder: Path, **changes: Any) -> dict[str, Any]:
+        return {
+            "watch_directory": str(folder.resolve()),
+            "file_patterns": ["*.csv"],
+            "run_detection": {"pattern": r"^([^/]+)/", "recursive": True},
+            "upload_mode": "auto",
+            "stability_period_seconds": 1,
+            "max_stability_wait_seconds": 60,
+            "upload_parallelism": 4,
+            **changes,
+        }
+
+    def test_enter_everywhere_keeps_the_latest_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        current = self._settings(tmp_path)
+
+        result, client = run_edit(tmp_path, monkeypatch, EditAnswers(), [_revision(current)])
+
+        assert result.exit_code == ConfigEditExit.APPLIED, result.output
+        assert "Nothing changed" in result.output
+        assert client.sent is None
+
+    def test_every_answer_reaches_the_settings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = tmp_path / "other"
+        other.mkdir()
+        answers = EditAnswers(
+            environment="production",
+            watch_directory=other,
+            file_patterns=["*.csv", "*.txt"],
+            run_detection=r"^run-(\d+)",
+            recursive=False,
+            stability_period_seconds=3,
+            upload_mode="manual",
+            max_stability_wait_seconds=120,
+            upload_parallelism=2,
+        )
+
+        result, client = run_edit(
+            tmp_path, monkeypatch, answers, [_revision(self._settings(tmp_path))]
+        )
+
+        assert result.exit_code == ConfigEditExit.WATCHER_NOT_RUNNING, result.output
+        assert client.sent == {
+            "watch_directory": str(other.resolve()),
+            "file_patterns": ["*.csv", "*.txt"],
+            "run_detection": {"pattern": r"^run-(\d+)", "recursive": False},
+            "upload_mode": "manual",
+            "stability_period_seconds": 3,
+            "max_stability_wait_seconds": 120,
+            "upload_parallelism": 2,
+        }
+
+    def test_a_watcher_with_no_settings_gets_every_typed_answer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        answers = EditAnswers(
+            watch_directory=tmp_path,
+            file_patterns=["*.csv"],
+            run_detection=RunDetection.TOP_SUBDIRECTORY,
+            recursive=True,
+            stability_period_seconds=1,
+            upload_mode="auto",
+        )
+
+        result, client = run_edit(tmp_path, monkeypatch, answers, [])
+
+        assert result.exit_code == ConfigEditExit.WATCHER_NOT_RUNNING, result.output
+        assert client.sent == self._settings(tmp_path, max_stability_wait_seconds=300)
 
 
 # ---------------------------------------------------------------------------

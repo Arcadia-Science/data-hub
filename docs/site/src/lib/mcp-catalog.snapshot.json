@@ -144,7 +144,7 @@
                           ]
                         },
                         "statusReason": {
-                          "description": "Why the watcher is waiting (the missing folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`.",
+                          "description": "Why the watcher is waiting (`no_settings` when it has no settings, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`.",
                           "type": [
                             "string",
                             "null"
@@ -277,6 +277,7 @@
                               "type": "string",
                               "enum": [
                                 "folder_missing",
+                                "no_settings",
                                 "unresponsive",
                                 "never_checked_in",
                                 "stopped",
@@ -293,7 +294,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the instrument is offline. Null in every other state."
+                      "description": "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
                     }
                   },
                   "required": [
@@ -474,7 +475,7 @@
                     ]
                   },
                   "statusReason": {
-                    "description": "Why the watcher is waiting (the missing folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`.",
+                    "description": "Why the watcher is waiting (`no_settings` when it has no settings, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`.",
                     "type": [
                       "string",
                       "null"
@@ -607,6 +608,7 @@
                         "type": "string",
                         "enum": [
                           "folder_missing",
+                          "no_settings",
                           "unresponsive",
                           "never_checked_in",
                           "stopped",
@@ -623,7 +625,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "Why the instrument is offline. Null in every other state."
+                "description": "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
               }
             },
             "required": [
@@ -7718,7 +7720,7 @@
     {
       "name": "get_watcher",
       "title": "Get Watcher",
-      "description": "Get watcher detail including OS info, effective status (with statusReason when waiting for a missing folder, when stopped for a Windows restart or shutdown (system_shutdown), or when stopped to install an automatic update (auto_update, which watcher 1.4.2 and later send); the reason stays while the status reads stale), config revision numbers, any pending config change (pendingConfigRevision), and deregistration actor when applicable. appliedConfigRevision is the revision the watcher reports running, and appliedConfigRevisionDetail is that revision with its settings. A change made on the instrument PC with watcher 1.5.0 or later is a pending revision with source pc, applied like a change from Data Hub. configYaml is deprecated: it is the config file a watcher before 1.5.0 last pushed. For those older watchers it can be newer than the applied revision: when pcEditAwaitingRestart is true, the file was edited on the PC while the watcher ran, and that edit takes effect when the watcher restarts.",
+      "description": "Get watcher detail including OS info, effective status (with statusReason when waiting for its folder or for settings (no_settings, which watcher 1.5.0 and later send), when stopped for a Windows restart or shutdown (system_shutdown), or when stopped to install an automatic update (auto_update, which watcher 1.4.2 and later send); the reason stays while the status reads stale), config revision numbers, any pending config change (pendingConfigRevision), and deregistration actor when applicable. appliedConfigRevision is the revision the watcher reports running, and appliedConfigRevisionDetail is that revision with its settings. A change made on the instrument PC with watcher 1.5.0 or later is a pending revision with source pc, applied like a change from Data Hub. configYaml is deprecated: it is the config file a watcher before 1.5.0 last pushed. For those older watchers it can be newer than the applied revision: when pcEditAwaitingRestart is true, the file was edited on the PC while the watcher ran, and that edit takes effect when the watcher restarts.",
       "group": "watchers",
       "scope": "watchers:read",
       "annotations": {
@@ -9276,6 +9278,7 @@
                               "type": "string",
                               "enum": [
                                 "folder_missing",
+                                "no_settings",
                                 "unresponsive",
                                 "never_checked_in",
                                 "stopped",
@@ -9292,7 +9295,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the instrument is offline. Null in every other state."
+                      "description": "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
                     }
                   },
                   "required": [
@@ -9700,6 +9703,7 @@
                               "type": "string",
                               "enum": [
                                 "folder_missing",
+                                "no_settings",
                                 "unresponsive",
                                 "never_checked_in",
                                 "stopped",
@@ -9716,7 +9720,7 @@
                           "type": "null"
                         }
                       ],
-                      "description": "Why the instrument is offline. Null in every other state."
+                      "description": "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
                     }
                   },
                   "required": [

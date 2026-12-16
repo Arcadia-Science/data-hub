@@ -389,6 +389,7 @@ const SYNC_TRIGGERS: Record<string, string> = {
   open: "after the settings file was opened",
   "env-switch": "after the watcher switched environment",
   config_revision: "to apply a settings change",
+  migration: "as the watcher moved its settings from the file into Data Hub",
 };
 
 function describeConfigSynced(event: EventInput, details: Details): Described {
@@ -783,6 +784,28 @@ const ERROR_KINDS: Record<string, ErrorHandler> = {
       label: "Settings rejected",
       tone: "error",
       message: [t(reason ? `${lead}. ${reason}` : lead)],
+    };
+  },
+  no_settings: () => ({
+    label: "No settings",
+    tone: "warning",
+    message: [
+      t(
+        "The watcher has no settings yet, so it is waiting. Run data-hub-watcher config edit on the instrument PC to set them."
+      ),
+    ],
+  }),
+  settings_not_recorded: (_event, details) => {
+    const reason = text(details, "reason");
+    return {
+      label: "Settings refused",
+      tone: "warning",
+      message: [
+        t(
+          "Data Hub refused the settings on the instrument PC, so they aren't in the settings history. The watcher keeps running them. Run data-hub-watcher config edit on the PC to change them."
+        ),
+      ],
+      facts: reason ? [{ kind: "value", label: "Reason", value: reason }] : [],
     };
   },
   [UPLOAD_REQUESTS_CANCELLED_KIND]: (_event, details) =>

@@ -2,25 +2,35 @@
 
 Network and credential side effects are mocked: `_make_client` returns a
 `MagicMock`, and `load_env` / `save_api_key` are stubbed so the tests never
-touch the real `~/.data-hub`. The state DBs live under `tmp_path` because the
-config's parent directory is the config dir.
+touch the real `~/.data-hub`. The state DBs live under `tmp_path`, the
+config's parent directory, for `watch` and the service alike.
 """
 
 from __future__ import annotations
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from click.testing import CliRunner, Result
 
 from data_hub_watcher import cli as cli_module
 from data_hub_watcher.api_client import ApiError
 from data_hub_watcher.config_io import load_config, save_config
 from data_hub_watcher.constants import state_db_path
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
-from data_hub_watcher.state import StateDB
+from data_hub_watcher.models import (
+    ConfigRevisionResponse,
+    InstrumentConfig,
+    PcConfigRevisionCreated,
+    RunDetectionConfig,
+    RunningConfig,
+)
+from data_hub_watcher.remote_config import settings_dict
+from data_hub_watcher.state import AppliedConfig, StateDB
 
 PREVIEW_A = "https://data-hub-git-branch-a.vercel.app/api/v1"
 PREVIEW_B = "https://data-hub-git-branch-b.vercel.app/api/v1"
@@ -44,7 +54,7 @@ def _write_config(
             "staging": "https://staging.example.test/api/v1",
             "production": "https://production.example.test/api/v1",
         }
-    cfg = WatcherConfig(
+    cfg = RunningConfig(
         version=1,
         environment=environment,  # ty: ignore[invalid-argument-type]
         api_base_urls=api_base_urls,
@@ -57,8 +67,53 @@ def _write_config(
         ),
     )
     path = tmp_path / "config.yaml"
-    save_config(cfg, path)
+    save_config(cfg.connection(), path)
+    # The current environment's settings, where its watcher keeps them once it has run.
+    current_id = watcher_ids.get(environment)
+    if current_id:
+        db = StateDB(state_db_path(tmp_path, environment))
+        try:
+            db.record_applied_config(AppliedConfig(current_id, 1, settings_dict(cfg.instrument)))
+        finally:
+            db.close()
     return path
+
+
+def _current_settings(tmp_path: Path) -> dict[str, Any]:
+    """The settings `_write_config` stores."""
+    return {
+        "watch_directory": str((tmp_path / "data").resolve()),
+        "file_patterns": ["*.csv"],
+        "run_detection": {"pattern": r"^([^_]+)", "recursive": False},
+        "upload_mode": "auto",
+        "stability_period_seconds": 5,
+        "max_stability_wait_seconds": 300,
+        "upload_parallelism": 4,
+    }
+
+
+def _revision(number: int, settings: dict[str, Any]) -> ConfigRevisionResponse:
+    return ConfigRevisionResponse(
+        revision=number,
+        source="pc",
+        status="applied",
+        settings=settings,
+        created_at=datetime.now(timezone.utc),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _state_dbs_in_tmp_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(cli_module, "state_db_dir", lambda _path, *, service: tmp_path)
+
+
+def _record(tmp_path: Path, environment: str) -> AppliedConfig | None:
+    """The record of the applied settings in *environment*'s state database."""
+    db = StateDB(state_db_path(tmp_path, environment))
+    try:
+        return db.applied_config()
+    finally:
+        db.close()
 
 
 @pytest.fixture
@@ -72,6 +127,11 @@ def fake_client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock:
     client.get_instrument.return_value = MagicMock(status="active")
     client.register_watcher.return_value = MagicMock(watcher_id="w-prod")
     client.get_config_checksum.return_value = None
+    # The target registration has no settings yet, so the switch sends the current ones.
+    client.list_config_revisions.return_value = []
+    client.create_pc_config_revision.return_value = PcConfigRevisionCreated(
+        revision=1, status="pending", watcher_status="registered"
+    )
     monkeypatch.setattr(cli_module, "_make_client", lambda *a, **k: client)
     return client
 
@@ -113,6 +173,116 @@ class TestSwitchRegistration:
         cfg = load_config(path)
         assert cfg.environment == "production"
         assert cfg.watcher_ids == {"staging": "w-staging", "production": "w-prod"}
+
+
+class TestSwitchSettings:
+    """Each environment has its own settings in Data Hub (machine H)."""
+
+    def test_a_target_with_no_settings_gets_the_current_ones_as_revision_1(
+        self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = _write_config(tmp_path, environment="staging", watcher_ids={"staging": "w-staging"})
+
+        result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
+
+        assert result.exit_code == 0, result.output
+        fake_client.create_pc_config_revision.assert_called_once_with(
+            "w-prod", None, _current_settings(tmp_path)
+        )
+        assert "Copied the staging settings to the production watcher as revision 1" in (
+            result.output
+        )
+        # config.yaml holds no settings.
+        assert "watch_directory" not in path.read_text()
+
+    def test_a_target_with_settings_keeps_them(
+        self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_client.list_config_revisions.return_value = [_revision(4, {"other": "settings"})]
+        path = _write_config(
+            tmp_path,
+            environment="staging",
+            watcher_ids={"staging": "w-staging", "production": "w-prod-existing"},
+        )
+
+        result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
+
+        assert result.exit_code == 0, result.output
+        fake_client.create_pc_config_revision.assert_not_called()
+        assert "has its own settings (revision 4)" in result.output
+
+    def test_a_failed_send_keeps_the_settings_for_the_target(
+        self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_client.create_pc_config_revision.side_effect = ApiError("down", status_code=503)
+        path = _write_config(tmp_path, environment="staging", watcher_ids={"staging": "w-staging"})
+
+        result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
+
+        assert result.exit_code == 0, result.output
+        assert "could not copy the staging settings to production" in result.output
+        assert "the watcher sends them when it starts" in result.output
+        assert load_config(path).environment == "production"
+        # The production watcher's first start sends them, instead of waiting for settings.
+        assert _record(tmp_path, "production") == AppliedConfig(
+            "w-prod", None, _current_settings(tmp_path)
+        )
+
+    def test_a_target_whose_revisions_cant_be_read_keeps_nothing(
+        self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # It may have settings of its own, and sending the current ones would replace them.
+        fake_client.list_config_revisions.side_effect = ApiError("down", status_code=503)
+        path = _write_config(
+            tmp_path,
+            environment="staging",
+            watcher_ids={"staging": "w-staging", "production": "w-prod-existing"},
+        )
+
+        result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
+
+        assert result.exit_code == 0, result.output
+        assert "could not read the production watcher's settings" in result.output
+        fake_client.create_pc_config_revision.assert_not_called()
+        assert _record(tmp_path, "production") is None
+
+    def test_a_target_that_refuses_the_settings_keeps_nothing(
+        self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fake_client.create_pc_config_revision.side_effect = ApiError("Invalid", status_code=400)
+        path = _write_config(tmp_path, environment="staging", watcher_ids={"staging": "w-staging"})
+
+        result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
+
+        assert result.exit_code == 0, result.output
+        assert "Run `data-hub-watcher config edit` to change them." in result.output
+        assert _record(tmp_path, "production") is None
+
+    def test_settings_still_in_the_file_are_kept_for_both_environments(
+        self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A watcher before 1.5.0 wrote config.yaml, and this version hasn't started since,
+        # so the settings are only in the file. Data Hub for staging may be gone, so the
+        # switch can't wait for the watcher to move them.
+        path = _write_config(tmp_path, environment="staging", watcher_ids={"staging": "w-staging"})
+        state_db_path(tmp_path, "staging").unlink()
+        data = yaml.safe_load(path.read_text())
+        data["instrument"].update(_current_settings(tmp_path))
+        path.write_text(yaml.safe_dump(data))
+
+        result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
+
+        assert result.exit_code == 0, result.output
+        assert load_config(path).environment == "production"
+        assert "watch_directory" not in path.read_text()
+        # Production gets them as revision 1.
+        fake_client.create_pc_config_revision.assert_called_once_with(
+            "w-prod", None, _current_settings(tmp_path)
+        )
+        # The staging watcher sends them to Data Hub when it next starts there.
+        assert _record(tmp_path, "staging") == AppliedConfig(
+            "w-staging", None, _current_settings(tmp_path)
+        )
 
 
 class TestSwitchWhenTheInstrumentHasAWatcher:
@@ -218,6 +388,8 @@ class TestWindowsServiceSync:
         monkeypatch.setattr(cli_module, "env_file_path", lambda _env: env_path)
 
         fake_service = MagicMock(name="data_hub_watcher.service")
+        # No service installed: the switch looks for the settings in its state database too.
+        fake_service._read_paths_from_registry.side_effect = OSError("no service")
         monkeypatch.setitem(sys.modules, "data_hub_watcher.service", fake_service)
 
         path = _write_config(tmp_path, environment="staging", watcher_ids={"staging": "w-staging"})
@@ -297,6 +469,15 @@ def _env_key_client_factory(captured: list[tuple[str, str]]) -> object:
     environment after a switch.
     """
 
+    # The revisions each client has saved, so a later client reads them, as from Data Hub.
+    saved: list[ConfigRevisionResponse] = []
+
+    def create(watcher_id: str, base: int | None, settings: dict[str, Any]) -> Any:
+        saved.insert(0, _revision(len(saved) + 1, settings))
+        return PcConfigRevisionCreated(
+            revision=len(saved), status="pending", watcher_status="registered"
+        )
+
     def make_client(
         environment: str, api_key: str | None = None, api_base_url: str | None = None
     ) -> MagicMock:
@@ -305,6 +486,8 @@ def _env_key_client_factory(captured: list[tuple[str, str]]) -> object:
         client.get_instrument.return_value = MagicMock(status="active")
         client.register_watcher.return_value = MagicMock(watcher_id="w-prod")
         client.get_config_checksum.return_value = None
+        client.list_config_revisions.side_effect = lambda *_a, **_k: list(saved)
+        client.create_pc_config_revision.side_effect = create
         captured.append((environment, api_key or os.environ.get("DATA_HUB_API_KEY", "")))
         return client
 
@@ -322,7 +505,7 @@ class TestSwitchLeavesProcessEnvConsistent:
 
     `_emit_switch_breadcrumb` reloads the *old* env's `.env` last, so without a
     restore the process env is left on the old key and any same-process
-    follow-up (e.g. `config edit`'s post-edit push) hits the new env's API with
+    follow-up (e.g. `config edit`'s requests) hits the new env's API with
     the wrong key. Called directly because `CliRunner` restores `os.environ`.
     """
 
@@ -350,7 +533,7 @@ class TestSwitchLeavesProcessEnvConsistent:
 class TestConfigEditWithSwitch:
     """`config edit` re-prompting the environment delegates to the switch flow."""
 
-    def test_edit_with_switch_pushes_to_new_env_key(
+    def test_edit_with_switch_uses_the_new_env_key(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         captured: list[tuple[str, str]] = []
@@ -369,15 +552,17 @@ class TestConfigEditWithSwitch:
         monkeypatch.setattr(cli_module, "resolve_config_path", lambda _override: path)
         monkeypatch.setenv("DATA_HUB_API_KEY", "key-staging")
 
-        # Prompts in order: environment, watch dir, file patterns, stability,
-        # upload mode, enabled. Empty lines accept the current defaults.
-        user_input = "\n".join(["production", "", "", "", "", ""]) + "\n"
+        # Prompts in order: environment, watch dir, file patterns, stability, upload mode,
+        # longest wait, parallel uploads. Empty lines accept the current values, which are
+        # the ones the switch copied to the new environment.
+        user_input = "\n".join(["production", "", "", "", "", "", ""]) + "\n"
         runner = CliRunner()
         result = runner.invoke(cli_module.cli, ["config", "edit"], input=user_input)
 
         assert result.exit_code == 0, result.output
         assert load_config(path).environment == "production"
-        # The last client built is the post-edit push; it must target the new
+        assert "Nothing changed" in result.output
+        # The last client built is the edit's own; it must target the new
         # environment with the new environment's key (the fix for the
         # breadcrumb leaving the old key in os.environ).
         assert captured[-1] == ("production", "key-production")
