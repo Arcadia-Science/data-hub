@@ -115,7 +115,7 @@ If the badge turns **Offline** with the notice “The watcher isn’t checking i
 
 ## Heartbeats fail with `426 Upgrade Required`
 
-The watcher is older than the **Minimum supported version** an admin set under **Settings → Watchers**, so Data Hub refuses its heartbeats and it shows as **Unresponsive**. Its instrument reads **Offline**. It keeps checking for updates every hour and upgrades itself if **Latest version** is newer. To upgrade now, run `data-hub-watcher self-update`. See [Roll out watcher releases](/docs/watcher-releases#release-config-fields).
+The watcher is older than the **Minimum version** an admin set under **Settings → Watchers**, so Data Hub refuses its heartbeats and it shows as **Unresponsive**. Its instrument reads **Offline**. It keeps checking for updates every hour and upgrades itself if **Latest version** is newer. To upgrade now, run `data-hub-watcher self-update`. See [Roll out watcher releases](/docs/watcher-releases#release-config-fields).
 
 ## “Connection error” or “Request timed out” [#connection-error-or-request-timed-out]
 
