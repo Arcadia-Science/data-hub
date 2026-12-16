@@ -6,29 +6,32 @@ contentType: How-to
 
 <Audience>Administrators and engineers</Audience>
 
-**Settings → Integrations** holds the connections the whole workspace shares. Only admins see it. The page has three parts:
+**Settings → Integrations** lists the services the whole workspace shares. Only admins see it.
 
 - **Linear**: where feedback reports go, and where their status comes from
-- **Slack app**: the credentials behind personal Slack direct messages and **Connect Slack**
-- **Slack channel**: a webhook that posts a message to a shared channel whenever a new run arrives
+- **Slack**: the app credentials behind personal Slack direct messages and **Connect Slack**, and a webhook that posts a message to a shared channel whenever a new run arrives
+
+Each service shows **Connected** once it’s set up, and **Not set up** before that. Linear is set up once it has a team for reports. Slack is set up once it has either the app credentials or a channel webhook, and shows **Needs attention** when Data Hub can’t read one of its saved values. Choose **Configure** to open a service’s own page.
 
 Each person’s own notification choices are separate, under **Settings → Notifications**. See [Configure notifications](/docs/configure-notifications).
 
-![Settings Integrations page before anything is connected, showing the first step of the Linear card with fields for the client ID and client secret](/images/integrations.webp)
+![Settings Integrations page listing Linear and Slack, both not set up, each with a Configure button](/images/integrations.webp)
 
 ## How secrets are stored [#integration-secrets-key]
 
 Data Hub encrypts the secrets you paste on this page before saving them: the Linear client secret and signing secret, and the Slack bot token and client secret. It never shows a saved secret again. To change one, paste a new value and save.
 
-Encryption needs the `INTEGRATION_SECRETS_KEY` environment variable on the web app. It’s 64 hexadecimal characters. Generate one with `openssl rand -hex 32`, set it in Vercel, and redeploy. Until it’s set, saving a secret fails, and the Slack app card says so.
+Encryption needs the `INTEGRATION_SECRETS_KEY` environment variable on the web app. It’s 64 hexadecimal characters. Generate one with `openssl rand -hex 32`, set it in Vercel, and redeploy. Until it’s set, you can’t save a secret, and the Linear and Slack pages say so.
 
-If the key changes after secrets were saved, Data Hub can’t read them anymore. The affected field says **Can’t read saved value**. Put the old key back, or paste the value again and save.
+If the key changes after secrets were saved, Data Hub can’t read them anymore. The affected value says **Can’t read saved value**. Put the old key back, or paste the value again and save.
 
 ## Linear for feedback reports [#linear]
 
 Feedback that people send from Data Hub becomes an issue in your Linear workspace, and the report’s status follows that issue. Until an admin saves a Linear team here, the **Feedback** item stays out of the account menu. Sending feedback through the API or an AI assistant returns an error saying feedback isn’t set up. [Send feedback](/docs/send-feedback) covers what reporters see.
 
-The Linear card walks you through four steps.
+Choose **Configure** next to Linear. Its page walks you through four steps.
+
+![Linear settings page before Linear is connected, showing the first step with fields for the client ID and client secret](/images/integrations-linear.webp)
 
 ### 1. Connect your Linear app [#linear-connect]
 
@@ -53,12 +56,12 @@ Turn on **Client credentials**, then save.
 </Step>
 
 <Step>
-Copy the client ID and client secret into the Linear card in Data Hub, and choose **Connect**.
+Copy the client ID and client secret into the Linear page in Data Hub, and choose **Connect**.
 </Step>
 
 </Steps>
 
-Data Hub checks the credentials with Linear before it saves them. If client credentials are turned off for the app, the card says so; turn them on in the app’s settings in Linear and choose **Connect** again.
+Data Hub checks the credentials with Linear before it saves them. If client credentials are turned off for the app, the page says so; turn them on in the app’s settings in Linear and choose **Connect** again.
 
 If the credentials belong to a different Linear workspace than the one already connected, Data Hub asks before switching. Switching clears the team, project, labels, and signing secret. Issues already in Linear stay there.
 
@@ -120,7 +123,7 @@ The step confirms that the issue closed and that you got a Data Hub notification
 
 ### After setup [#linear-after-setup]
 
-Once setup is finished, the Linear card shows a summary:
+Once setup is finished, the Linear page shows a summary:
 
 - The connected workspace
 - Where reports go
@@ -189,16 +192,25 @@ Under **Install App**, choose **Install to Workspace** (or **Reinstall** after c
 
 ### Give Data Hub the credentials [#slack-app-credentials]
 
-Enter the credentials in the **Slack app** card under **Settings → Integrations**, or set them as environment variables on the web app. A value saved in the card takes effect right away, with no redeploy, and is used instead of the matching environment variable.
+Choose **Configure** next to Slack. Under **App credentials**, choose the button on a value’s row, paste the value, and choose **Save**. You can set the same values as environment variables on the web app instead. A value saved on this page takes effect right away, with no redeploy, and is used instead of the matching environment variable.
 
-| Card field | Environment variable | Where to find it | Required |
+![Slack settings page with the bot token, client ID, client secret, and channel webhook saved](/images/integrations-slack.webp)
+
+| Row | Environment variable | Where to find it | Required |
 | --- | --- | --- | --- |
 | **Bot token** | `SLACK_BOT_TOKEN` | **Install App** → Bot User OAuth Token (`xoxb-…`) | Yes |
 | **Client ID** | `SLACK_CLIENT_ID` | **Basic Information** → App Credentials | Yes |
 | **Client secret** | `SLACK_CLIENT_SECRET` | **Basic Information** → App Credentials | Yes |
-| **Allowed workspace ID** | `SLACK_TEAM_ID` | Workspace URL segment `T…` in `app.slack.com/client/T…` | No, but recommended so connections stay on your workspace |
+| **Allowed workspace** | `SLACK_TEAM_ID` | Workspace URL segment `T…` in `app.slack.com/client/T…` | No, but recommended so connections stay on your workspace |
 
-Each field shows where its value comes from: **Saved here**, **Using** followed by the variable name, or **Not set**. **Remove saved value** makes the environment variable the source again. If Data Hub can’t read a saved value, for example because `INTEGRATION_SECRETS_KEY` changed, it uses the environment variable in the meantime.
+Each row shows where its value comes from:
+
+- **Saved**: saved on this page. The client ID and workspace show the value itself.
+- **Set on server**: from the environment variable. Choose **Override** to save a different value here.
+- **Not set**: neither. For the workspace, **Any workspace**.
+- **Can’t read saved value**: Data Hub can’t decrypt the saved value, for example because `INTEGRATION_SECRETS_KEY` changed. It uses the environment variable in the meantime.
+
+To go back to the environment variable for one secret, choose **Replace** on its row, then **Remove saved value**. For the client ID or workspace, choose **Change**, empty the field, and save. **Clear saved credentials**, under **Danger zone**, removes every app credential saved on this page at once.
 
 Two settings exist only as environment variables, and changing them needs a redeploy:
 
@@ -211,7 +223,7 @@ Members can then connect under **Settings → Notifications**. Deployment guides
 
 ## Slack channel for new runs [#slack-channel]
 
-The **Slack channel** card holds a Slack incoming webhook. Data Hub posts one message to that channel each time a new run is reported. This is separate from personal direct messages, which each person turns on for themselves.
+**Channel posts**, on the Slack page, holds a Slack incoming webhook. Data Hub posts one message to that channel each time a new run is reported. This is separate from personal direct messages, which each person turns on for themselves.
 
 <Steps>
 
@@ -224,9 +236,9 @@ Copy the webhook URL. It starts with `https://hooks.slack.com/services/`.
 </Step>
 
 <Step>
-Paste it into the **Slack channel** card and save. The card shows **Configured** and who last changed it.
+Under **Channel posts**, choose **Set** next to **Webhook**, paste the URL, and choose **Save**. The row shows **Saved**, and the section shows who last changed it.
 </Step>
 
 </Steps>
 
-To change channels, paste a new webhook URL. To stop the messages, remove the webhook. This setting has no environment variable.
+To change channels, choose **Replace** and paste a new webhook URL. To stop the messages, choose **Remove webhook** under **Danger zone**. This setting has no environment variable.

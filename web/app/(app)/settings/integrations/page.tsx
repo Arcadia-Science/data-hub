@@ -1,19 +1,18 @@
-import { LinearSetupSection } from "@arcadiascience/app-feedback-toolkit/next";
 import type { Metadata } from "next/types";
 import { Suspense } from "react";
 import { SignInRequired } from "@/components/auth/sign-in-required";
-import { SlackAppCard } from "@/components/integrations/slack-app-card";
-import {
-  SlackChannelForm,
-  SlackChannelSectionHeader,
-} from "@/components/notifications/slack-channel-card";
+import { IntegrationRow } from "@/components/integrations/integration-row";
 import { AdminsOnly } from "@/components/settings/admins-only";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
+import {
+  SettingsCard,
+  SettingsSection,
+} from "@/components/settings/settings-section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { auth } from "@/lib/auth";
-import { integrationSecretsKeyStatus } from "@/lib/crypto/integration-secrets";
 import { feedback } from "@/lib/feedback";
+import { slackIntegrationStatus } from "@/lib/integrations/status";
 import { getSlackAppConfigForAdmin } from "@/lib/slack/app-config";
 import { getSlackChannelConfigForAdmin } from "@/lib/slack/channel-config";
 
@@ -37,59 +36,64 @@ export default async function IntegrationsSettingsPage() {
     return <AdminsOnly>manage integrations</AdminsOnly>;
   }
 
-  // The header paints now. The Linear card and the Slack cards each load behind
-  // their own boundary, so all three reads start together.
   return (
     <SettingsPageContent>
       <SettingsPageHeader title="Integrations" />
-      <div className="flex flex-col gap-6">
-        <Suspense fallback={<Skeleton className="h-48 w-full rounded-lg" />}>
-          <LinearSetupSection
-            feedback={feedback}
-            webhookPath="/api/v1/integrations/linear/webhook"
-          />
-        </Suspense>
-        <Suspense fallback={<SlackCardsSkeleton />}>
-          <SlackCards />
-        </Suspense>
-      </div>
+      <SettingsSection title="Services">
+        <SettingsCard className="divide-y">
+          <Suspense fallback={<IntegrationRowsSkeleton />}>
+            <IntegrationRows />
+          </Suspense>
+        </SettingsCard>
+      </SettingsSection>
     </SettingsPageContent>
   );
 }
 
-async function SlackCards() {
-  const [slackApp, slackChannel] = await Promise.all([
+async function IntegrationRows() {
+  const [linearConfigured, slackApp, slackChannel] = await Promise.all([
+    feedback.isConfigured(),
     getSlackAppConfigForAdmin(),
     getSlackChannelConfigForAdmin(),
   ]);
-  const keyStatus = integrationSecretsKeyStatus();
 
   return (
     <>
-      <SlackAppCard
-        botToken={slackApp.botToken}
-        clientId={slackApp.clientId}
-        clientSecret={slackApp.clientSecret}
-        key={`slack-app-${slackApp.lastUpdated?.at ?? "never-saved"}`}
-        secretsKeyOk={keyStatus === "ok"}
-        teamId={slackApp.teamId}
+      <IntegrationRow
+        description="Feedback sent from Data Hub becomes Linear issues."
+        href="/settings/integrations/linear"
+        name="Linear"
+        status={linearConfigured ? "connected" : "not-set-up"}
       />
-      <SlackChannelSectionHeader configured={slackChannel.configured} />
-      <SlackChannelForm
-        configured={slackChannel.configured}
-        lastUpdated={slackChannel.lastUpdated}
+      <IntegrationRow
+        description="Direct messages to people, and posts about new runs to a team channel."
+        href="/settings/integrations/slack"
+        name="Slack"
+        status={slackIntegrationStatus({
+          ...slackApp,
+          channelConfigured: slackChannel.configured,
+        })}
       />
     </>
   );
 }
 
-function SlackCardsSkeleton() {
+function IntegrationRowsSkeleton() {
   return (
-    <div aria-busy="true" aria-label="Loading Slack settings" role="status">
-      <div className="flex flex-col gap-6">
-        <Skeleton className="h-64 w-full rounded-lg" />
-        <Skeleton className="h-40 w-full rounded-lg" />
-      </div>
+    <div aria-busy="true" aria-label="Loading integrations" role="status">
+      {["linear", "slack"].map((key) => (
+        <div
+          className="flex items-center gap-4 border-b px-5 py-4 last:border-b-0"
+          key={key}
+        >
+          <Skeleton className="size-10 rounded-[10px]" />
+          <div className="flex flex-1 flex-col gap-1.5">
+            <Skeleton className="h-4 w-32" />
+            <Skeleton className="h-3.5 w-72 max-w-full" />
+          </div>
+          <Skeleton className="h-8 w-22 rounded-md" />
+        </div>
+      ))}
     </div>
   );
 }
