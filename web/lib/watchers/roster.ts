@@ -1,5 +1,5 @@
-// What the Settings › Watchers list says and how it orders its rows: the rollout
-// pill, the marker for a computer that runs several watchers, and the sort of
+// What Settings › Watchers says about its watchers and how it orders them: the
+// rollout badge in the page header, the marker for a computer that runs several watchers, and the sort of
 // the active rows. No database imports, so the page, the list and the unit
 // tests share one definition.
 
@@ -11,9 +11,9 @@ import {
   type SharedComputerInstrument,
 } from "@/lib/instruments/connection";
 
-/** The rollout pill above the list: how many active watchers run the latest. */
+/** The rollout badge in the page header: how many active watchers run the latest. */
 export interface RolloutPill {
-  /** "{N} out of {M} on the latest version". */
+  /** "{N} of {M} on the latest version". */
   text: string;
   /** Green when every active watcher is on the latest, amber otherwise. */
   tone: "current" | "behind";
@@ -40,7 +40,7 @@ export function rolloutPill(input: {
     isOnLatest(version, latest)
   ).length;
   return {
-    text: `${onLatest} out of ${total} on the latest version`,
+    text: `${onLatest} of ${total} on the latest version`,
     tone: onLatest === total ? "current" : "behind",
   };
 }

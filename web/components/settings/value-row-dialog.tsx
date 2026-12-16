@@ -73,7 +73,7 @@ export function ValueRowDialog({
       return;
     }
     const field = fieldsRef.current?.querySelector<HTMLInputElement>(
-      "input:not([type=hidden]), textarea, select"
+      "input:not([type=hidden]), textarea, select, [role=combobox]"
     );
     field?.focus();
     field?.select?.();

@@ -25,11 +25,8 @@ import { cn } from "@/lib/utils";
 const NONE_VALUE = "";
 
 interface VersionComboboxProps {
-  ariaInvalid?: boolean;
-  disabled?: boolean;
   id: string;
   noneLabel: string;
-  onBlur?: () => void;
   onChange: (value: string) => void;
   placeholder?: string;
   value: string;
@@ -37,11 +34,8 @@ interface VersionComboboxProps {
 }
 
 export function VersionCombobox({
-  ariaInvalid,
-  disabled,
   id,
   noneLabel,
-  onBlur,
   onChange,
   placeholder = "Select a version",
   value,
@@ -79,8 +73,6 @@ export function VersionCombobox({
         setOpen(next);
         if (next) {
           setHighlighted(selectedRowValue);
-        } else {
-          onBlur?.();
         }
       }}
       open={open}
@@ -89,9 +81,7 @@ export function VersionCombobox({
         <Button
           aria-controls={listId}
           aria-expanded={open}
-          aria-invalid={ariaInvalid}
           className="h-9 w-full justify-between font-mono font-normal"
-          disabled={disabled}
           id={id}
           role="combobox"
           type="button"

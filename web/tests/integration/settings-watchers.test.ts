@@ -172,25 +172,26 @@ describe("Settings › Watchers and the old /watchers list", () => {
   });
 
   describe("Settings › Watchers", () => {
-    it("renders the release form and the list of all watchers for an admin", async () => {
+    it("renders the Updates card and the list of all watchers for an admin", async () => {
       const res = await page("/settings/watchers", adminCookie);
       const html = await res.text();
       expect(res.status).toBe(200);
       expect(html).not.toContain("couldn’t load");
-      expect(html).toContain("Release version");
+      expect(html).toContain(">Updates<");
+      expect(html).toContain("Latest version");
+      expect(html).toContain("Minimum version");
+      expect(html).toContain("Mandatory update");
       expect(html).toContain("All watchers");
-      // Three active watchers and two deregistered ones.
-      expect(html).toContain("Active (3)");
-      expect(html).toContain("Deregistered (2)");
+      // Three active watchers and two deregistered ones, each count after its
+      // tab's label.
+      expect(html).toMatch(/Active <span[^>]*>3<\/span>/);
+      expect(html).toMatch(/Deregistered <span[^>]*>2<\/span>/);
       // Two of the three active watchers run the latest version.
-      expect(html).toContain("2 out of 3 on the latest version");
-      // The two watchers on one computer each carry the shared marker. The
+      expect(html).toContain("2 of 3 on the latest version");
+      // The two watchers on one computer each carry the shared badge. The
       // third active watcher's computer matches a deregistered watcher's
-      // hostname, which counts for nothing, so it has no marker.
-      expect(html.match(/\d on this computer/g)).toEqual([
-        "2 on this computer",
-        "2 on this computer",
-      ]);
+      // hostname, which counts for nothing, so it has no badge.
+      expect(html.match(/>Shared PC</g)).toHaveLength(2);
       // Each active row links to its instrument's watcher page.
       expect(html).toContain('href="/instruments/roster-plate-a/watcher"');
     });
