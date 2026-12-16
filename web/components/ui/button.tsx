@@ -19,6 +19,10 @@ const buttonVariants = cva(
           "hover:bg-muted hover:text-foreground aria-disabled:hover:bg-transparent aria-disabled:hover:text-inherit aria-expanded:bg-muted aria-expanded:text-foreground dark:hover:bg-muted/50 dark:aria-disabled:hover:bg-transparent",
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 aria-disabled:hover:bg-destructive/10 dark:bg-destructive/20 dark:focus-visible:ring-destructive/40 dark:hover:bg-destructive/30 dark:aria-disabled:hover:bg-destructive/20",
+        // For a "Remove", "Disconnect" or "Clear" that sits next to other
+        // buttons: red text and border, no fill.
+        destructiveOutline:
+          "border-destructive/40 bg-transparent text-destructive hover:bg-destructive/10 focus-visible:border-destructive/40 focus-visible:ring-destructive/20 aria-disabled:hover:bg-transparent dark:border-destructive/50 dark:hover:bg-destructive/15 dark:focus-visible:ring-destructive/40",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {

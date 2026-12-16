@@ -35,7 +35,7 @@ export default async function FeedbackSettingsPage({
       <h1 className="sr-only">Feedback</h1>
       <FeedbackReviewPage
         feedback={feedback}
-        integrationsHref="/settings/integrations"
+        integrationsHref="/settings/integrations/linear"
         reviewPath="/settings/feedback"
         searchParams={await searchParams}
         viewerId={session.user.id}
