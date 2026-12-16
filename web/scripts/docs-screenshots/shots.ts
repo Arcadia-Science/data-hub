@@ -385,20 +385,17 @@ export const SHOTS: Shot[] = [
     ready: (page) => waitFor(page, "bob@example.com"),
   },
   {
-    // The release form above the list of every watcher, so one image serves
+    // The Updates card above the list of every watcher, so one image serves
     // both docs pages.
     name: "settings-watchers",
     pages: ["manage-watchers", "watcher-releases"],
     path: "/settings/watchers",
     viewport: { height: 1300 },
-    ready: (page) => waitFor(page, "Latest version"),
+    ready: (page) => waitFor(page, "Mandatory update"),
     steps: async ({ page }) => {
       await waitFor(page, "Azure 600 Gel Doc");
-      // The shared-computer marker is an icon; its count is its name.
-      await page
-        .getByRole("img", { name: /on this computer/ })
-        .first()
-        .waitFor();
+      await waitFor(page, "Shared PC");
+      await waitFor(page, "on the latest version");
     },
   },
   {
