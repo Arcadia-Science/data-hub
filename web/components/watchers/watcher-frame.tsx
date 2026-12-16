@@ -19,7 +19,8 @@ import {
 import { WatcherPageMenu } from "@/components/watchers/watcher-page-menu";
 import { WatcherStatusBadge } from "@/components/watchers/watcher-status-badge";
 import { WatcherSummaryStrip } from "@/components/watchers/watcher-summary-strip";
-import { readInstrumentConfigFields } from "@/lib/api/watcher-config/from-yaml";
+import { runningConfigFields } from "@/lib/api/watcher-config/from-yaml";
+import { getRunningRevisionSettings } from "@/lib/api/watcher-config/revisions";
 import { getViewerTimeZone } from "@/lib/viewer-timezone";
 import type { WatcherPageData } from "@/lib/watchers/load-page";
 import { describeDeregistration } from "@/lib/watchers/registrations";
@@ -153,6 +154,14 @@ export async function WatcherFrame({
   const { instrument, selection, watcher } = data;
   const timeZone = await getViewerTimeZone();
   const { isPast } = selection;
+  // The upload mode the watcher runs (see `runningConfigFields`), not one a
+  // pending change would set.
+  const uploadMode = watcher
+    ? runningConfigFields(
+        await getRunningRevisionSettings(watcher.id),
+        watcher.configYaml
+      ).uploadMode
+    : null;
   // The sub-tab links keep `?watcher=` when the URL had it.
   const watcherId = selection.requested
     ? (selection.selected?.id ?? null)
@@ -205,9 +214,7 @@ export async function WatcherFrame({
             sharedComputerWith={data.sharedComputerWith}
             showSwitcher={selection.showSwitcher}
             tab={tab}
-            uploadMode={
-              readInstrumentConfigFields(watcher.configYaml).uploadMode
-            }
+            uploadMode={uploadMode ?? "auto"}
             watcher={watcher}
           />
           <LinkTabs

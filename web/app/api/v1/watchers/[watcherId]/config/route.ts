@@ -8,14 +8,13 @@ import { withApiRoute } from "@/lib/api/route-handler";
 import { isValidUUID } from "@/lib/api/validators";
 import { extractWatchDirectory } from "@/lib/api/watcher-config/from-yaml";
 import { recordWatcherConfigPush } from "@/lib/api/watcher-config/revisions";
-import { sameWatchPath } from "@/lib/api/watcher-config/settings";
 import {
+  cancelUploadRequestsAfterFolderChange,
   enforceWatcherBinding,
   findActiveWatcher,
-  revertPendingUploadRequests,
 } from "@/lib/api/watchers";
 import { db } from "@/lib/db";
-import { watcherEvents, watchers } from "@/lib/db/schema";
+import { watchers } from "@/lib/db/schema";
 
 export const PUT = withApiRoute(
   async (
@@ -62,33 +61,16 @@ export const PUT = withApiRoute(
 
     // A watch_directory change orphans every pending request: each carries a
     // relative_path under the old root that no longer resolves. Revert them to
-    // `detected` to drain the queue instead of erroring each poll.
-    // Gated on a known previous dir so first-push / unrelated edits don't
-    // revert spuriously. Compared normalized, so retyping `D:\Exports` as
-    // `d:/exports/` doesn't count as a move.
-    if (
-      previousWatchDir &&
-      nextWatchDir &&
-      !sameWatchPath(previousWatchDir, nextWatchDir)
-    ) {
-      const revertedIds = await revertPendingUploadRequests(
-        watcher.instrumentId
-      );
-      if (revertedIds.length > 0) {
-        await db.insert(watcherEvents).values({
-          watcherId,
-          eventType: "config_synced",
-          message: `Cancelled ${revertedIds.length} pending upload request(s) after watch directory changed`,
-          details: {
-            kind: "upload_requests_cancelled",
-            cancelled_count: revertedIds.length,
-            previous_watch_directory: previousWatchDir,
-            watch_directory: nextWatchDir,
-          },
-          timestamp: new Date(),
-        });
-      }
-    }
+    // `detected` to drain the queue instead of erroring each poll. Skipped
+    // when the previous folder is unknown, so a first push doesn't revert
+    // anything. Watcher 1.5.0 and later no longer push after applying a
+    // revision; the result route does this for them.
+    await cancelUploadRequestsAfterFolderChange({
+      watcherId,
+      instrumentId: watcher.instrumentId,
+      previousWatchDir,
+      nextWatchDir,
+    });
 
     // Record the pushed settings in the revision history. An edit made on the
     // PC becomes a `pc` revision; a push that matches a pending change proves

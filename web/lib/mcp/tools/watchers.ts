@@ -4,6 +4,7 @@ import { readSettingsFromYaml } from "@/lib/api/watcher-config/from-yaml";
 import {
   type ConfigRevision,
   createWebConfigRevision,
+  getConfigRevision,
   getIntendedConfigRevision,
   getPendingConfigRevision,
 } from "@/lib/api/watcher-config/revisions";
@@ -102,15 +103,20 @@ export function registerWatcherTools(server: McpServer) {
         return errorResult(`Watcher '${watcherId}' not found.`);
       }
       const { deregisteredBy, ...fields } = watcher;
-      const pending =
+      const [pending, applied] = await Promise.all([
         watcher.configRevisionStatus === "pending"
-          ? await getPendingConfigRevision(watcherId)
-          : null;
+          ? getPendingConfigRevision(watcherId)
+          : null,
+        watcher.appliedConfigRevision === null
+          ? null
+          : getConfigRevision(watcherId, watcher.appliedConfigRevision),
+      ]);
       return structuredResult({
         ...fields,
         deregisteredByUser: actorUser(deregisteredBy),
         deregisteredByToken: actorToken(deregisteredBy),
         pendingConfigRevision: pending ? toMcpRevision(pending) : null,
+        appliedConfigRevisionDetail: applied ? toMcpRevision(applied) : null,
       });
     }
   );

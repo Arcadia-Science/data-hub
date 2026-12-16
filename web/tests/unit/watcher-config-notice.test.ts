@@ -66,28 +66,44 @@ function person(userId: string, displayName: string): Actor {
 }
 
 describe("pendingChangeAuthor", () => {
+  const fromWeb = (createdBy: Actor | null) => ({
+    source: "web" as const,
+    createdBy,
+  });
+  const watcherToken: Actor = {
+    kind: "token",
+    token: { id: "t1", name: "Lab PC token", revoked: false },
+  };
+
   it("says You when the viewer saved the change", () => {
-    expect(pendingChangeAuthor(person("u1", "Alice Example"), "u1")).toBe(
-      "You"
-    );
+    expect(
+      pendingChangeAuthor(fromWeb(person("u1", "Alice Example")), "u1")
+    ).toBe("You");
   });
 
   it("names another person", () => {
-    expect(pendingChangeAuthor(person("u1", "Alice Example"), "u2")).toBe(
-      "Alice Example"
-    );
+    expect(
+      pendingChangeAuthor(fromWeb(person("u1", "Alice Example")), "u2")
+    ).toBe("Alice Example");
   });
 
   it("names a token that saved the change", () => {
-    const token: Actor = {
-      kind: "token",
-      token: { id: "t1", name: "Lab PC token", revoked: false },
-    };
-    expect(pendingChangeAuthor(token, "u1")).toBe("Lab PC token");
+    expect(pendingChangeAuthor(fromWeb(watcherToken), "u1")).toBe(
+      "Lab PC token"
+    );
   });
 
   it("says Someone when no one was recorded", () => {
-    expect(pendingChangeAuthor(null, "u1")).toBe("Someone");
+    expect(pendingChangeAuthor(fromWeb(null), "u1")).toBe("Someone");
+  });
+
+  it("names the instrument PC for a change sent from the PC, not the watcher's token", () => {
+    expect(
+      pendingChangeAuthor({ source: "pc", createdBy: watcherToken }, "u1")
+    ).toBe("Someone at the instrument PC");
+    expect(pendingChangeAuthor({ source: "pc", createdBy: null }, "u1")).toBe(
+      "Someone at the instrument PC"
+    );
   });
 });
 

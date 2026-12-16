@@ -40,11 +40,25 @@ function noticeFor(state: WatcherConfigState) {
   return kind && revision ? { kind, revision } : null;
 }
 
+/** What Current settings says when there are no settings to show. */
+function noSettingsText(state: WatcherConfigState, configYaml: string | null) {
+  if (state.settingsOnServer) {
+    return "The watcher hasn't applied any settings yet.";
+  }
+  return configYaml
+    ? "The watcher's config file couldn't be read. The raw YAML is below."
+    : "No config pushed yet.";
+}
+
 /**
  * The watcher's Settings tab: the one notice for the latest settings state,
  * what the watcher is running, the edit form (admins, current watcher only),
  * the change history, and the raw YAML. A member, or anyone looking at a past
- * watcher, gets no form and no Restore.
+ * watcher, gets no form and no Restore. Watcher 1.5.0 and later keep their
+ * settings only in revisions and stop pushing `config.yaml`, so for them the
+ * tab leaves out the raw YAML an older version pushed and the callout about
+ * reading it. Until such a watcher applies a revision, Current settings still
+ * shows the settings in that YAML.
  */
 export function WatcherConfig({
   watcher,
@@ -62,7 +76,7 @@ export function WatcherConfig({
   /** Puts the cursor in this field of the edit form on load. */
   focusField?: "watch_directory";
 }) {
-  const { running } = state;
+  const { running, settingsOnServer } = state;
   const isPast = watcher.deletedAt !== null;
   const canEdit = isAdmin && !isPast;
   // A past watcher will never pick a change up or restart, so a notice about
@@ -72,10 +86,12 @@ export function WatcherConfig({
 
   return (
     <div className="flex flex-col gap-5">
-      <UnreadableConfigCallout
-        hasSettings={state.baseSettings !== null}
-        problem={state.reportedProblem}
-      />
+      {settingsOnServer ? null : (
+        <UnreadableConfigCallout
+          hasSettings={state.baseSettings !== null}
+          problem={state.reportedProblem}
+        />
+      )}
       {notice ? (
         <ConfigStateNotice
           kind={notice.kind}
@@ -130,9 +146,7 @@ export function WatcherConfig({
             </dl>
           ) : (
             <EmptyState icon={FileText} size="compact">
-              {watcher.configYaml
-                ? "The watcher's config file couldn't be read. The raw YAML is below."
-                : "No config pushed yet."}
+              {noSettingsText(state, watcher.configYaml)}
             </EmptyState>
           )}
         </CardContent>
@@ -142,7 +156,9 @@ export function WatcherConfig({
         <CardHeader>
           <CardTitle>History</CardTitle>
           <CardDescription>
-            Every change, from Data Hub or from the config file on the PC.
+            {settingsOnServer
+              ? "Every change, from Data Hub or from the instrument PC."
+              : "Every change, from Data Hub or from the config file on the PC."}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -154,7 +170,7 @@ export function WatcherConfig({
             savedSettings={state.savedSettings}
             watcherId={watcher.id}
           />
-          {watcher.configYaml ? (
+          {watcher.configYaml && !settingsOnServer ? (
             <div className="border-t pt-4">
               <WatcherYamlDisclosure>
                 <div className="relative">

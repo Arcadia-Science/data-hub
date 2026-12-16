@@ -133,9 +133,8 @@ export function ConfigStateNotice({
   if (kind === "pending") {
     return (
       <WatcherNotice icon={Info} title="Change pending" tone="info">
-        {pendingChangeAuthor(revision.createdBy, viewerUserId)} saved a change{" "}
-        {time}. The watcher picks it up {pickupTime}, then Current settings
-        updates.
+        {pendingChangeAuthor(revision, viewerUserId)} saved a change {time}. The
+        watcher picks it up {pickupTime}, then Current settings updates.
       </WatcherNotice>
     );
   }

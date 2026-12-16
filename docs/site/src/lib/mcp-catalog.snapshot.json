@@ -163,6 +163,7 @@
                           ]
                         },
                         "watchDirectory": {
+                          "description": "The folder the watcher watches, from the settings it runs. A change still waiting for the watcher (configState is pending) shows here once the watcher applies it.",
                           "type": [
                             "string",
                             "null"
@@ -173,9 +174,10 @@
                           "items": {
                             "type": "string"
                           },
-                          "description": "File patterns from the watcher's config, in config order."
+                          "description": "File patterns from the settings the watcher runs, in order."
                         },
                         "uploadMode": {
+                          "description": "The upload mode in the settings the watcher runs.",
                           "anyOf": [
                             {
                               "type": "string",
@@ -491,6 +493,7 @@
                     ]
                   },
                   "watchDirectory": {
+                    "description": "The folder the watcher watches, from the settings it runs. A change still waiting for the watcher (configState is pending) shows here once the watcher applies it.",
                     "type": [
                       "string",
                       "null"
@@ -501,9 +504,10 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "File patterns from the watcher's config, in config order."
+                    "description": "File patterns from the settings the watcher runs, in order."
                   },
                   "uploadMode": {
+                    "description": "The upload mode in the settings the watcher runs.",
                     "anyOf": [
                       {
                         "type": "string",
@@ -7714,7 +7718,7 @@
     {
       "name": "get_watcher",
       "title": "Get Watcher",
-      "description": "Get watcher detail including config YAML, OS info, effective status (with statusReason when waiting for a missing folder, when stopped for a Windows restart or shutdown (system_shutdown), or when stopped to install an automatic update (auto_update, which watcher 1.4.2 and later send); the reason stays while the status reads stale), config revision numbers, any pending config change, and deregistration actor when applicable. appliedConfigRevision is the revision the watcher reports running. configYaml is its config file, which can be newer: when pcEditAwaitingRestart is true, the file was edited on the PC while the watcher ran, and that edit takes effect when the watcher restarts.",
+      "description": "Get watcher detail including OS info, effective status (with statusReason when waiting for a missing folder, when stopped for a Windows restart or shutdown (system_shutdown), or when stopped to install an automatic update (auto_update, which watcher 1.4.2 and later send); the reason stays while the status reads stale), config revision numbers, any pending config change (pendingConfigRevision), and deregistration actor when applicable. appliedConfigRevision is the revision the watcher reports running, and appliedConfigRevisionDetail is that revision with its settings. A change made on the instrument PC with watcher 1.5.0 or later is a pending revision with source pc, applied like a change from Data Hub. configYaml is deprecated: it is the config file a watcher before 1.5.0 last pushed. For those older watchers it can be newer than the applied revision: when pcEditAwaitingRestart is true, the file was edited on the PC while the watcher ran, and that edit takes effect when the watcher restarts.",
       "group": "watchers",
       "scope": "watchers:read",
       "annotations": {
@@ -7871,12 +7875,16 @@
             ]
           },
           "configYaml": {
+            "deprecated": true,
+            "description": "Deprecated. The config.yaml that a watcher before 1.5.0 last pushed. Watcher 1.5.0 and later stop updating it. Read appliedConfigRevisionDetail for the settings the watcher runs, and pendingConfigRevision for a change it hasn't applied yet. Removed once every watcher runs 1.5.0 or later, and no earlier than December 29, 2026.",
             "type": [
               "string",
               "null"
             ]
           },
           "configChecksum": {
+            "deprecated": true,
+            "description": "Deprecated. The checksum of configYaml, which watcher 1.5.0 and later stop updating. Removed with configYaml.",
             "type": [
               "string",
               "null"
@@ -8149,6 +8157,214 @@
                 "type": "null"
               }
             ]
+          },
+          "appliedConfigRevisionDetail": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "source": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "web",
+                          "pc"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "status": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "pending",
+                          "applied",
+                          "rejected",
+                          "superseded"
+                        ]
+                      },
+                      {
+                        "type": "string"
+                      }
+                    ]
+                  },
+                  "statusReason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "settings": {
+                    "type": "object",
+                    "properties": {
+                      "watch_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1024
+                      },
+                      "file_patterns": {
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 200
+                        }
+                      },
+                      "run_detection": {
+                        "type": "object",
+                        "properties": {
+                          "pattern": {
+                            "type": "string"
+                          },
+                          "recursive": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "pattern",
+                          "recursive"
+                        ]
+                      },
+                      "upload_mode": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "auto",
+                              "manual"
+                            ]
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ]
+                      },
+                      "stability_period_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 300
+                      },
+                      "max_stability_wait_seconds": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 86400
+                      },
+                      "upload_parallelism": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 32
+                      }
+                    },
+                    "required": [
+                      "watch_directory",
+                      "file_patterns",
+                      "run_detection",
+                      "upload_mode",
+                      "stability_period_seconds",
+                      "max_stability_wait_seconds",
+                      "upload_parallelism"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "resolvedAt": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "date-time",
+                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "createdByUser": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "userId": {
+                            "type": "string"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "initials": {
+                            "type": "string"
+                          },
+                          "avatarUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "displayName",
+                          "initials",
+                          "avatarUrl"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "createdByToken": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "revision",
+                  "source",
+                  "status",
+                  "statusReason",
+                  "settings",
+                  "createdAt",
+                  "resolvedAt",
+                  "createdByUser",
+                  "createdByToken"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -8172,7 +8388,8 @@
           "updatedAt",
           "deregisteredByUser",
           "deregisteredByToken",
-          "pendingConfigRevision"
+          "pendingConfigRevision",
+          "appliedConfigRevisionDetail"
         ]
       }
     },
