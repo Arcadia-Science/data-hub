@@ -8,6 +8,7 @@ import {
 } from "@/components/members/members-table";
 import { AdminsOnly } from "@/components/settings/admins-only";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
+import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { users } from "@/lib/db/schema";
@@ -36,21 +37,11 @@ export default async function MembersPage() {
   }
 
   return (
-    <SettingsPageContent className="w-3/4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-semibold text-lg tracking-tight">Members</h1>
-          <p className="text-muted-foreground text-sm">
-            Grant or revoke admin access for teammates signed in to Data Hub.
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-6">
-        <Suspense fallback={<MembersTableSkeleton />}>
-          <MembersSection currentUserId={session.user.id} />
-        </Suspense>
-      </div>
+    <SettingsPageContent>
+      <SettingsPageHeader title="Members" />
+      <Suspense fallback={<MembersTableSkeleton />}>
+        <MembersSection currentUserId={session.user.id} />
+      </Suspense>
     </SettingsPageContent>
   );
 }

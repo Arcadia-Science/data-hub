@@ -34,9 +34,12 @@ export default async function SettingsLayout({
   // labels this section, so a title here was duplicative chrome on every
   // settings page. Each page renders its own H1 instead, so screen readers
   // still get one page title; section headings inside a page are H2.
+  //
+  // Every settings page shares one 880 px column, so headers, cards and
+  // tables line up from page to page. Wide tables scroll inside their card.
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 pt-4 pb-10 sm:px-6 lg:px-8 2xl:w-6xl">
-      {children}
+    <div className="px-4 pt-4 pb-10 sm:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-220">{children}</div>
     </div>
   );
 }
