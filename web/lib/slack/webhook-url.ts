@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 // Shared Slack incoming webhook URL validation for the admin settings
-// route and client form. Incoming webhooks always live under this host.
+// route and the Slack settings page. Incoming webhooks always live under
+// this host.
 export const SLACK_WEBHOOK_URL_PREFIX = "https://hooks.slack.com/services/";
 
 export const SLACK_WEBHOOK_URL_REGEX =
@@ -30,22 +31,6 @@ export function normalizeSlackWebhookUrlInput(
   const trimmed = v.trim();
   return trimmed.length === 0 ? null : trimmed;
 }
-
-/** Form field: empty while masked/idle; non-empty must match {@link slackWebhookUrlSchema}. */
-export const slackWebhookUrlInputSchema = z
-  .string()
-  .refine(
-    (value) => value.trim().length === 0 || isValidSlackWebhookUrl(value),
-    { message: SLACK_WEBHOOK_URL_MESSAGE }
-  );
-
-export const slackChannelWebhookFormSchema = z.object({
-  webhookUrl: slackWebhookUrlInputSchema,
-});
-
-export type SlackChannelWebhookFormValues = z.infer<
-  typeof slackChannelWebhookFormSchema
->;
 
 export const slackChannelWebhookPutBodySchema = z.strictObject({
   webhook_url: z

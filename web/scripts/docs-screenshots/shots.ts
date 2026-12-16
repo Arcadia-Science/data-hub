@@ -3,7 +3,7 @@
 // To add one: add an entry here, run
 // `npm run docs:screenshots -- --only <name>`, then reference
 // `/images/<name>.webp` from a docs page. Order matters in two places. The
-// integrations shot comes before any feedback shot, because feedback connects
+// integrations shots come before any feedback shot, because feedback connects
 // Linear. The shots that change data come last, and undo their change.
 
 import { eq } from "drizzle-orm";
@@ -23,6 +23,49 @@ import type { ManualShot, Shot } from "./types";
 
 // Shown in the browser frame where the real address holds a random ID.
 const EXAMPLE_ID = "3f2a9c1e-7b4d-4e0a-9c55-1d2e8f6a7b90";
+
+// Saved for the Slack shot, and cleared after it. The webhook is never
+// called, because no run arrives while the shot is taken.
+const SAMPLE_SLACK = {
+  app: {
+    bot_token: "xoxb-docs-screenshots",
+    client_id: "1234567890.1234567890123",
+    client_secret: "docs-screenshots",
+  },
+  webhookUrl: "https://hooks.slack.com/services/T0000/B0000/docs-screenshots",
+} as const;
+
+const NO_SLACK = {
+  app: { bot_token: null, client_id: null, client_secret: null },
+  webhookUrl: null,
+} as const;
+
+async function saveSlack(
+  world: World,
+  values: {
+    app: Record<string, string | null>;
+    webhookUrl: string | null;
+  }
+): Promise<void> {
+  const responses = [
+    await world.fetchAs(
+      world.admin.userId,
+      "/api/v1/settings/integrations/slack",
+      { method: "PUT", body: values.app }
+    ),
+    await world.fetchAs(world.admin.userId, "/api/v1/settings/slack-channel", {
+      method: "PUT",
+      body: { webhook_url: values.webhookUrl },
+    }),
+  ];
+  for (const res of responses) {
+    if (!res.ok) {
+      throw new Error(
+        `Saving Slack settings failed with ${res.status}: ${await res.text()}`
+      );
+    }
+  }
+}
 
 // Run pages are long, so they get a taller window than the default.
 const RUN_PAGE = { height: 1000 } as const;
@@ -405,14 +448,30 @@ export const SHOTS: Shot[] = [
         .where(eq(personalAccessTokens.name, TOKEN_NAME));
     },
   },
+  // Before any feedback shot, because those connect Linear.
   {
-    // Before any feedback shot, because those connect Linear.
     name: "integrations",
     pages: ["integrations"],
     path: "/settings/integrations",
+    prepare: (world) => world.disconnectLinear(),
+    ready: (page) => waitFor(page, "Direct messages to people"),
+  },
+  {
+    name: "integrations-linear",
+    pages: ["integrations"],
+    path: "/settings/integrations/linear",
     viewport: { height: 1000 },
     prepare: (world) => world.disconnectLinear(),
     ready: (page) => waitFor(page, "Connect your Linear app"),
+  },
+  {
+    name: "integrations-slack",
+    pages: ["integrations"],
+    path: "/settings/integrations/slack",
+    viewport: { height: 1000 },
+    prepare: (world) => saveSlack(world, SAMPLE_SLACK),
+    ready: (page) => waitFor(page, "Stop channel posts"),
+    cleanup: (world) => saveSlack(world, NO_SLACK),
   },
 
   // Feedback, which needs Linear connected.
