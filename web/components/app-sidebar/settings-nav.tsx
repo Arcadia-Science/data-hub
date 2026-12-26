@@ -61,18 +61,21 @@ export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
 
   return (
     <>
+      {/* Full-width menu item: chevron pinned to the left edge while the
+          "Settings" label stays optically centered, mirroring Vercel's
+          settings sidebar header. */}
       <SidebarGroup className="pb-0">
         <SidebarGroupContent>
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
                 asChild
-                className="text-sidebar-foreground/70"
-                tooltip="Back to Data Hub"
+                className="relative justify-center font-medium"
+                tooltip="Exit settings"
               >
                 <Link href={EXIT_SETTINGS_HREF} prefetch={false}>
-                  <ChevronLeft />
-                  <span>Back to Data Hub</span>
+                  <ChevronLeft className="absolute left-2" />
+                  <span>Settings</span>
                 </Link>
               </SidebarMenuButton>
             </SidebarMenuItem>
