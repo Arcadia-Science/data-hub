@@ -1,6 +1,7 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { restoreFiles } from "@/lib/api/file-deletion";
+import { markFilesBackOnPc } from "@/lib/api/local-deletion/local-state";
 import type { LocalState } from "@/lib/api/local-deletion/transitions";
 import { reusedPathFilename } from "@/lib/api/run-file-identity";
 import { WATCHER_VERSION_HEADER } from "@/lib/api/watcher-compat";
@@ -300,6 +301,36 @@ describe("a file that is gone from the instrument PC", () => {
       expect((await runFiles(run)).map((row) => row.id)).toEqual([gone.id]);
     });
 
+    it("is the only file that changes: one still on the PC keeps its state", async () => {
+      const run = await seedRun();
+      const checkedAt = new Date("2026-10-01T00:00:00Z");
+      const gone = await insertFile(run, GONE);
+      const kept = await insertFile(run, {
+        relativePath: "capture/kept.tif",
+        filename: "kept.tif",
+        localState: "kept",
+        localKeptReason: "locked",
+        localStateAt: checkedAt,
+        localRetryAfter: checkedAt,
+      });
+      const unchecked = await insertFile(run, {
+        relativePath: "capture/unchecked.tif",
+        filename: "unchecked.tif",
+        localConfirmedAt: checkedAt,
+      });
+
+      const changed = await markFilesBackOnPc(getTestDb(), [
+        gone.id,
+        kept.id,
+        unchecked.id,
+      ]);
+
+      expect([...changed]).toEqual([gone.id]);
+      expect((await readFile(gone.id)).localState).toBeNull();
+      expect(await readFile(kept.id)).toEqual(kept);
+      expect(await readFile(unchecked.id)).toEqual(unchecked);
+    });
+
     it("stays gone when a different file is at the path", async () => {
       const run = await seedRun();
       const gone = await seedGone(run, reported(10));
@@ -418,6 +449,26 @@ describe("a file that is gone from the instrument PC", () => {
         ).toEqual([rows[index].id]);
         await markGone(rows[index].id);
       }
+    });
+
+    // Every path and name in a report is a query parameter, and Postgres takes at
+    // most 65,535 in one query.
+    it("is found in a report of thousands of files", async () => {
+      const run = await seedRun();
+      const gone = await seedGone(run, reported(10));
+      const many = Array.from({ length: 6000 }, (_, index) =>
+        reported(index, FIRST_AT, `capture/${index}.tif`)
+      );
+
+      await report(run, [reported(900), ...many]);
+
+      const rows = await runFiles(run);
+      expect(rows).toHaveLength(6002);
+      expect(
+        rows
+          .filter((row) => row.relativePath === PATH)
+          .map((row) => row.filename)
+      ).toEqual([gone.filename, reusedName(reported(900))]);
     });
 
     it("checks the newest gone row first", async () => {
@@ -804,6 +855,27 @@ describe("the folder a file is uploaded from", () => {
       watch_directory: "E:\\Scans",
     });
     expect((await res.json()).already_uploaded).toBe(true);
+    expect((await readFile(row.id)).localFolder).toBe("d:\\scans");
+  });
+
+  it("stays as it was when the file is uploaded while another request is answered", async () => {
+    const run = await seedRun();
+    const file = reported(10);
+    await folderAfter(run, { ...file, watch_directory: "D:\\Scans" });
+    const [row] = await runFiles(run);
+
+    // The request reads the file before the upload is saved, and writes after.
+    let pending: ReturnType<typeof requestUpload> | undefined;
+    await getTestDb().transaction(async (tx) => {
+      await tx
+        .update(files)
+        .set({ status: "uploaded" })
+        .where(eq(files.id, row.id));
+      pending = requestUpload(run, { ...file, watch_directory: "E:\\Scans" });
+      await waitForBlockedStatement();
+    });
+
+    expect((await pending)?.status).toBe(200);
     expect((await readFile(row.id)).localFolder).toBe("d:\\scans");
   });
 

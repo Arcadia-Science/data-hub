@@ -475,13 +475,14 @@ async function loadFreedFiles(
   paths: string[],
   names: string[]
 ): Promise<FreedFiles> {
-  const atPath =
-    paths.length > 0 ? inArray(files.relativePath, paths) : undefined;
-  const underName =
-    names.length > 0 ? inArray(files.filename, names) : undefined;
-  if (!(atPath || underName)) {
+  if (paths.length === 0 && names.length === 0) {
     return { dismissed: [], gone: [] };
   }
+  const isDismissed = isNotNull(files.deletedAt);
+  const isGone = and(
+    isNull(files.deletedAt),
+    inArray(files.localState, [...GONE_LOCAL_STATES])
+  );
   const rows = await executor
     .select({
       id: files.id,
@@ -497,16 +498,19 @@ async function loadFreedFiles(
     .where(
       and(
         eq(files.instrumentRunId, instrumentRunId),
+        // Each list appears once. Every path and name is a query parameter, and
+        // Postgres takes at most 65,535, which a report of thousands of files
+        // would pass if the lists were repeated.
         or(
-          and(
-            isNotNull(files.deletedAt),
-            or(atPath, underName && and(isNotNull(files.s3Key), underName))
-          ),
-          and(
-            isNull(files.deletedAt),
-            inArray(files.localState, [...GONE_LOCAL_STATES]),
-            or(atPath, underName)
-          )
+          paths.length > 0
+            ? and(inArray(files.relativePath, paths), or(isDismissed, isGone))
+            : undefined,
+          names.length > 0
+            ? and(
+                inArray(files.filename, names),
+                or(and(isDismissed, isNotNull(files.s3Key)), isGone)
+              )
+            : undefined
         )
       )
     );
