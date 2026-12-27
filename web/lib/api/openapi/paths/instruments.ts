@@ -92,7 +92,7 @@ registry.registerPath({
   operationId: "setInstrumentLocalRetention",
   summary: "Set how long uploaded files stay on the instrument PC",
   description:
-    "Requires a token that lists `watchers:admin` explicitly; legacy tokens with `*` or `watchers:write` get 403. Browser sessions must belong to an admin. A token that registered a watcher gets 403, even for its own instrument. Every change raises `policy_version`, starts a new dry-run count, and takes effect before the watcher deletes another file. Saving the current setting again changes nothing. Watcher 1.6.0 or later does the deleting; an older one leaves every file alone.",
+    "Requires a token that lists `watchers:admin` explicitly; legacy tokens with `*` or `watchers:write` get 403. Browser sessions must belong to an admin. A token that registered a watcher gets 403, even for its own instrument. Every change raises `policy_version`, starts a new dry-run count, and takes effect before the watcher deletes another file. Saving the current setting again changes nothing. `dry_run` and `delete` need watcher 1.6.0 or later: they get 409 while the instrument's active watcher is older or hasn't reported its version. `off` is always accepted, and so is any mode while the instrument has no active watcher.",
   tags: ["Instruments"],
   security: bearerSecurity,
   request: {

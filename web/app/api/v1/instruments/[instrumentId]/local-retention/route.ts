@@ -5,7 +5,7 @@ import {
   requireAdminForSession,
   requireExplicitTokenScope,
 } from "@/lib/api/auth";
-import { apiError, NOT_FOUND } from "@/lib/api/errors";
+import { apiErrorFromResult } from "@/lib/api/errors";
 import { saveRetentionPolicy } from "@/lib/api/local-deletion/policy";
 import { putLocalRetentionBody, readJsonBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
@@ -44,21 +44,22 @@ export const PUT = withApiRoute(
       return body;
     }
 
-    const saved = await saveRetentionPolicy({
+    const result = await saveRetentionPolicy({
       actor: actorRefFromAuth(authResult),
       days: body.days ?? null,
       instrumentId,
       mode: body.mode,
     });
-    if (!saved) {
-      return apiError(404, NOT_FOUND, `Instrument '${instrumentId}' not found`);
+    if (!result.ok) {
+      return apiErrorFromResult(result);
     }
 
+    const { policy } = result;
     return Response.json({
-      mode: saved.mode,
-      days: saved.days,
-      policy_version: saved.version,
-      updated_at: saved.updatedAt,
+      mode: policy.mode,
+      days: policy.days,
+      policy_version: policy.version,
+      updated_at: policy.updatedAt,
     });
   }
 );

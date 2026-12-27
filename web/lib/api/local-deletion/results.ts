@@ -12,14 +12,15 @@ import {
   type LocalFileOutcome,
 } from "@/lib/api/local-deletion/outcome-events";
 import {
-  type RetentionPolicy,
   readRetentionPolicy,
+  type SavedRetentionPolicy,
 } from "@/lib/api/local-deletion/policy";
 import {
   isGoneFromPc,
+  isKeptFileDue,
   isLocalStateTransitionAllowed,
   type KEPT_REASONS_BY_EVENT,
-  keptRetryAfter,
+  keptUntil,
 } from "@/lib/api/local-deletion/transitions";
 import { db } from "@/lib/db";
 import { files, instrumentRuns } from "@/lib/db/schema";
@@ -78,7 +79,7 @@ const DROP: ResultDecision = { action: "drop" };
 function decideDryRunResult(
   file: ResultFile,
   result: LocalDeletionResult,
-  policy: RetentionPolicy
+  policy: SavedRetentionPolicy
 ): ResultDecision {
   if (result.outcome === "deleted") {
     // Nothing may be deleted in a dry run.
@@ -127,7 +128,7 @@ function gone(state: "deleted" | "not_found", now: Date): ResultDecision {
 export function decideResult(
   file: ResultFile,
   result: LocalDeletionResult,
-  policy: RetentionPolicy,
+  policy: SavedRetentionPolicy,
   now: Date
 ): ResultDecision {
   // Only a file in S3 is ever listed. The one real deletion of any other file is
@@ -171,24 +172,29 @@ export function decideResult(
       if (!isLocalStateTransitionAllowed(from, "watcher_kept", "kept")) {
         return DROP;
       }
-      const localRetryAfter = keptRetryAfter(result.reason, now);
+      // The version the watcher tried the file under, so a late result leaves
+      // it the try that the current version gives. There is no later version.
+      const keptUnder = Math.min(result.policyVersion, policy.version);
+      const until = keptUntil(result.reason, keptUnder, now);
       if (file.localKeptReason !== result.reason) {
         return {
           action: "apply",
           change: {
             localState: "kept",
             localKeptReason: result.reason,
-            localRetryAfter,
             localStateAt: now,
+            ...until,
           },
           count: result.reason,
         };
       }
-      // Still kept for the same reason. After a retry, put it off again.
-      const wasRetried =
-        file.localRetryAfter !== null && file.localRetryAfter <= now;
-      return wasRetried
-        ? { action: "apply", change: { localRetryAfter }, count: null }
+      // Still kept for the same reason. After another try, put it off again.
+      // Anything else is a repeat of an earlier report.
+      const wasTriedAgain =
+        result.policyVersion === policy.version &&
+        isKeptFileDue(file, policy, now);
+      return wasTriedAgain
+        ? { action: "apply", change: until, count: null }
         : DROP;
     }
     default:

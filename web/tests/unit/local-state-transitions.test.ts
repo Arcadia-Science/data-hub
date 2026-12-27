@@ -3,9 +3,11 @@ import {
   assertLocalStateTransition,
   GONE_LOCAL_STATES,
   isGoneFromPc,
+  isKeptFileDue,
   isLocalStateTransitionAllowed,
   KEPT_REASONS_BY_EVENT,
-  keptRetryAfter,
+  type KeptOutcome,
+  keptUntil,
   LOCAL_STATE_EVENTS,
   LOCAL_STATE_TRANSITIONS,
   LOCAL_STATES,
@@ -121,14 +123,58 @@ describe("local state transitions", () => {
     );
   });
 
-  it("tries a locked or unconfirmed file again a day later, and no other", () => {
+  it("tries a locked or unconfirmed file again a day later, and any other under a new version", () => {
     const now = new Date("2026-10-01T00:00:00Z");
-    const retried = fileLocalKeptReasonEnum.enumValues.filter(
-      (reason) => keptRetryAfter(reason, now) !== null
+    const outcomes: KeptOutcome[] = [
+      ...fileLocalKeptReasonEnum.enumValues,
+      "s3_no_checksum",
+    ];
+    expect(
+      outcomes.filter(
+        (outcome) => keptUntil(outcome, 7, now).localRetryAfter !== null
+      )
+    ).toEqual(["locked", "s3_unverified"]);
+    expect(keptUntil("locked", 7, now)).toEqual({
+      localCheckedVersion: null,
+      localRetryAfter: new Date("2026-10-02T00:00:00Z"),
+    });
+    expect(keptUntil("read_only", 7, now)).toEqual({
+      localCheckedVersion: 7,
+      localRetryAfter: null,
+    });
+  });
+
+  // The setting got version 7 at noon on the 10th, and it is the 12th.
+  it.each([
+    ["kept under this version", 7, null, false],
+    ["kept under an earlier version", 6, null, true],
+    ["whose retry time has passed", null, "2026-10-11T18:00:00Z", true],
+    ["tried since the change", null, "2026-10-12T18:00:00Z", false],
+    ["last tried before the change", null, "2026-10-11T06:00:00Z", true],
+  ])("gives a file %s another try: %s, %s", (_, version, retryAfter, isDue) => {
+    const file = {
+      localCheckedVersion: version,
+      localRetryAfter: retryAfter === null ? null : new Date(retryAfter),
+    };
+    const policy = { updatedAt: new Date("2026-10-10T12:00:00Z"), version: 7 };
+    const now = new Date("2026-10-12T00:00:00Z");
+    expect(isKeptFileDue(file, policy, now)).toBe(isDue);
+  });
+
+  it("doesn't wait out the day of a file tried before the setting changed", () => {
+    const now = new Date("2026-10-10T13:00:00Z");
+    const triedAt = (time: string) => ({
+      localCheckedVersion: null,
+      localRetryAfter: keptUntil("locked", 6, new Date(time)).localRetryAfter,
+    });
+    const changed = { updatedAt: new Date("2026-10-10T12:00:00Z"), version: 7 };
+    const before = triedAt("2026-10-10T11:59:00Z");
+    expect(isKeptFileDue(before, changed, now)).toBe(true);
+    expect(isKeptFileDue(before, { ...changed, updatedAt: null }, now)).toBe(
+      false
     );
-    expect(retried).toEqual(["locked", "s3_unverified"]);
-    expect(keptRetryAfter("locked", now)).toEqual(
-      new Date("2026-10-02T00:00:00Z")
+    expect(isKeptFileDue(triedAt("2026-10-10T12:01:00Z"), changed, now)).toBe(
+      false
     );
   });
 

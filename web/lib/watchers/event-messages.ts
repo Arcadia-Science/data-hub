@@ -82,7 +82,7 @@ export const EVENT_TYPE_OPTIONS = [
   { value: "uploads_failed", label: "Couldn't upload" },
   { value: "local_files_deleted", label: "Deleted from PC" },
   { value: "local_files_kept", label: "Not deleted from PC" },
-  { value: "local_retention_changed", label: "Retention changed" },
+  { value: "local_retention_changed", label: "Delete from PC setting changed" },
 ] as const;
 
 /** The label for an event type, written from its name when it isn't listed. */
@@ -635,17 +635,28 @@ function notDeletedReasons(
   );
 }
 
-/** Files that were due and weren't deleted from the PC, with the reasons. */
+/**
+ * Files that were due and weren't deleted from the PC, with the reasons. Files
+ * that weren't there get a sentence of their own when they are all of them:
+ * "didn't delete" would sound as if they still were.
+ */
 function describeLocalKept(details: Details): Described {
-  const reasons = summarizeNotDeleted(notDeletedReasons(details));
-  const why = reasons ? `: ${reasons}` : "";
+  const reasons = notDeletedReasons(details);
+  const files = sentenceStart(countedFiles(details));
+  const count = whole(details, "file_count");
+  const notFound =
+    count !== null && reasons.not_found === count
+      ? ` ${count === 1 ? "wasn't" : "weren't"} found on the instrument PC`
+      : null;
+  const summary = summarizeNotDeleted(reasons);
+  const why = summary ? `: ${summary}` : "";
   if (details.dry_run === true) {
     return {
       label: "Dry run",
       tone: "neutral",
       message: [
         t(
-          `${sentenceStart(countedFiles(details))}${inRuns(details)} wouldn't be deleted from the instrument PC${why}`
+          `${files}${inRuns(details)}${notFound ?? ` wouldn't be deleted from the instrument PC${why}`}`
         ),
       ],
       facts: [RUNNING_TOTAL],
@@ -654,11 +665,13 @@ function describeLocalKept(details: Details): Described {
   return {
     label: "Not deleted from PC",
     tone: "warning",
-    message: [
-      t(`Didn't delete ${countedFiles(details)}`),
-      ...ofRun(details),
-      t(` from the instrument PC${why}`),
-    ],
+    message: notFound
+      ? [t(files), ...ofRun(details), t(notFound)]
+      : [
+          t(`Didn't delete ${countedFiles(details)}`),
+          ...ofRun(details),
+          t(` from the instrument PC${why}`),
+        ],
     facts: [RUNNING_TOTAL],
   };
 }
@@ -721,7 +734,7 @@ function describeRetentionChanged(
   event: EventInput,
   details: Details
 ): Described {
-  const label = "Retention changed";
+  const label = "Delete from PC setting changed";
   const from = retentionText(details.from);
   const to = retentionText(details.to);
   if (!(from && to)) {
@@ -734,7 +747,7 @@ function describeRetentionChanged(
       tone: "warning",
       message: [
         t(
-          `Deleting files from the instrument PC went from ${from} to ${to} because a new watcher registered. An admin can switch it back.`
+          `The setting went from ${from} to ${to} because a new watcher registered. An admin can switch it back.`
         ),
       ],
       facts: who ? [{ kind: "value", label: "Registered by", value: who }] : [],
@@ -744,9 +757,7 @@ function describeRetentionChanged(
     label,
     tone: "info",
     message: [
-      t(
-        `${who ?? "Someone"} changed deleting files from the instrument PC from ${from} to ${to}`
-      ),
+      t(`${who ?? "Someone"} changed the setting from ${from} to ${to}`),
     ],
   };
 }
@@ -1029,7 +1040,7 @@ const ERROR_KINDS: Record<string, ErrorHandler> = {
       label: "Upload not confirmed",
       tone: "error",
       message: [
-        t(`S3 couldn't confirm the uploaded ${isOne ? "copy" : "copies"} of `),
+        t(`Data Hub couldn't confirm its own ${isOne ? "copy" : "copies"} of `),
         ...filesInError(details),
         t(`, so ${isOne ? "it stays" : "they stay"} on the instrument PC`),
       ],

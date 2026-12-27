@@ -140,6 +140,7 @@ describe("the list", () => {
       localStateAt: at,
     });
     await seedFile(run, "changed.nd2", {
+      localCheckedVersion: 7,
       localKeptReason: "changed",
       localState: "kept",
       localStateAt: at,

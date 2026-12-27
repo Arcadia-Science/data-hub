@@ -18,7 +18,11 @@ import {
   sql,
 } from "drizzle-orm";
 import { type AnyPgColumn, alias } from "drizzle-orm/pg-core";
-import { GONE_LOCAL_STATES } from "@/lib/api/local-deletion/transitions";
+import type { SavedRetentionPolicy } from "@/lib/api/local-deletion/policy";
+import {
+  GONE_LOCAL_STATES,
+  retryCutoff,
+} from "@/lib/api/local-deletion/transitions";
 import { db } from "@/lib/db";
 import { files, instrumentRuns } from "@/lib/db/schema";
 import {
@@ -52,17 +56,31 @@ export const uploadedByWatcherSql = and(
   inArray(files.status, [...IN_S3_FILE_STATUSES])
 );
 
-/** A file nobody has dealt with yet, or one kept whose time to retry has come. */
-export function mayBeTriedSql(now: Date): SQL | undefined {
+/**
+ * A file nobody has dealt with yet, or a kept one that gets another try: its
+ * retry time has passed, or it was kept under an earlier version of the policy.
+ * `isKeptFileDue` in `transitions.ts` is the same rule for one kept file.
+ */
+export function mayBeTriedSql(
+  policy: Pick<SavedRetentionPolicy, "updatedAt" | "version">,
+  now: Date
+): SQL | undefined {
   return or(
     isNull(files.localState),
-    and(eq(files.localState, "kept"), lte(files.localRetryAfter, now))
+    and(
+      eq(files.localState, "kept"),
+      or(
+        lte(files.localRetryAfter, retryCutoff(policy, now)),
+        and(isNull(files.localRetryAfter), uncheckedSql(policy.version))
+      )
+    )
   );
 }
 
 /**
- * A file that no dry run has checked under this version of the policy. The
- * expression is the one in `idx_files_local_copies`.
+ * A file that wasn't checked in a dry run under this version of the policy, nor
+ * kept under it without a retry time. The expression is the one in
+ * `idx_files_local_copies`.
  */
 export function uncheckedSql(policyVersion: number): SQL {
   return sql`coalesce(${files.localCheckedVersion}, 0) < ${policyVersion}`;

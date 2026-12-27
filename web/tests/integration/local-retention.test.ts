@@ -22,6 +22,7 @@ import {
   seedRun,
   seedWaitingFile,
   setPolicy,
+  setWatcherVersion,
   type TestInstrument,
 } from "./local-deletion-fixtures";
 
@@ -210,7 +211,69 @@ describe("a change of the setting", () => {
     expect(await save(id, { mode: "dry_run", days: 5 })).toMatchObject({
       policy_version: 1,
     });
+    // Registering lowers this, whatever version the watcher turns out to be.
+    expect(await save(id, { mode: "delete", days: 5 })).toMatchObject({
+      policy_version: 2,
+    });
+    await registerWatcher(watcherToken, id);
+    expect(await readInstrument(id)).toMatchObject({
+      localRetentionMode: "dry_run",
+      localRetentionVersion: 3,
+    });
   });
+
+  // Delete would otherwise start the moment such a watcher updates.
+  it.each([
+    [
+      "1.5.0",
+      "Dry run and Delete need watcher 1.6.0 or later. This instrument's watcher is on 1.5.0.",
+    ],
+    [
+      null,
+      "Dry run and Delete need watcher 1.6.0 or later. This instrument's watcher hasn't reported its version yet.",
+    ],
+  ])("can only be to Off with a watcher on %s", async (version, message) => {
+    const instrument = await seedInstrument(watcherToken, OFF);
+    await setWatcherVersion(instrument.watcherId, version);
+
+    for (const mode of ["dry_run", "delete"]) {
+      const res = await put(instrument.id, { mode, days: 5 });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toEqual({
+        code: "CONFLICT",
+        message,
+        details: {
+          reason: "watcher_update_required",
+          min_version: "1.6.0",
+          watcher_version: version,
+        },
+      });
+    }
+    expect(await readInstrument(instrument.id)).toMatchObject({
+      localRetentionMode: "off",
+      localRetentionVersion: 0,
+    });
+    expect(await changes(instrument)).toEqual([]);
+
+    await setPolicy(instrument.id, { mode: "delete", days: 5, version: 3 });
+    expect(await save(instrument.id, { mode: "off" })).toMatchObject({
+      mode: "off",
+      policy_version: 4,
+    });
+  });
+
+  it.each(["1.6.0", "1.7.2"])(
+    "can be to any mode with a watcher on %s",
+    async (version) => {
+      const instrument = await seedInstrument(watcherToken, OFF);
+      await setWatcherVersion(instrument.watcherId, version);
+      for (const mode of ["dry_run", "delete", "off"]) {
+        expect(await save(instrument.id, { mode, days: 5 })).toMatchObject({
+          mode,
+        });
+      }
+    }
+  );
 
   it.each([
     { mode: "delete" },
@@ -376,7 +439,10 @@ describe("the preview", () => {
   }
 
   it("counts what Delete would do right away", async () => {
-    const instrument = await seedInstrument(watcherToken, OFF);
+    const instrument = await seedInstrument(watcherToken, {
+      ...OFF,
+      version: 7,
+    });
     const heartbeat = await api(
       `/api/v1/watchers/${instrument.watcherId}/heartbeat`,
       {
@@ -393,6 +459,21 @@ describe("the preview", () => {
       deletedAt: new Date(),
       sizeBytes: 30,
     });
+    // A change of the setting gives kept files another try.
+    await seedFile(run, "changed.nd2", {
+      localCheckedVersion: 7,
+      localKeptReason: "changed",
+      localState: "kept",
+      localStateAt: daysAgo(1),
+      sizeBytes: 4000,
+    });
+    await seedFile(run, "locked.nd2", {
+      localKeptReason: "locked",
+      localRetryAfter: daysAgo(-0.5),
+      localState: "kept",
+      localStateAt: daysAgo(0.5),
+      sizeBytes: 50_000,
+    });
     await seedWaitingFile(run, "waiting.nd2");
     await seedFile(run, "unknown.nd2", { localFolder: null });
     await seedFile(run, "moved.nd2", { localFolder: "e:\\earlier" });
@@ -401,11 +482,6 @@ describe("the preview", () => {
     await seedFile(run, "plot.png", { category: "processed" });
     await seedFile(run, "gone.nd2", {
       localState: "deleted",
-      localStateAt: daysAgo(1),
-    });
-    await seedFile(run, "kept.nd2", {
-      localKeptReason: "changed",
-      localState: "kept",
       localStateAt: daysAgo(1),
     });
     const second = await seedRun(instrument, { quietDays: 20 });
@@ -419,16 +495,16 @@ describe("the preview", () => {
       days: 30,
       watch_directory: FOLDER,
       runs_due: 1,
-      files_due: 3,
-      bytes_due: 1230,
+      files_due: 5,
+      bytes_due: 55_230,
       files_not_uploaded: 1,
       files_folder_unknown: 1,
       files_folder_changed: 2,
     });
     expect(await preview(instrument.id, 10)).toMatchObject({
       runs_due: 2,
-      files_due: 4,
-      bytes_due: 1236,
+      files_due: 6,
+      bytes_due: 55_236,
     });
     expect(await preview(instrument.id, 50)).toMatchObject({
       runs_due: 0,

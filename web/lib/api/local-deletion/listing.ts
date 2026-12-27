@@ -13,7 +13,7 @@ import {
   uploadedByWatcherSql,
   waitingUploadAtPathSql,
 } from "@/lib/api/local-deletion/conditions";
-import type { RetentionPolicy } from "@/lib/api/local-deletion/policy";
+import type { SavedRetentionPolicy } from "@/lib/api/local-deletion/policy";
 import { db } from "@/lib/db";
 import { files, instrumentRuns, instruments } from "@/lib/db/schema";
 
@@ -33,7 +33,8 @@ export interface ListedFile {
  * The files to check now, from the oldest runs first. `folder` is the watch
  * folder the watcher runs, as `localFolderFrom` returns it. A file is listed
  * when it was uploaded from that folder, its run has been quiet for the
- * policy's number of days, and nothing has settled what happens to it yet.
+ * policy's number of days, and nothing has settled what happens to it yet. A
+ * kept file is settled until its retry time or the next version of the policy.
  *
  * Two kinds of files are left out because they would be listed again at every
  * request, and the watcher would hash them each time:
@@ -47,7 +48,7 @@ export async function listFilesToCheck(opts: {
   folder: string;
   instrumentId: string;
   now: Date;
-  policy: RetentionPolicy;
+  policy: SavedRetentionPolicy;
 }): Promise<ListedFile[]> {
   const { folder, instrumentId, now, policy } = opts;
   if (policy.mode === "off" || policy.days === null) {
@@ -57,7 +58,7 @@ export async function listFilesToCheck(opts: {
   const isCandidate = and(
     uploadedByWatcherSql,
     eq(files.localFolder, folder),
-    mayBeTriedSql(now),
+    mayBeTriedSql(policy, now),
     uncheckedSql(policy.version),
     not(waitingUploadAtPathSql(instrumentId))
   );

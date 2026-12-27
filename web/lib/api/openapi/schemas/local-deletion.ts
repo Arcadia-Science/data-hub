@@ -95,7 +95,7 @@ const localDeletionResult = z.discriminatedUnion("outcome", [
     outcome: z.literal("kept"),
     reason: z.enum(KEPT_REASONS_BY_EVENT.watcher_kept).openapi({
       description:
-        "Why the file was left alone. `locked`: another program had it open, and it is listed again after a day. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link.",
+        "Why the file was left alone. `locked`: another program had it open, and it is listed again after a day. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link. Files kept for the last two are listed again after the retention setting changes.",
     }),
   }),
 ]);
@@ -152,7 +152,10 @@ export const localRetentionPreview = z
         "The folder the instrument's watcher last reported. Null when it has no active watcher, or one that hasn't said. Nothing is due then.",
     }),
     runs_due: z.number().int(),
-    files_due: z.number().int(),
+    files_due: z.number().int().openapi({
+      description:
+        "Files that would be checked right away, and deleted if S3 has the same bytes. Files that were kept before count too, because each change of the setting gives them another try.",
+    }),
     bytes_due: z.number().int(),
     files_not_uploaded: z.number().int().openapi({
       description:

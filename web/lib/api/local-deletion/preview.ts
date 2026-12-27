@@ -50,7 +50,10 @@ export async function previewRetention(
   now: Date = new Date()
 ): Promise<RetentionPreview | null> {
   const [instrument] = await db
-    .select({ watchDirectory: watchers.runningWatchDirectory })
+    .select({
+      version: instruments.localRetentionVersion,
+      watchDirectory: watchers.runningWatchDirectory,
+    })
     .from(instruments)
     .leftJoin(
       watchers,
@@ -64,8 +67,10 @@ export async function previewRetention(
 
   // Each file counts once, so the conditions are the branches of one `case`.
   // Files that match none are left alone for another reason: gone from the PC,
-  // kept, or at the path of a file that is waiting to upload.
-  const mayBeTried = and(uploadedByWatcherSql, mayBeTriedSql(now));
+  // or at the path of a file that is waiting to upload. Kept files are due,
+  // because saving the setting starts a new version, and each gets another try.
+  const saved = { updatedAt: now, version: instrument.version + 1 };
+  const mayBeTried = and(uploadedByWatcherSql, mayBeTriedSql(saved, now));
   const group = sql<PreviewGroup | null>`case
     when ${and(inArray(files.status, [...PRE_UPLOAD_FILE_STATUSES]), onPcSql)} then 'not_uploaded'
     when not coalesce(${mayBeTried}, false) then null

@@ -250,8 +250,10 @@ describe("kept", () => {
       expect(after.localRetryAfter?.getTime()).toBeGreaterThan(
         daysAgo(-0.99).getTime()
       );
+      expect(after.localCheckedVersion).toBeNull();
     } else {
       expect(after.localRetryAfter).toBeNull();
+      expect(after.localCheckedVersion).toBe(7);
     }
     expect(await listedIds(instrument)).toEqual([]);
   });
@@ -267,6 +269,75 @@ describe("kept", () => {
 
     expect(await listedIds(instrument)).toEqual([]);
     expect(await countedFiles(instrument.watcherId)).toMatchObject({ kept: 1 });
+  });
+
+  it.each(["locked", "read_only", "unsafe_path"])(
+    "gives a file that is %s one more try under a new version, uncounted",
+    async (reason) => {
+      const instrument = await seedInstrument(token);
+      const file = await seedFile(await seedRun(instrument), "a.nd2");
+      await reportResults(instrument, [result(file.id, "kept", { reason })]);
+      const kept = await readFile(file.id);
+      const counted = await outcomeEvents(instrument);
+
+      await setPolicy(instrument.id, { updatedAt: new Date(), version: 8 });
+      expect(await listedIds(instrument)).toEqual([file.id]);
+
+      const again = result(file.id, "kept", { policy_version: 8, reason });
+      await reportResults(instrument, [again]);
+      const keptAgain = await readFile(file.id);
+      expect(keptAgain).toMatchObject({
+        localKeptReason: reason,
+        localState: "kept",
+        localStateAt: kept.localStateAt,
+      });
+      expect(await listedIds(instrument)).toEqual([]);
+      expect(await outcomeEvents(instrument)).toEqual(counted);
+
+      // A repeat changes nothing.
+      await reportResults(instrument, [again]);
+      expect(await readFile(file.id)).toEqual(keptAgain);
+    }
+  );
+
+  it("leaves a file its try under the new version when a result comes late", async () => {
+    const instrument = await seedInstrument(token);
+    const run = await seedRun(instrument);
+    const reported = await seedFile(run, "a.nd2");
+    const locked = await seedFile(run, "b.nd2");
+    const late = await seedFile(run, "c.nd2");
+    const readOnly = (file: FileRecord) =>
+      result(file.id, "kept", { reason: "read_only" });
+    const reports = [readOnly(reported), result(locked.id, "kept")];
+    await reportResults(instrument, reports);
+    await setPolicy(instrument.id, { updatedAt: new Date(), version: 8 });
+
+    // All were kept under version 7, and two are reported a second time.
+    await reportResults(instrument, [...reports, readOnly(late)]);
+
+    expect(await readFile(late.id)).toMatchObject({
+      localCheckedVersion: 7,
+      localKeptReason: "read_only",
+    });
+    expect((await listedIds(instrument)).sort()).toEqual(
+      [reported.id, locked.id, late.id].sort()
+    );
+    expect(await countedFiles(instrument.watcherId)).toMatchObject({ kept: 3 });
+  });
+
+  it("is stored under no later version than the current one", async () => {
+    const instrument = await seedInstrument(token);
+    const file = await seedFile(await seedRun(instrument), "a.nd2");
+
+    await reportResults(instrument, [
+      result(file.id, "kept", {
+        // More than the column can hold.
+        policy_version: 3_000_000_000,
+        reason: "read_only",
+      }),
+    ]);
+
+    expect((await readFile(file.id)).localCheckedVersion).toBe(7);
   });
 
   it("is dropped for a file that isn't uploaded", async () => {
@@ -468,6 +539,52 @@ describe("a dry run", () => {
 
     expect(await readFile(file.id)).toEqual(file);
     expect(await outcomeEvents(instrument)).toEqual([]);
+  });
+
+  it("checks each kept file once, and leaves it as it was kept", async () => {
+    const instrument = await seedInstrument(token);
+    const run = await seedRun(instrument);
+    const kept = { localState: "kept", localStateAt: daysAgo(2) } as const;
+    const seeded = [
+      await seedFile(run, "read-only.nd2", {
+        ...kept,
+        localCheckedVersion: 7,
+        localKeptReason: "read_only",
+      }),
+      await seedFile(run, "retry-passed.nd2", {
+        ...kept,
+        localKeptReason: "locked",
+        localRetryAfter: daysAgo(1),
+      }),
+      await seedFile(run, "retry-later.nd2", {
+        ...kept,
+        localKeptReason: "locked",
+        localRetryAfter: daysAgo(-0.5),
+      }),
+    ];
+    await setPolicy(instrument.id, {
+      mode: "dry_run",
+      updatedAt: new Date(),
+      version: 8,
+    });
+    expect(await listedIds(instrument)).toEqual(seeded.map((file) => file.id));
+
+    await reportResults(
+      instrument,
+      seeded.map((file) =>
+        result(file.id, "kept", { ...dryRun, policy_version: 8 })
+      )
+    );
+
+    for (const before of seeded) {
+      expect(await readFile(before.id)).toEqual({
+        ...before,
+        localCheckedVersion: 8,
+      });
+    }
+    expect(await countedFiles(instrument.watcherId)).toMatchObject({ kept: 3 });
+    // Also not the one whose retry time has passed, which no dry run can move.
+    expect(await listedIds(instrument)).toEqual([]);
   });
 
   it("can't have deleted anything", async () => {

@@ -162,6 +162,7 @@ describe("a file that isn't the same as its object in S3", () => {
 
     const after = await readFile(file.id);
     expect(after).toMatchObject({
+      localCheckedVersion: 7,
       localConfirmedAt: null,
       localKeptReason: "changed",
       localRetryAfter: null,
@@ -180,8 +181,45 @@ describe("a file that isn't the same as its object in S3", () => {
         reasons: { changed: 1 },
       },
     });
-    // It isn't tried again.
+    // It isn't tried again under this version.
     expect((await requestList(instrument)).files).toEqual([]);
+  });
+
+  it("gets one more try under each new version, and is counted once", async () => {
+    const { file, instrument, local } = await seedConfirmable();
+    const changed = { ...local, crc64nvme: "AAAAAAAAAAA=" };
+    const listed = async () =>
+      (await requestList(instrument)).files.map((item) => item.file_id);
+    await requestConfirm(instrument, file.id, confirmBody(changed));
+    const kept = await readFile(file.id);
+    const counted = await outcomeEvents(instrument);
+
+    await setPolicy(instrument.id, { updatedAt: new Date(), version: 8 });
+    expect(await listed()).toEqual([file.id]);
+    expect(
+      await requestConfirm(
+        instrument,
+        file.id,
+        confirmBody(changed, { policy_version: 8 })
+      )
+    ).toEqual({ go: false, dry_run: false, reason: "changed" });
+    expect(await readFile(file.id)).toEqual({
+      ...kept,
+      localCheckedVersion: 8,
+    });
+    expect(await outcomeEvents(instrument)).toEqual(counted);
+    expect(await listed()).toEqual([]);
+
+    // Someone put the uploaded file back.
+    await setPolicy(instrument.id, { updatedAt: new Date(), version: 9 });
+    expect(await listed()).toEqual([file.id]);
+    expect(
+      await requestConfirm(
+        instrument,
+        file.id,
+        confirmBody(local, { policy_version: 9 })
+      )
+    ).toEqual(GO);
   });
 
   it("is kept when S3 has no object, and is tried again a day later", async () => {
@@ -314,13 +352,9 @@ describe("what S3 answers", () => {
           new NotFound({ $metadata: {}, message: "from the test" })
         ),
     ],
-    [
-      "has no checksum for it",
-      (local: Fingerprint) => answerWith({ ContentLength: local.size_bytes }),
-    ],
-  ])("keeps the file when S3 %s", async (_, answer) => {
+  ])("keeps the file for a day when S3 %s", async (_, answer) => {
     const seeded = await seedConfirmable();
-    answer(seeded.local);
+    answer();
 
     expect(await confirm(seeded)).toEqual({
       dryRun: false,
@@ -328,10 +362,66 @@ describe("what S3 answers", () => {
       reason: "s3_unverified",
     });
     expect(await readFile(seeded.file.id)).toMatchObject({
+      localCheckedVersion: null,
       localConfirmedAt: null,
       localKeptReason: "s3_unverified",
+      localRetryAfter: expect.any(Date),
       localState: "kept",
     });
+    expect((await outcomeEvents(seeded.instrument))[0].details).toMatchObject({
+      reasons: { s3_unverified: 1 },
+    });
+  });
+
+  // Reading the file every day would never settle this.
+  it("keeps the file until the setting changes when S3 has no checksum for it", async () => {
+    const seeded = await seedConfirmable();
+    const { file, instrument } = seeded;
+    answerWith({ ContentLength: seeded.local.size_bytes });
+
+    expect(await confirm(seeded)).toEqual({
+      dryRun: false,
+      go: false,
+      reason: "s3_unverified",
+    });
+
+    const kept = await readFile(file.id);
+    expect(kept).toMatchObject({
+      localCheckedVersion: 7,
+      localConfirmedAt: null,
+      localKeptReason: "s3_unverified",
+      localRetryAfter: null,
+      localState: "kept",
+    });
+    const [event] = await outcomeEvents(instrument);
+    expect(event.details).toMatchObject({ reasons: { s3_no_checksum: 1 } });
+    expect(event.message).toContain(
+      "without a checksum in Data Hub to compare with"
+    );
+    expect(await readEvents(instrument.watcherId, "error")).toHaveLength(1);
+    expect((await requestList(instrument)).files).toEqual([]);
+
+    await setPolicy(instrument.id, { updatedAt: new Date(), version: 8 });
+    expect((await requestList(instrument)).files).toHaveLength(1);
+  });
+
+  it("tells an object without a checksum apart in a dry run", async () => {
+    const noChecksum = await seedConfirmable();
+    answerWith({ ContentLength: noChecksum.local.size_bytes });
+
+    expect(await confirm(noChecksum, true)).toEqual({
+      dryRun: true,
+      go: false,
+      reason: "s3_unverified",
+    });
+
+    expect(localColumns(await readFile(noChecksum.file.id))).toEqual({
+      ...localColumns(noChecksum.file),
+      localCheckedVersion: 7,
+    });
+    expect(
+      (await outcomeEvents(noChecksum.instrument)).map((event) => event.details)
+    ).toMatchObject([{ dry_run: true, reasons: { s3_no_checksum: 1 } }]);
   });
 
   it.each([
@@ -567,8 +657,9 @@ describe("a file that is no longer due", () => {
     ["was dealt with", { localState: "deleted", localStateAt: daysAgo(1) }],
     ["wasn't there", { localState: "not_found", localStateAt: daysAgo(1) }],
     [
-      "is kept for good",
+      "is kept until the setting changes",
       {
+        localCheckedVersion: 7,
         localKeptReason: "changed",
         localState: "kept",
         localStateAt: daysAgo(1),
@@ -819,6 +910,7 @@ describe("the list and the confirm", () => {
       }),
       await seedFile(quiet, "changed.nd2", {
         ...kept,
+        localCheckedVersion: 7,
         localKeptReason: "changed",
       }),
       await seedFile(quiet, "later.nd2", {
@@ -874,6 +966,49 @@ describe("the list and the confirm", () => {
       "beside-it.nd2": "policy_changed",
       "other.nd2": "policy_changed",
     });
+  });
+
+  it("agree on kept files, before and after the setting changes", async () => {
+    const instrument = await seedInstrument(token);
+    await setPolicy(instrument.id, { updatedAt: daysAgo(3) });
+    const run = await seedRun(instrument);
+    const kept = { localState: "kept", localStateAt: daysAgo(0.5) } as const;
+    const settled = { ...kept, localCheckedVersion: 7 };
+    // Tried half a day ago.
+    const putOff = { ...kept, localRetryAfter: daysAgo(-0.5) };
+    const seeded = [
+      await seedFile(run, "a", { ...settled, localKeptReason: "changed" }),
+      await seedFile(run, "b", { ...settled, localKeptReason: "read_only" }),
+      await seedFile(run, "c", { ...settled, localKeptReason: "unsafe_path" }),
+      await seedFile(run, "d", {
+        ...settled,
+        localKeptReason: "s3_unverified",
+      }),
+      await seedFile(run, "e", { ...putOff, localKeptReason: "locked" }),
+      await seedFile(run, "f", { ...putOff, localKeptReason: "s3_unverified" }),
+    ];
+    const ids = seeded.map((file) => file.id);
+    const local = await fingerprint("bytes");
+    // What the list has, and why the confirm refuses each file. None of them has
+    // an object, so `s3_unverified` means that everything before S3 passed.
+    const ask = async (version: number) => {
+      const { files: listed } = await requestList(instrument);
+      const reasons = new Set<string | null>();
+      for (const id of ids) {
+        const body = confirmBody(local, { policy_version: version });
+        reasons.add((await requestConfirm(instrument, id, body)).reason);
+      }
+      return { listed: listed.map((file) => file.file_id), reasons };
+    };
+    const none = { listed: [], reasons: new Set(["policy_changed"]) };
+
+    expect(await ask(7)).toEqual(none);
+    await setPolicy(instrument.id, { updatedAt: new Date(), version: 8 });
+    expect(await ask(8)).toEqual({
+      listed: ids,
+      reasons: new Set(["s3_unverified"]),
+    });
+    expect(await ask(8)).toEqual(none);
   });
 
   it("don't let files that wait for an upload hold up the others", async () => {

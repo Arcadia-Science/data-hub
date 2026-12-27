@@ -808,6 +808,38 @@ describe("describeEvent: local retention", () => {
     );
   });
 
+  it("files Data Hub couldn't compare with its own copy, without naming S3", () => {
+    const event = describe_("local_files_kept", "", {
+      ...inRun,
+      file_count: 5,
+      reasons: { s3_no_checksum: 2, s3_unverified: 3 },
+    });
+    expect(event.text).toBe(
+      "Didn't delete 5 files of run run-0001 from the instrument PC: 3 Data Hub couldn't confirm its own copy, 2 without a checksum in Data Hub to compare with"
+    );
+  });
+
+  it("files that weren't on the PC, when that is all of them", () => {
+    const missing = (count: number, details: object) =>
+      describe_("local_files_kept", "", {
+        ...details,
+        file_count: count,
+        reasons: { not_found: count },
+      });
+    const inOneRun = missing(5, { ...inRun, size_bytes: 2_097_152 });
+    expect(inOneRun.label).toBe("Not deleted from PC");
+    expect(inOneRun.text).toBe(
+      "5 files (2.0 MB) of run run-0001 weren't found on the instrument PC"
+    );
+    expect(inOneRun.message).toContainEqual({ kind: "run", runId: "run-0001" });
+    expect(missing(1, inRun).text).toBe(
+      "1 file of run run-0001 wasn't found on the instrument PC"
+    );
+    expect(missing(5, { ...inDryRun, run_count: 2 }).text).toBe(
+      "5 files in 2 runs weren't found on the instrument PC"
+    );
+  });
+
   it("files that wouldn't be deleted, the most common reason first", () => {
     const event = describe_("local_files_kept", "", {
       ...inDryRun,
@@ -829,9 +861,9 @@ describe("describeEvent: local retention", () => {
       to: { mode: "delete", days: 1 },
       changed_by: { type: "user", id: "user-1", name: "Ada Admin" },
     });
-    expect(event.label).toBe("Retention changed");
+    expect(event.label).toBe("Delete from PC setting changed");
     expect(event.text).toBe(
-      "Ada Admin changed deleting files from the instrument PC from Dry run after 30 days to Delete after 1 day"
+      "Ada Admin changed the setting from Dry run after 30 days to Delete after 1 day"
     );
   });
 
@@ -844,7 +876,7 @@ describe("describeEvent: local retention", () => {
     });
     expect(event.tone).toBe("warning");
     expect(event.text).toBe(
-      "Deleting files from the instrument PC went from Delete after 14 days to Dry run after 14 days because a new watcher registered. An admin can switch it back."
+      "The setting went from Delete after 14 days to Dry run after 14 days because a new watcher registered. An admin can switch it back."
     );
     expect(event.facts).toEqual([
       { kind: "value", label: "Registered by", value: "Bench 4 PC" },
@@ -859,7 +891,7 @@ describe("describeEvent: local retention", () => {
     ).toBe("The setting changed");
   });
 
-  it("one file S3 couldn't confirm by its path, and more with a few paths", () => {
+  it("one file Data Hub couldn't confirm by its path, and more with a few paths", () => {
     const one = error("local_file_not_confirmed", {
       run_id: "run-0001",
       file_count: 1,
@@ -867,7 +899,7 @@ describe("describeEvent: local retention", () => {
     });
     expect(one.tone).toBe("error");
     expect(one.text).toBe(
-      "S3 couldn't confirm the uploaded copy of run-0001/a.nd2, so it stays on the instrument PC"
+      "Data Hub couldn't confirm its own copy of run-0001/a.nd2, so it stays on the instrument PC"
     );
     expect(one.message).toContainEqual({
       kind: "file",
@@ -881,7 +913,7 @@ describe("describeEvent: local retention", () => {
       examples: ["run-0001/a.nd2", "run-0001/b.nd2"],
     });
     expect(many.text).toBe(
-      "S3 couldn't confirm the uploaded copies of 1,500 files of run run-0001, so they stay on the instrument PC"
+      "Data Hub couldn't confirm its own copies of 1,500 files of run run-0001, so they stay on the instrument PC"
     );
     expect(many.facts[0]).toEqual({
       kind: "value",

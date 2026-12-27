@@ -1093,7 +1093,8 @@ export const files = pgTable(
       withTimezone: true,
       mode: "date",
     }),
-    // When a `kept` file may be tried again. NULL means it isn't retried.
+    // When a `kept` file may be tried again: a day after the last try. NULL means
+    // that only a new version of the retention setting gives it another try.
     localRetryAfter: timestamp("local_retry_after", {
       withTimezone: true,
       mode: "date",
@@ -1104,8 +1105,9 @@ export const files = pgTable(
       withTimezone: true,
       mode: "date",
     }),
-    // The version of the instrument's retention setting that the file was last
-    // checked against in a dry run.
+    // The version of the instrument's retention setting under which a dry run
+    // last checked the file, or under which it was `kept` with no
+    // `local_retry_after`. The file isn't listed again under that version.
     localCheckedVersion: integer("local_checked_version"),
   },
   (file) => [
@@ -1168,9 +1170,10 @@ export const files = pgTable(
     // The files a watcher may be asked to delete from its PC, for the list it
     // asks for every minute (`listFilesToCheck` in
     // `lib/api/local-deletion/listing.ts`). A file leaves the index once it is
-    // gone from the PC, or is kept for good. The folder and the checked version
-    // are columns of it, so files left in an earlier watch folder, and files a
-    // dry run has been through, are skipped without being read.
+    // gone from the PC. The folder and the checked version are columns of it, so
+    // files left in an earlier watch folder, and files a dry run has been through
+    // or that were kept until the setting changes, are skipped without being
+    // read.
     index("idx_files_local_copies")
       .on(
         file.instrumentRunId,
@@ -1178,7 +1181,7 @@ export const files = pgTable(
         sql`coalesce(${file.localCheckedVersion}, 0)`
       )
       .where(
-        sql`${file.localFolder} is not null and (${file.localState} is null or ${file.localRetryAfter} is not null)`
+        sql`${file.localFolder} is not null and (${file.localState} is null or ${file.localState} = 'kept')`
       ),
     // Files that aren't uploaded yet, by path in lower case. A copy on the PC
     // isn't deleted while another file record for its path still needs it

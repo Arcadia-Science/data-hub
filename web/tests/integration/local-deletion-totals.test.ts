@@ -305,7 +305,7 @@ describe("the errors", () => {
     expect(await readEvents(instrument.watcherId, "error")).toEqual([
       {
         eventType: "error",
-        message: `S3 couldn't confirm the uploaded copies of 5 files of run ${first.runId}, so they stay on the instrument PC`,
+        message: `Data Hub couldn't confirm its own copies of 5 files of run ${first.runId}, so they stay on the instrument PC`,
         details: {
           kind: "local_file_not_confirmed",
           policy_version: 7,
@@ -316,7 +316,7 @@ describe("the errors", () => {
       },
       {
         eventType: "error",
-        message: `S3 couldn't confirm the uploaded copy of ${other.relativePath}, so it stays on the instrument PC`,
+        message: `Data Hub couldn't confirm its own copy of ${other.relativePath}, so it stays on the instrument PC`,
         details: expect.objectContaining({
           run_id: second.runId,
           file_count: 1,

@@ -743,7 +743,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"files\".\"local_folder\" is not null and (\"files\".\"local_state\" is null or \"files\".\"local_retry_after\" is not null)",
+          "where": "\"files\".\"local_folder\" is not null and (\"files\".\"local_state\" is null or \"files\".\"local_state\" = 'kept')",
           "concurrently": false,
           "method": "btree",
           "with": {}

@@ -16,14 +16,16 @@ import {
 import type { NoGoReason } from "@/lib/api/local-deletion/no-go-reasons";
 import { countLocalFiles } from "@/lib/api/local-deletion/outcome-events";
 import {
-  type RetentionPolicy,
   readRetentionPolicy,
+  type SavedRetentionPolicy,
 } from "@/lib/api/local-deletion/policy";
 import type { RetentionMode } from "@/lib/api/local-deletion/policy-transitions";
 import {
   assertLocalStateTransition,
   type KEPT_REASONS_BY_EVENT,
-  keptRetryAfter,
+  type KeptOutcome,
+  keptUntil,
+  type LocalKeptReason,
 } from "@/lib/api/local-deletion/transitions";
 import { type DbExecutor, db } from "@/lib/db";
 import { files, instrumentRuns, watchers } from "@/lib/db/schema";
@@ -69,7 +71,7 @@ async function checkFile(
     fileId: number;
     instrumentId: string;
     now: Date;
-    policy: RetentionPolicy;
+    policy: SavedRetentionPolicy;
     request: ConfirmRequest;
   }
 ): Promise<Check> {
@@ -93,7 +95,7 @@ async function checkFile(
       s3Bucket: files.s3Bucket,
       s3Key: files.s3Key,
       sizeBytes: files.sizeBytes,
-      isListable: sql<boolean>`coalesce(${and(uploadedByWatcherSql, mayBeTriedSql(now))}, false)`,
+      isListable: sql<boolean>`coalesce(${and(uploadedByWatcherSql, mayBeTriedSql(policy, now))}, false)`,
       isRunActive: runActiveSinceSql(
         instrumentRuns.id,
         dueCutoff(policy.days, now)
@@ -122,11 +124,17 @@ async function checkFile(
   return { file, ok: true };
 }
 
-type S3Comparison = "match" | "changed" | "s3_unverified";
+// Why the file differs from its object, or S3 can't confirm it.
+type S3Mismatch = Extract<
+  KeptOutcome,
+  "changed" | "s3_no_checksum" | "s3_unverified"
+>;
+type S3Comparison = "match" | S3Mismatch;
 
 // Throws when S3 fails or doesn't answer in time, which says nothing about the
 // file. A missing object, one without a checksum and a refused read are answers:
-// S3 can't confirm the file.
+// S3 can't confirm the file. An object that S3 shows without a checksum is told
+// apart, because it stays that way until someone stores it again.
 async function compareWithS3(
   file: CheckedFile,
   request: ConfirmRequest
@@ -137,8 +145,11 @@ async function compareWithS3(
   const object = await headObjectChecksum(file.s3Bucket, file.s3Key, {
     abortSignal: AbortSignal.timeout(S3_CHECK_TIMEOUT_MS),
   });
-  if (!object?.checksumCrc64nvme) {
+  if (!object) {
     return "s3_unverified";
+  }
+  if (!object.checksumCrc64nvme) {
+    return "s3_no_checksum";
   }
   return object.sizeBytes === request.sizeBytes &&
     object.checksumCrc64nvme === request.crc64nvme
@@ -214,13 +225,13 @@ export async function confirmLocalDeletion(
     if (isDryRun) {
       await tallyDryRun(tx, watcher.id, file, comparison, current.version, now);
       return noGo(
-        comparison === "match" ? "dry_run" : comparison,
+        comparison === "match" ? "dry_run" : KEEP[comparison].reason,
         current.mode
       );
     }
     if (comparison !== "match") {
       await keepFile(tx, watcher.id, file, comparison, current.version, now);
-      return noGo(comparison, current.mode);
+      return noGo(KEEP[comparison].reason, current.mode);
     }
     // The state waits for the watcher's result.
     assertLocalStateTransition(file.localState, "confirm_go", file.localState);
@@ -269,33 +280,40 @@ async function tallyDryRun(
   );
 }
 
-const KEEP_EVENT = {
-  changed: "confirm_changed",
-  s3_unverified: "s3_unverified",
+// The event that keeps the file, and the reason that the file and the answer to
+// the watcher get.
+const KEEP = {
+  changed: { event: "confirm_changed", reason: "changed" },
+  s3_no_checksum: { event: "s3_unverified", reason: "s3_unverified" },
+  s3_unverified: { event: "s3_unverified", reason: "s3_unverified" },
 } as const satisfies Record<
-  Exclude<S3Comparison, "match">,
-  keyof typeof KEPT_REASONS_BY_EVENT
+  S3Mismatch,
+  {
+    event: keyof typeof KEPT_REASONS_BY_EVENT;
+    reason: LocalKeptReason & NoGoReason;
+  }
 >;
 
 // Marks a file as kept because S3 has something else, or nothing it can
 // confirm. A file kept for the same reason before is only put off again: it was
-// counted then.
+// counted then, under this version of the policy or an earlier one.
 async function keepFile(
   tx: DbExecutor,
   watcherId: string,
   file: CheckedFile,
-  reason: Exclude<S3Comparison, "match">,
+  outcome: S3Mismatch,
   policyVersion: number,
   now: Date
 ): Promise<void> {
-  assertLocalStateTransition(file.localState, KEEP_EVENT[reason], "kept");
+  const { event, reason } = KEEP[outcome];
+  assertLocalStateTransition(file.localState, event, "kept");
   const isRepeat = file.localKeptReason === reason;
   await tx
     .update(files)
     .set({
       localState: "kept",
       localKeptReason: reason,
-      localRetryAfter: keptRetryAfter(reason, now),
+      ...keptUntil(outcome, policyVersion, now),
       ...(isRepeat ? {} : { localStateAt: now }),
     })
     .where(eq(files.id, file.id));
@@ -326,7 +344,7 @@ async function keepFile(
         {
           ...counted,
           dryRun: false,
-          outcome: reason,
+          outcome,
           sizeBytes: file.sizeBytes,
         },
       ],

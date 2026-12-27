@@ -24,10 +24,15 @@ export function describeRetention(
     : `${RETENTION_MODE_LABELS[mode]} after ${pluralize(days, "day")}`;
 }
 
-/** Why a file that was due wasn't deleted from the PC. */
+/**
+ * Why a file that was due wasn't deleted from the PC, as the counts tell it. A
+ * file counted as `s3_no_checksum` has the reason `s3_unverified` itself: S3
+ * shows its object, without a checksum to compare the file with.
+ */
 export type NotDeletedReason =
   | NonNullable<(typeof files.$inferSelect)["localKeptReason"]>
-  | "not_found";
+  | "not_found"
+  | "s3_no_checksum";
 
 // Each reads after "Didn't delete 3 files of run X from the instrument PC: ".
 export const NOT_DELETED_SUMMARY: Record<NotDeletedReason, string> = {
@@ -35,7 +40,8 @@ export const NOT_DELETED_SUMMARY: Record<NotDeletedReason, string> = {
   locked: "open in another program",
   read_only: "marked read-only",
   unsafe_path: "path outside the watch folder or through a link",
-  s3_unverified: "S3 couldn't confirm the uploaded copy",
+  s3_unverified: "Data Hub couldn't confirm its own copy",
+  s3_no_checksum: "without a checksum in Data Hub to compare with",
   not_found: "not found on the PC",
 };
 

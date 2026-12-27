@@ -430,7 +430,8 @@
             "type": "integer"
           },
           "files_due": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Files that would be checked right away, and deleted if S3 has the same bytes. Files that were kept before count too, because each change of the setting gives them another try."
           },
           "bytes_due": {
             "type": "integer"
@@ -3297,7 +3298,7 @@
       "put": {
         "operationId": "setInstrumentLocalRetention",
         "summary": "Set how long uploaded files stay on the instrument PC",
-        "description": "Requires a token that lists `watchers:admin` explicitly; legacy tokens with `*` or `watchers:write` get 403. Browser sessions must belong to an admin. A token that registered a watcher gets 403, even for its own instrument. Every change raises `policy_version`, starts a new dry-run count, and takes effect before the watcher deletes another file. Saving the current setting again changes nothing. Watcher 1.6.0 or later does the deleting; an older one leaves every file alone.",
+        "description": "Requires a token that lists `watchers:admin` explicitly; legacy tokens with `*` or `watchers:write` get 403. Browser sessions must belong to an admin. A token that registered a watcher gets 403, even for its own instrument. Every change raises `policy_version`, starts a new dry-run count, and takes effect before the watcher deletes another file. Saving the current setting again changes nothing. `dry_run` and `delete` need watcher 1.6.0 or later: they get 409 while the instrument's active watcher is older or hasn't reported its version. `off` is always accepted, and so is any mode while the instrument has no active watcher.",
         "tags": [
           "Instruments"
         ],
@@ -11983,7 +11984,7 @@
                                 "read_only",
                                 "unsafe_path"
                               ],
-                              "description": "Why the file was left alone. `locked`: another program had it open, and it is listed again after a day. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link."
+                              "description": "Why the file was left alone. `locked`: another program had it open, and it is listed again after a day. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link. Files kept for the last two are listed again after the retention setting changes."
                             }
                           },
                           "required": [

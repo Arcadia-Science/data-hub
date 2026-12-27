@@ -15,6 +15,7 @@ import {
   instrumentRuns,
   instruments,
   watcherEvents,
+  watchers,
 } from "@/lib/db/schema";
 import { api, getTestDb } from "@/tests/integration/helpers";
 import { TEST_RAW_BUCKET } from "@/tests/integration/test-buckets";
@@ -45,8 +46,9 @@ export interface TestInstrument {
 let counter = 0;
 
 /**
- * An instrument in a given mode with a registered watcher. The mode is set
- * after the watcher registers, because registering lowers `delete`.
+ * An instrument in a given mode with a registered watcher that has said it runs
+ * 1.6.0. The mode is set after the watcher registers, because registering lowers
+ * `delete`.
  */
 export async function seedInstrument(
   token: string,
@@ -58,6 +60,7 @@ export async function seedInstrument(
     .insert(instruments)
     .values({ id, displayName: `Local Deletion ${counter}`, status: "active" });
   const watcherId = await registerWatcher(token, id);
+  await setWatcherVersion(watcherId, "1.6.0");
   await setPolicy(id, { days: 30, mode: "delete", version: 7, ...policy });
   return { id, token, watcherId };
 }
@@ -75,15 +78,33 @@ export async function registerWatcher(
   return (await res.json()).watcher_id;
 }
 
+/** The version of the watcher's last heartbeat, or null before the first. */
+export async function setWatcherVersion(
+  watcherId: string,
+  watcherVersion: string | null
+): Promise<void> {
+  await getTestDb()
+    .update(watchers)
+    .set({ watcherVersion })
+    .where(eq(watchers.id, watcherId));
+}
+
 export async function setPolicy(
   instrumentId: string,
-  policy: { days?: number | null; mode?: RetentionMode; version?: number }
+  policy: {
+    days?: number | null;
+    mode?: RetentionMode;
+    /** When the setting last changed. */
+    updatedAt?: Date;
+    version?: number;
+  }
 ): Promise<void> {
   await getTestDb()
     .update(instruments)
     .set({
       localRetentionDays: policy.days,
       localRetentionMode: policy.mode,
+      localRetentionUpdatedAt: policy.updatedAt,
       localRetentionVersion: policy.version,
     })
     .where(eq(instruments.id, instrumentId));

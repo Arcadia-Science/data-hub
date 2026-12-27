@@ -7,12 +7,15 @@
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { type ActorRef, actorColumns } from "@/lib/api/actor";
+import { CONFLICT, NOT_FOUND } from "@/lib/api/errors";
 import {
   assertRetentionTransition,
   type RetentionEvent,
   type RetentionMode,
   retentionModesMovableTo,
 } from "@/lib/api/local-deletion/policy-transitions";
+import { WATCHER_FEATURES } from "@/lib/api/watcher-compat";
+import { isAtLeast } from "@/lib/api/watcher-versions";
 import { type DbExecutor, db } from "@/lib/db";
 import { instruments, users, watcherEvents, watchers } from "@/lib/db/schema";
 import { describeRetention } from "@/lib/watchers/local-retention";
@@ -32,6 +35,7 @@ export interface SavedRetentionPolicy extends RetentionPolicy {
 const policyColumns = {
   days: instruments.localRetentionDays,
   mode: instruments.localRetentionMode,
+  updatedAt: instruments.localRetentionUpdatedAt,
   version: instruments.localRetentionVersion,
 };
 
@@ -43,7 +47,7 @@ export async function readRetentionPolicy(
   executor: DbExecutor,
   instrumentId: string,
   { lock = false }: { lock?: boolean } = {}
-): Promise<RetentionPolicy> {
+): Promise<SavedRetentionPolicy> {
   const query = executor
     .select(policyColumns)
     .from(instruments)
@@ -109,35 +113,98 @@ function changedBy(actor: ActorRef) {
   };
 }
 
+interface SaveRefusal {
+  code: string;
+  details?: Record<string, unknown>;
+  message: string;
+  ok: false;
+  status: number;
+}
+
+export type SaveRetentionResult =
+  | { ok: true; policy: SavedRetentionPolicy }
+  | SaveRefusal;
+
+// The stored version changes at the first heartbeat after an update, and is null
+// until the first one that names it.
+function refuseForWatcherVersion(
+  watcherVersion: string | null
+): SaveRefusal | null {
+  const minVersion = WATCHER_FEATURES.localDeletion;
+  if (isAtLeast(watcherVersion, minVersion)) {
+    return null;
+  }
+  return {
+    ok: false,
+    status: 409,
+    code: CONFLICT,
+    message: `Dry run and Delete need watcher ${minVersion} or later. ${
+      watcherVersion === null
+        ? "This instrument's watcher hasn't reported its version yet."
+        : `This instrument's watcher is on ${watcherVersion}.`
+    }`,
+    details: {
+      reason: "watcher_update_required",
+      min_version: minVersion,
+      watcher_version: watcherVersion,
+    },
+  };
+}
+
 /**
  * Saves an admin's change of the setting, and records it as an event of the
  * instrument's watcher. With no active watcher there is nothing to hang an
  * event on, so the change is only in the instrument's columns. Saving the mode
  * and days it already has changes nothing, so the version and the counts of the
  * current policy stay. Turning it off without naming the days keeps the last
- * ones. Returns null when the instrument doesn't exist.
+ * ones.
+ *
+ * `dry_run` and `delete` are refused while the active watcher is too old for
+ * them, or hasn't said which version it is. Accepted, they would do nothing until
+ * the watcher updates, and `delete` would then start with no dry run first. With
+ * no active watcher they are accepted, because `stepDownForNewWatcher` lowers
+ * `delete` when one registers.
  */
 export async function saveRetentionPolicy(opts: {
   actor: ActorRef;
   days: number | null;
   instrumentId: string;
   mode: RetentionMode;
-}): Promise<SavedRetentionPolicy | null> {
+}): Promise<SaveRetentionResult> {
   return await db.transaction(async (tx) => {
     const [current] = await tx
-      .select({
-        ...policyColumns,
-        updatedAt: instruments.localRetentionUpdatedAt,
-      })
+      .select(policyColumns)
       .from(instruments)
       .where(eq(instruments.id, opts.instrumentId))
       .for("no key update");
     if (!current) {
-      return null;
+      return {
+        ok: false,
+        status: 404,
+        code: NOT_FOUND,
+        message: `Instrument '${opts.instrumentId}' not found`,
+      } satisfies SaveRefusal;
     }
     const days = opts.days ?? current.days;
     if (opts.mode === current.mode && days === current.days) {
-      return current;
+      return { ok: true, policy: current };
+    }
+
+    const [watcher] = await tx
+      .select({ id: watchers.id, version: watchers.watcherVersion })
+      .from(watchers)
+      .where(
+        and(
+          eq(watchers.instrumentId, opts.instrumentId),
+          isNull(watchers.deletedAt)
+        )
+      );
+    const refusal =
+      watcher && opts.mode !== "off"
+        ? refuseForWatcherVersion(watcher.version)
+        : null;
+    if (refusal) {
+      return refusal;
     }
 
     assertRetentionTransition(current.mode, "admin_change", opts.mode);
@@ -150,20 +217,8 @@ export async function saveRetentionPolicy(opts: {
         ...changedBy(opts.actor),
       })
       .where(eq(instruments.id, opts.instrumentId))
-      .returning({
-        ...policyColumns,
-        updatedAt: instruments.localRetentionUpdatedAt,
-      });
+      .returning(policyColumns);
 
-    const [watcher] = await tx
-      .select({ id: watchers.id })
-      .from(watchers)
-      .where(
-        and(
-          eq(watchers.instrumentId, opts.instrumentId),
-          isNull(watchers.deletedAt)
-        )
-      );
     if (watcher) {
       await insertRetentionEvent(tx, {
         actor: opts.actor,
@@ -173,7 +228,7 @@ export async function saveRetentionPolicy(opts: {
         watcherId: watcher.id,
       });
     }
-    return saved;
+    return { ok: true, policy: saved };
   });
 }
 
