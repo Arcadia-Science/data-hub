@@ -174,15 +174,18 @@ registry.registerPath({
     ...errorResponses(),
   },
 });
-operation(
-  "get",
-  "/watchers/{watcherId}/events",
-  "listWatcherEvents",
-  "List watcher events",
-  "watchers:read",
-  watcherEventsListResponse,
-  { params: watcherParams }
-);
+registry.registerPath({
+  method: "get",
+  path: "/watchers/{watcherId}/events",
+  operationId: "listWatcherEvents",
+  summary: "List watcher events",
+  description:
+    "Requires scope `watchers:read`. Newest first by `timestamp`. Some events are running totals: `local_files_deleted`, `local_files_kept`, and the `error` events whose `details.kind` is `local_file_not_confirmed` or `local_deletion_without_go`. Such an event keeps its `id` and `created_at`, and its `message`, `details` and `timestamp` change each time the count goes up.",
+  tags: ["Watchers"],
+  security: bearerSecurity,
+  request: { params: watcherParams },
+  responses: responses("List watcher events.", watcherEventsListResponse),
+});
 operation(
   "post",
   "/watchers/{watcherId}/heartbeat",

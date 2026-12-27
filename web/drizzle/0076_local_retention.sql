@@ -13,6 +13,16 @@ ALTER TYPE "public"."watcher_event_type" ADD VALUE 'local_retention_changed';-->
 -- table once, and writes to the table wait until the transaction ends.
 CREATE INDEX "idx_files_local_copies" ON "files" USING btree ("instrument_run_id","local_folder",coalesce("local_checked_version", 0)) WHERE "files"."local_folder" is not null and ("files"."local_state" is null or "files"."local_retry_after" is not null);--> statement-breakpoint
 CREATE INDEX "idx_files_waiting_upload_path" ON "files" USING btree ("relative_path") WHERE "files"."status" in ('detected', 'upload_requested', 'upload_failed') and "files"."deleted_at" is null;--> statement-breakpoint
+-- Names a running total among a watcher's events, so each has one row. Every
+-- existing event is NULL here, so the index starts out empty. Its build reads
+-- the table once, and the lock that adding the column takes makes reads and
+-- writes of watcher_events wait for it.
+ALTER TABLE "watcher_events" ADD COLUMN "total_key" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "uq_watcher_events_watcher_id_total_key" ON "watcher_events" USING btree ("watcher_id","total_key") WHERE "watcher_events"."total_key" is not null;--> statement-breakpoint
+-- Which runs a dry run has counted. New columns with no default are a catalog
+-- change.
+ALTER TABLE "instrument_runs" ADD COLUMN "local_would_delete_version" integer;--> statement-breakpoint
+ALTER TABLE "instrument_runs" ADD COLUMN "local_would_keep_version" integer;--> statement-breakpoint
 -- An instrument's retention setting, off for every instrument. A constant
 -- default is a catalog change, so the table is not rewritten, and the table is
 -- small enough to check the constraints at once.

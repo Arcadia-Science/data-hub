@@ -1,5 +1,8 @@
 // Reads the watch folder a watcher states in a request (`watch_directory`). It
-// is the folder as configured, not a resolved path.
+// is the folder the watcher is running, the same text in its heartbeat, its
+// upload requests and its deletion requests. The watcher resolves it when it
+// loads its settings, so it can differ from the folder in the settings: a mapped
+// drive can come through as a UNC path.
 //
 // The field is only a note about where a file came from, so nothing it holds
 // may fail an upload or a heartbeat. The request schemas accept any value, and

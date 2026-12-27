@@ -6069,7 +6069,7 @@
                   },
                   "watch_directory": {
                     "type": "string",
-                    "description": "The watch folder the watcher reads the file from, as configured on the instrument PC. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request."
+                    "description": "The watch folder the watcher reads the file from, the same text that its heartbeat sends. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request."
                   }
                 },
                 "required": [
@@ -10609,7 +10609,7 @@
       "get": {
         "operationId": "listWatcherEvents",
         "summary": "List watcher events",
-        "description": "Requires scope `watchers:read`.",
+        "description": "Requires scope `watchers:read`. Newest first by `timestamp`. Some events are running totals: `local_files_deleted`, `local_files_kept`, and the `error` events whose `details.kind` is `local_file_not_confirmed` or `local_deletion_without_go`. Such an event keeps its `id` and `created_at`, and its `message`, `details` and `timestamp` change each time the count goes up.",
         "tags": [
           "Watchers"
         ],
@@ -10840,7 +10840,7 @@
                   },
                   "watch_directory": {
                     "type": "string",
-                    "description": "The watch folder the watcher is running, as configured on the instrument PC. A value that is missing or can't be a folder leaves the one Data Hub has."
+                    "description": "The watch folder the watcher is running. The watcher resolves it when it loads its settings, so it can differ from the folder in the settings: a mapped drive can come through as a UNC path. A value that is missing or can't be a folder leaves the one Data Hub has."
                   },
                   "files_uploaded_since_last_heartbeat": {
                     "type": "integer",

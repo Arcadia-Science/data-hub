@@ -7,8 +7,8 @@
 
 import { and, eq, inArray } from "drizzle-orm";
 import {
-  insertLocalFileError,
-  insertOutcomeEvents,
+  countLocalFiles,
+  type LocalFileError,
   type LocalFileOutcome,
 } from "@/lib/api/local-deletion/outcome-events";
 import {
@@ -220,6 +220,7 @@ export async function recordLocalDeletionResults(
     const rows = await tx
       .select({
         id: files.id,
+        instrumentRunId: files.instrumentRunId,
         localCheckedVersion: files.localCheckedVersion,
         localConfirmedAt: files.localConfirmedAt,
         localFolder: files.localFolder,
@@ -245,29 +246,28 @@ export async function recordLocalDeletionResults(
 
     const changes = new Map<number, FileChange>();
     const outcomes: LocalFileOutcome[] = [];
+    // By file, so a result that is in the batch twice counts once.
+    const refused = new Map<number, LocalFileError>();
     for (const result of results) {
       const file = byId.get(result.fileId);
       if (!file) {
         continue;
       }
       const decision = decideResult(file, result, policy, now);
-      if (decision.action === "refuse") {
-        // biome-ignore lint/performance/noAwaitInLoops: a transaction runs one query at a time, and this is a watcher bug that should never happen
-        await insertLocalFileError(
-          tx,
-          watcher.id,
-          {
-            fileId: file.id,
-            kind: "local_deletion_without_go",
-            message: `The watcher says it deleted ${file.relativePath} from the instrument PC, but Data Hub hadn't confirmed that it could`,
-            policyVersion: result.policyVersion,
-            relativePath: file.relativePath,
-            runId: file.runId,
-          },
-          now
-        );
+      if (decision.action === "drop") {
+        continue;
       }
-      if (decision.action !== "apply") {
+      const counted = {
+        instrumentRunId: file.instrumentRunId,
+        policyVersion: result.policyVersion,
+        runId: file.runId,
+      };
+      if (decision.action === "refuse") {
+        refused.set(file.id, {
+          ...counted,
+          kind: "local_deletion_without_go",
+          relativePath: file.relativePath,
+        });
         continue;
       }
       // The next result for the same file is decided on what this one left.
@@ -275,10 +275,9 @@ export async function recordLocalDeletionResults(
       changes.set(file.id, { ...changes.get(file.id), ...decision.change });
       if (decision.count !== null) {
         outcomes.push({
+          ...counted,
           dryRun: result.dryRun,
           outcome: decision.count,
-          policyVersion: result.policyVersion,
-          runId: file.runId,
           sizeBytes: file.sizeBytes,
         });
       }
@@ -296,7 +295,12 @@ export async function recordLocalDeletionResults(
       // biome-ignore lint/performance/noAwaitInLoops: a transaction runs one query at a time
       await tx.update(files).set(change).where(inArray(files.id, ids));
     }
-    await insertOutcomeEvents(tx, watcher.id, outcomes, now);
+    await countLocalFiles(
+      tx,
+      watcher.id,
+      { errors: [...refused.values()], outcomes },
+      now
+    );
   });
 
   return fileIds;

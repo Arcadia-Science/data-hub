@@ -766,7 +766,13 @@ export const watcherEvents = pgTable(
     message: text("message").notNull(),
     // Structured event data. Shape varies by event_type.
     details: jsonb("details"),
-    // Client-reported event time.
+    // Set on an event that is a running total, such as the files deleted from
+    // the instrument PC: it names what is counted, and the watcher has one row
+    // for it. That row's message, details and `timestamp` change as the count
+    // goes up (`lib/api/local-deletion/outcome-events.ts`). NULL for an event
+    // that happened once.
+    totalKey: text("total_key"),
+    // Client-reported event time. For a running total, when it last went up.
     timestamp: timestamp("timestamp", {
       withTimezone: true,
       mode: "date",
@@ -780,6 +786,10 @@ export const watcherEvents = pgTable(
       .defaultNow(),
   },
   (event) => [
+    // Two requests that count at the same moment add to the same row.
+    uniqueIndex("uq_watcher_events_watcher_id_total_key")
+      .on(event.watcherId, event.totalKey)
+      .where(sql`${event.totalKey} is not null`),
     index("idx_watcher_events_watcher_id_timestamp").on(
       event.watcherId,
       event.timestamp.desc()
@@ -857,6 +867,12 @@ export const instrumentRuns = pgTable(
       () => personalAccessTokens.id,
       { onDelete: "restrict" }
     ),
+    // The last version of the instrument's retention setting under which a dry
+    // run counted this run among those with files it would delete, and among
+    // those with files it wouldn't. They let the dry run's totals count each run
+    // once.
+    localWouldDeleteVersion: integer("local_would_delete_version"),
+    localWouldKeepVersion: integer("local_would_keep_version"),
   },
   (run) => [
     check(

@@ -120,6 +120,13 @@ export async function listFilesToCheck(opts: {
  * One call does at most `limit` files, so an instrument with a long history
  * takes a few requests. When two requests come together, one does the work and
  * the other goes on without waiting for it.
+ *
+ * Each step uses the folder of its own request. If the watch folder changes
+ * before the last step, the files still without one get the new folder, where
+ * most of them never were. The watcher then doesn't find them and says so, and
+ * nothing is deleted wrongly: a file is deleted only when its bytes are the ones
+ * in S3. They stay in the old folder on the PC, as they would have anyway,
+ * because only files from the folder the watcher runs now are cleared.
  */
 export async function backfillLocalFolder(
   instrumentId: string,

@@ -731,68 +731,94 @@ describe("describeEvent: error kinds", () => {
 });
 
 describe("describeEvent: local retention", () => {
-  const counted = {
+  const inRun = {
     run_id: "run-0001",
     mode: "delete",
     dry_run: false,
     policy_version: 3,
-    size_bytes: 2_097_152,
   };
+  const inDryRun = { mode: "dry_run", dry_run: true, policy_version: 3 };
 
   it("files that were deleted, with a link to the run", () => {
     const event = describe_("local_files_deleted", "", {
-      ...counted,
-      file_count: 12,
+      ...inRun,
+      file_count: 48,
+      size_bytes: 55_727_200_665,
     });
     expect(event.label).toBe("Deleted from PC");
     expect(event.tone).toBe("success");
     expect(event.text).toBe(
-      "Deleted 12 files of run run-0001 from the instrument PC"
+      "Deleted 48 files (51.90 GB) of run run-0001 from the instrument PC"
     );
     expect(event.message).toContainEqual({ kind: "run", runId: "run-0001" });
     expect(event.facts).toEqual([
-      { kind: "value", label: "Space freed", value: "2.0 MB" },
+      {
+        kind: "note",
+        text: "A running total. The time is when it last went up.",
+      },
     ]);
   });
 
-  it("files a dry run would have deleted", () => {
+  it("files a dry run would have deleted, over all its runs", () => {
     const event = describe_("local_files_deleted", "", {
-      ...counted,
-      mode: "dry_run",
-      dry_run: true,
-      file_count: 1,
+      ...inDryRun,
+      file_count: 1240,
+      run_count: 52,
+      size_bytes: 332_859_965_440,
     });
     expect(event.label).toBe("Dry run");
     expect(event.tone).toBe("neutral");
     expect(event.text).toBe(
-      "Would delete 1 file of run run-0001 from the instrument PC"
+      "1,240 files (310.00 GB) in 52 runs would be deleted from the instrument PC"
     );
-    expect(event.facts[0]).toMatchObject({ label: "Space it would free" });
+  });
+
+  it("one file in one run, of no size", () => {
+    expect(
+      describe_("local_files_deleted", "", {
+        ...inDryRun,
+        file_count: 1,
+        run_count: 1,
+        size_bytes: 0,
+      }).text
+    ).toBe("1 file in 1 run would be deleted from the instrument PC");
+  });
+
+  it("files of a dry run whose runs another watcher counted", () => {
+    expect(
+      describe_("local_files_deleted", "", {
+        ...inDryRun,
+        file_count: 7,
+        run_count: 0,
+      }).text
+    ).toBe("7 files would be deleted from the instrument PC");
   });
 
   it("files that weren't deleted for one reason", () => {
     const event = describe_("local_files_kept", "", {
-      ...counted,
+      ...inRun,
       file_count: 2,
       reasons: { locked: 2 },
+      size_bytes: 2_097_152,
     });
     expect(event.label).toBe("Not deleted from PC");
     expect(event.tone).toBe("warning");
     expect(event.text).toBe(
-      "Didn't delete 2 files of run run-0001 from the instrument PC: open in another program"
+      "Didn't delete 2 files (2.0 MB) of run run-0001 from the instrument PC: open in another program"
     );
   });
 
-  it("files that weren't deleted for several reasons, the most common first", () => {
+  it("files that wouldn't be deleted, the most common reason first", () => {
     const event = describe_("local_files_kept", "", {
-      ...counted,
-      dry_run: true,
-      file_count: 6,
-      reasons: { changed: 1, not_found: 3, read_only: 2, not_a_reason: 9 },
+      ...inDryRun,
+      file_count: 3003,
+      reasons: { changed: 1, not_found: 3000, read_only: 2, not_a_reason: 9 },
+      run_count: 4,
+      size_bytes: 2_097_152,
     });
     expect(event.label).toBe("Dry run");
     expect(event.text).toBe(
-      "Wouldn't delete 6 files of run run-0001 from the instrument PC: 3 not found on the PC, 2 marked read-only, 1 changed since the upload"
+      "3,003 files (2.0 MB) in 4 runs wouldn't be deleted from the instrument PC: 3,000 not found on the PC, 2 marked read-only, 1 changed since the upload"
     );
   });
 
@@ -833,18 +859,46 @@ describe("describeEvent: local retention", () => {
     ).toBe("The setting changed");
   });
 
-  it("a file S3 couldn't confirm, and a deletion nobody approved", () => {
-    const details = { relative_path: "run-0001/a.nd2", run_id: "run-0001" };
-    const unconfirmed = error("local_file_not_confirmed", details);
-    expect(unconfirmed.tone).toBe("error");
-    expect(unconfirmed.text).toBe(
-      "S3 couldn't confirm the uploaded copy of run-0001/a.nd2, so the file stays on the instrument PC"
+  it("one file S3 couldn't confirm by its path, and more with a few paths", () => {
+    const one = error("local_file_not_confirmed", {
+      run_id: "run-0001",
+      file_count: 1,
+      examples: ["run-0001/a.nd2"],
+    });
+    expect(one.tone).toBe("error");
+    expect(one.text).toBe(
+      "S3 couldn't confirm the uploaded copy of run-0001/a.nd2, so it stays on the instrument PC"
     );
-    expect(unconfirmed.facts).toEqual([{ kind: "run", runId: "run-0001" }]);
-    const unapproved = error("local_deletion_without_go", details);
-    expect(unapproved.tone).toBe("error");
-    expect(unapproved.text).toBe(
-      "The watcher says it deleted run-0001/a.nd2 from the instrument PC, but Data Hub hadn't confirmed that it could"
+    expect(one.message).toContainEqual({
+      kind: "file",
+      name: "run-0001/a.nd2",
+    });
+    expect(one.facts[0]).toEqual({ kind: "run", runId: "run-0001" });
+
+    const many = error("local_file_not_confirmed", {
+      run_id: "run-0001",
+      file_count: 1500,
+      examples: ["run-0001/a.nd2", "run-0001/b.nd2"],
+    });
+    expect(many.text).toBe(
+      "S3 couldn't confirm the uploaded copies of 1,500 files of run run-0001, so they stay on the instrument PC"
+    );
+    expect(many.facts[0]).toEqual({
+      kind: "value",
+      label: "Files, such as",
+      value: "run-0001/a.nd2, run-0001/b.nd2",
+    });
+  });
+
+  it("deletions nobody approved", () => {
+    const event = error("local_deletion_without_go", {
+      run_id: "run-0001",
+      file_count: 2,
+      examples: ["run-0001/a.nd2", "run-0001/b.nd2"],
+    });
+    expect(event.tone).toBe("error");
+    expect(event.text).toBe(
+      "The watcher says it deleted 2 files of run run-0001 from the instrument PC, but Data Hub hadn't confirmed that it could"
     );
   });
 });

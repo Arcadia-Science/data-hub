@@ -14,10 +14,7 @@ import {
   waitingUploadAtPathSql,
 } from "@/lib/api/local-deletion/conditions";
 import type { NoGoReason } from "@/lib/api/local-deletion/no-go-reasons";
-import {
-  insertLocalFileError,
-  insertOutcomeEvents,
-} from "@/lib/api/local-deletion/outcome-events";
+import { countLocalFiles } from "@/lib/api/local-deletion/outcome-events";
 import {
   type RetentionPolicy,
   readRetentionPolicy,
@@ -58,7 +55,7 @@ type CheckedFile = Pick<
   | "s3Bucket"
   | "s3Key"
   | "sizeBytes"
-> & { runId: string };
+> & { instrumentRunId: string; runId: string };
 
 type Check =
   | { file: CheckedFile; ok: true }
@@ -87,6 +84,7 @@ async function checkFile(
   const [row] = await executor
     .select({
       id: files.id,
+      instrumentRunId: files.instrumentRunId,
       localFolder: files.localFolder,
       localKeptReason: files.localKeptReason,
       localState: files.localState,
@@ -252,18 +250,21 @@ async function tallyDryRun(
   if (counted.length === 0) {
     return;
   }
-  await insertOutcomeEvents(
+  await countLocalFiles(
     tx,
     watcherId,
-    [
-      {
-        dryRun: true,
-        outcome: comparison === "match" ? "deleted" : comparison,
-        policyVersion,
-        runId: file.runId,
-        sizeBytes: file.sizeBytes,
-      },
-    ],
+    {
+      outcomes: [
+        {
+          dryRun: true,
+          instrumentRunId: file.instrumentRunId,
+          outcome: comparison === "match" ? "deleted" : comparison,
+          policyVersion,
+          runId: file.runId,
+          sizeBytes: file.sizeBytes,
+        },
+      ],
+    },
     now
   );
 }
@@ -301,35 +302,37 @@ async function keepFile(
   if (isRepeat) {
     return;
   }
-  await insertOutcomeEvents(
+  const counted = {
+    instrumentRunId: file.instrumentRunId,
+    policyVersion,
+    runId: file.runId,
+  };
+  await countLocalFiles(
     tx,
     watcherId,
-    [
-      {
-        dryRun: false,
-        outcome: reason,
-        policyVersion,
-        runId: file.runId,
-        sizeBytes: file.sizeBytes,
-      },
-    ],
+    {
+      // Something is wrong with the upload, or with Data Hub's access to S3.
+      errors:
+        reason === "s3_unverified"
+          ? [
+              {
+                ...counted,
+                kind: "local_file_not_confirmed",
+                relativePath: file.relativePath,
+              },
+            ]
+          : [],
+      outcomes: [
+        {
+          ...counted,
+          dryRun: false,
+          outcome: reason,
+          sizeBytes: file.sizeBytes,
+        },
+      ],
+    },
     now
   );
-  if (reason === "s3_unverified") {
-    await insertLocalFileError(
-      tx,
-      watcherId,
-      {
-        fileId: file.id,
-        kind: "local_file_not_confirmed",
-        message: `S3 couldn't confirm the uploaded copy of ${file.relativePath}, so the file stays on the instrument PC`,
-        policyVersion,
-        relativePath: file.relativePath,
-        runId: file.runId,
-      },
-      now
-    );
-  }
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-  "id": "cf4be6bb-642d-469e-9626-9058e673b7df",
+  "id": "618abf64-fc6b-4e31-b59c-865e9f190fd6",
   "prevId": "eb8ab127-bc9d-407f-9ae7-de0cf9a14f3c",
   "version": "7",
   "dialect": "postgresql",
@@ -1104,6 +1104,18 @@
         "deleted_by_token": {
           "name": "deleted_by_token",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "local_would_delete_version": {
+          "name": "local_would_delete_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "local_would_keep_version": {
+          "name": "local_would_keep_version",
+          "type": "integer",
           "primaryKey": false,
           "notNull": false
         }
@@ -4723,6 +4735,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "total_key": {
+          "name": "total_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "timestamp": {
           "name": "timestamp",
           "type": "timestamp with time zone",
@@ -4738,6 +4756,28 @@
         }
       },
       "indexes": {
+        "uq_watcher_events_watcher_id_total_key": {
+          "name": "uq_watcher_events_watcher_id_total_key",
+          "columns": [
+            {
+              "expression": "watcher_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "total_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"watcher_events\".\"total_key\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_watcher_events_watcher_id_timestamp": {
           "name": "idx_watcher_events_watcher_id_timestamp",
           "columns": [

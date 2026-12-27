@@ -29,7 +29,7 @@ export type NotDeletedReason =
   | NonNullable<(typeof files.$inferSelect)["localKeptReason"]>
   | "not_found";
 
-// Each reads after "Didn't delete 3 files of run X from the PC: ".
+// Each reads after "Didn't delete 3 files of run X from the instrument PC: ".
 export const NOT_DELETED_SUMMARY: Record<NotDeletedReason, string> = {
   changed: "changed since the upload",
   locked: "open in another program",
@@ -38,6 +38,11 @@ export const NOT_DELETED_SUMMARY: Record<NotDeletedReason, string> = {
   s3_unverified: "S3 couldn't confirm the uploaded copy",
   not_found: "not found on the PC",
 };
+
+/** "1 file", "1,240 files": these totals can be large. */
+export function countOf(count: number, one: string): string {
+  return `${count.toLocaleString("en-US")} ${count === 1 ? one : `${one}s`}`;
+}
 
 /**
  * The reasons of a group of files as one phrase: the reason alone when they
@@ -54,6 +59,9 @@ export function summarizeNotDeleted(
   return entries.length === 1 && only
     ? NOT_DELETED_SUMMARY[only.reason]
     : entries
-        .map(({ count, reason }) => `${count} ${NOT_DELETED_SUMMARY[reason]}`)
+        .map(
+          ({ count, reason }) =>
+            `${count.toLocaleString("en-US")} ${NOT_DELETED_SUMMARY[reason]}`
+        )
         .join(", ");
 }

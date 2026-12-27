@@ -3,6 +3,7 @@ import { WATCHER_VERSION_HEADER } from "@/lib/api/watcher-compat";
 import { api, closeTestDb, resetDb, seedTestUser } from "./helpers";
 import {
   confirmBody,
+  countedFiles,
   daysAgo,
   type FileRecord,
   FOLDER,
@@ -82,7 +83,7 @@ describe("deleted", () => {
     expect(await outcomeEvents(instrument)).toEqual([
       {
         eventType: "local_files_deleted",
-        message: `Deleted 1 file of run ${run.runId} from the instrument PC`,
+        message: `Deleted 1 file (0.1 KB) of run ${run.runId} from the instrument PC`,
         details: {
           kind: "local_files_deleted",
           run_id: run.runId,
@@ -113,9 +114,9 @@ describe("deleted", () => {
     expect(errors[0].details).toEqual({
       kind: "local_deletion_without_go",
       run_id: run.runId,
-      file_id: file.id,
-      relative_path: file.relativePath,
       policy_version: 7,
+      file_count: 1,
+      examples: [file.relativePath],
     });
   });
 
@@ -265,7 +266,7 @@ describe("kept", () => {
     await reportResults(instrument, [result(file.id, "kept")]);
 
     expect(await listedIds(instrument)).toEqual([]);
-    expect(await outcomeEvents(instrument)).toHaveLength(1);
+    expect(await countedFiles(instrument.watcherId)).toMatchObject({ kept: 1 });
   });
 
   it("needs a reason the watcher can give", async () => {
@@ -293,6 +294,7 @@ describe("a result that changes nothing", () => {
           : await seedFile(run, "a.nd2");
       await reportResults(instrument, [result(file.id, outcome)]);
       const first = await readFile(file.id);
+      const counted = await outcomeEvents(instrument);
 
       // Once more by itself, and twice in one request.
       expect(
@@ -306,7 +308,7 @@ describe("a result that changes nothing", () => {
       ).toEqual([file.id]);
 
       expect(await readFile(file.id)).toEqual(first);
-      expect(await outcomeEvents(instrument)).toHaveLength(1);
+      expect(await outcomeEvents(instrument)).toEqual(counted);
     }
   );
 
@@ -344,7 +346,11 @@ describe("a result that changes nothing", () => {
     ]);
 
     expect(await readFile(file.id)).toEqual(deleted);
-    expect(await outcomeEvents(instrument)).toHaveLength(1);
+    expect(await countedFiles(instrument.watcherId)).toEqual({
+      bytes: 100,
+      deleted: 1,
+      kept: 0,
+    });
   });
 
   it("is about a file of another instrument, or none", async () => {
@@ -392,14 +398,15 @@ describe("a dry run", () => {
       expect(await outcomeEvents(instrument)).toEqual([
         {
           eventType: "local_files_kept",
-          message: `Dry run: wouldn't delete 2 files of run ${run.runId} from the instrument PC: 1 open in another program, 1 not found on the PC`,
+          message:
+            "Dry run: 2 files (0.2 KB) in 1 run wouldn't be deleted from the instrument PC: 1 open in another program, 1 not found on the PC",
           details: {
             kind: "local_files_kept",
-            run_id: run.runId,
             mode: "dry_run",
             dry_run: true,
             policy_version: 7,
             file_count: 2,
+            run_count: 1,
             size_bytes: 200,
             reasons: { locked: 1, not_found: 1 },
           },
@@ -408,7 +415,9 @@ describe("a dry run", () => {
 
       // Not counted twice, and not listed again.
       await reportResults(instrument, results);
-      expect(await outcomeEvents(instrument)).toHaveLength(1);
+      expect(await countedFiles(instrument.watcherId)).toMatchObject({
+        kept: 2,
+      });
       expect(await listedIds(instrument)).toEqual([]);
     }
   );
@@ -440,33 +449,6 @@ describe("a dry run", () => {
 });
 
 describe("a batch", () => {
-  it("gets one event per run for deleted files and one for the rest", async () => {
-    const instrument = await seedInstrument(token);
-    const first = await seedRun(instrument);
-    const second = await seedRun(instrument);
-
-    await reportResults(instrument, [
-      result((await seedConfirmed(first, "a.nd2")).id, "deleted"),
-      result((await seedConfirmed(first, "b.nd2")).id, "deleted"),
-      result((await seedFile(first, "c.nd2")).id, "kept"),
-      result((await seedFile(first, "d.nd2")).id, "not_found"),
-      result((await seedConfirmed(second, "e.nd2")).id, "deleted"),
-    ]);
-
-    expect(
-      (await outcomeEvents(instrument)).map((event) => event.details)
-    ).toMatchObject([
-      { kind: "local_files_deleted", run_id: first.runId, file_count: 2 },
-      {
-        kind: "local_files_kept",
-        run_id: first.runId,
-        file_count: 2,
-        reasons: { locked: 1, not_found: 1 },
-      },
-      { kind: "local_files_deleted", run_id: second.runId, file_count: 1 },
-    ]);
-  });
-
   it("holds at most 100 results, and may be empty", async () => {
     const instrument = await seedInstrument(token);
     const res = await postToWatcher(instrument, "results", {

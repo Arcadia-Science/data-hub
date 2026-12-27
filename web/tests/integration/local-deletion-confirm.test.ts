@@ -21,6 +21,7 @@ import { closeTestDb, getTestDb, resetDb, seedTestUser } from "./helpers";
 import {
   breakObject,
   confirmBody,
+  countedFiles,
   daysAgo,
   type FileRecord,
   type Fingerprint,
@@ -203,8 +204,8 @@ describe("a file that isn't the same as its object in S3", () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].details).toMatchObject({
       kind: "local_file_not_confirmed",
-      file_id: file.id,
-      relative_path: file.relativePath,
+      file_count: 1,
+      examples: [file.relativePath],
     });
 
     // Still missing a day later: put off again, and not counted again.
@@ -217,8 +218,8 @@ describe("a file that isn't the same as its object in S3", () => {
     const again = await readFile(file.id);
     expect(again.localRetryAfter?.getTime()).toBeGreaterThan(Date.now());
     expect(again.localStateAt).toEqual(after.localStateAt);
-    expect(await outcomeEvents(instrument)).toHaveLength(1);
-    expect(await readEvents(instrument.watcherId, "error")).toHaveLength(1);
+    expect(await countedFiles(instrument.watcherId)).toMatchObject({ kept: 1 });
+    expect(await readEvents(instrument.watcherId, "error")).toEqual(errors);
   });
 
   it("answers 503 and records nothing when S3 fails", async () => {
@@ -612,13 +613,14 @@ describe("a dry run", () => {
           dry_run: true,
           policy_version: 7,
           file_count: 1,
+          run_count: 1,
           size_bytes: 100,
         },
       });
 
       // A second watcher process, or a repeat, isn't counted.
       await requestConfirm(instrument, file.id, confirmBody(local, overrides));
-      expect(await outcomeEvents(instrument)).toHaveLength(1);
+      expect(await outcomeEvents(instrument)).toEqual(events);
       expect((await requestList(instrument)).files).toEqual([]);
     }
   );
@@ -652,8 +654,12 @@ describe("a dry run", () => {
       }
       const events = await outcomeEvents(instrument);
       expect(events.map((event) => event.details)).toMatchObject([
-        { dry_run: true, reasons: { changed: 1 } },
-        { dry_run: true, reasons: { s3_unverified: 1 } },
+        {
+          dry_run: true,
+          file_count: 2,
+          reasons: { changed: 1, s3_unverified: 1 },
+          run_count: 2,
+        },
       ]);
       expect(await readEvents(instrument.watcherId, "error")).toEqual([]);
     }
@@ -674,8 +680,8 @@ describe("a dry run", () => {
 
     const events = await outcomeEvents(instrument);
     expect(events.map((event) => event.details)).toMatchObject([
-      { policy_version: 7 },
-      { policy_version: 8 },
+      { policy_version: 7, file_count: 1, run_count: 1 },
+      { policy_version: 8, file_count: 1, run_count: 1 },
     ]);
   });
 });

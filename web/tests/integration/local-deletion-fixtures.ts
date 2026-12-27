@@ -332,3 +332,40 @@ export async function readEvents(watcherId: string, ...types: EventType[]) {
     )
     .orderBy(watcherEvents.id);
 }
+
+/** The columns of an event that a running total must keep, or move. */
+export async function readEventRows(watcherId: string, ...types: EventType[]) {
+  return await getTestDb()
+    .select()
+    .from(watcherEvents)
+    .where(
+      and(
+        eq(watcherEvents.watcherId, watcherId),
+        inArray(watcherEvents.eventType, types)
+      )
+    )
+    .orderBy(watcherEvents.id);
+}
+
+/**
+ * What the events of the instrument's watcher add up to, the way a reader totals
+ * them: by summing over the events. An event is a running total, so the number
+ * of events doesn't say how often something was counted.
+ */
+export async function countedFiles(watcherId: string) {
+  const counted = { bytes: 0, deleted: 0, kept: 0 };
+  for (const { details, eventType } of await readEvents(
+    watcherId,
+    "local_files_deleted",
+    "local_files_kept"
+  )) {
+    const { file_count, size_bytes } = details as {
+      file_count: number;
+      size_bytes: number;
+    };
+    counted.bytes += size_bytes;
+    counted[eventType === "local_files_deleted" ? "deleted" : "kept"] +=
+      file_count;
+  }
+  return counted;
+}
