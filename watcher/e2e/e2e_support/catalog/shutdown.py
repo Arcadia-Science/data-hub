@@ -74,6 +74,13 @@ TRANSITIONS: tuple[Transition, ...] = (
     ),
     covered(
         MACHINE,
+        "process.stop->no_delete_after_stop",
+        "Once a graceful stop is requested, no local file is deleted (watcher 1.6.0). A stop that "
+        "arrives while the watcher waits for the server's go lets that request end within the "
+        "stop limit, and the go isn't used. The next start asks for a new one.",
+    ),
+    covered(
+        MACHINE,
         "process.stop->bounded_when_server_hangs",
         "A graceful stop completes within 25 seconds even if the server has stopped "
         "answering. Uploads and a heartbeat in progress get the first 15 seconds, and the "

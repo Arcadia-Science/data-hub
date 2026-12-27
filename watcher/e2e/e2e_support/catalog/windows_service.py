@@ -307,6 +307,36 @@ TRANSITIONS: tuple[Transition, ...] = (
         "task, and leaves the logs.",
         platforms=SERVICE,
     ),
+    # --- left out: deleting local files (watcher 1.6.0) ---------------------------------------
+    # The scenarios in test_local_deletion.py run under the service too. These are the ones that
+    # need something only Windows has, and nobody has tried them on a real Windows PC.
+    excluded(
+        MACHINE,
+        "localfile.listed->kept_sharing_violation",
+        "A file that another program holds open is kept as `locked`, whether it can't be opened "
+        "for reading or only the delete is refused.",
+        "It needs a program that shares its file for reading and not for deleting. "
+        "TestTheDeleteFails in test_local_deletion.py raises the Windows errors.",
+        platforms=SERVICE,
+    ),
+    excluded(
+        MACHINE,
+        "localfile.listed->kept_junction",
+        "A file whose path goes through a junction is kept as `unsafe_path`, and the junction "
+        "stays, though `os.rmdir` would remove one.",
+        "It needs a real NTFS junction. test_local_deletion.py and test_paths.py stand one in.",
+        platforms=SERVICE,
+    ),
+    excluded(
+        MACHINE,
+        "localfile.share_dropped->nothing_reported",
+        "While the network share or mapped drive that holds the watch folder doesn't answer, no "
+        "listed file is reported as missing.",
+        "It needs a network share that can be cut off. test_folder_probe.py covers the look at "
+        "the folder, and TestOneFileCantBeUsed in test_local_deletion.py what the worker does "
+        "with it.",
+        platforms=SERVICE,
+    ),
     # --- left out ---------------------------------------------------------------------------
     excluded(
         MACHINE,

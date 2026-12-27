@@ -292,6 +292,42 @@ class RunDetector:
             return
         self._send_report(run)
 
+    def forget_file(self, relative_path: str) -> None:
+        """Forget one file, so that a new file at its path is reported like any other.
+
+        *relative_path* is the file's `relative_key`. Called by `FileMonitor` on its
+        stability thread (see `FileMonitor.request_forget`). A path that no run has is
+        fine.
+
+        The state DB goes first. A failed write raises with nothing forgotten, and the
+        monitor asks again. A kill after the write loses the memory too, and the next start
+        hydrates without the file. No report can come in between and write the file's row
+        back from `run.files`, because reports are sent on this thread.
+
+        What the server was told about the run stays: a reported run whose last file is
+        forgotten is kept, so its next file is a PATCH.
+        """
+        self._state_db.forget_path(relative_path)
+        path = self._watch_dir / relative_path
+        # Every run is searched, because a run hydrated from the state DB can hold the
+        # path under the run ID an earlier pattern gave it.
+        for run in list(self._runs.values()):
+            index = next((i for i, f in enumerate(run.files) if f.path == path), None)
+            if index is None:
+                continue
+            del run.files[index]
+            # Both cursors count files from the head of the list, so each moves back by one
+            # when the file was among those it had counted.
+            if index < run.patched_file_count:
+                run.patched_file_count -= 1
+            if index < run.uploaded_file_count:
+                run.uploaded_file_count -= 1
+            if not run.files and not run.reported:
+                # The server never accepted this run, and a retry would now report it with
+                # no files.
+                self._clear_retry(run)
+                del self._runs[run.run_id]
+
     def _send_report(self, run: RunState) -> None:
         if run.reported:
             self._update_run(run)

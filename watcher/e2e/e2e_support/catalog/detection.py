@@ -77,7 +77,8 @@ TRANSITIONS: tuple[Transition, ...] = (
         MACHINE,
         "file.reported->delete_ignored",
         "Deleting a file after its run was reported changes nothing on the server and "
-        "starts nothing: deletes are ignored by design.",
+        "starts nothing: deletes are ignored by design. (With local file retention on, the "
+        "watcher looks for the file when its run is due: `localfile.listed->not_found`.)",
     ),
     covered(
         MACHINE,
@@ -89,7 +90,8 @@ TRANSITIONS: tuple[Transition, ...] = (
         MACHINE,
         "file.reported->change_not_reuploaded",
         "A reported file that is modified later is neither reported nor uploaded again, "
-        "while the watcher runs or after a restart: instrument output is write-once.",
+        "while the watcher runs or after a restart: instrument output is write-once. (Local file "
+        "retention keeps such a file on the PC: `localfile.hashed->kept_changed`.)",
     ),
     # --- a run on the server ----------------------------------------------------------------
     covered(
@@ -166,6 +168,25 @@ TRANSITIONS: tuple[Transition, ...] = (
         "A different file at a path whose earlier file was dismissed (a different size or "
         "creation time), reported by a watcher that forgot the old one with `state forget`, "
         "appears on the server as a new `detected` file. The dismissed file stays dismissed.",
+    ),
+    covered(
+        MACHINE,
+        "file.freed_path->stored_as_new",
+        "A different file at the path of one that the watcher deleted (a different size or "
+        "creation time) is stored as a new file, under a name of its own such as "
+        "`a~<hash>.csv`, and uploaded. The old record and its S3 object stay as they were.",
+    ),
+    covered(
+        MACHINE,
+        "file.freed_path->maps_back",
+        "The same file at the path of one that the watcher deleted (the same size and creation "
+        "time) maps back to its record, which reads as on the PC again. Nothing is uploaded.",
+    ),
+    covered(
+        MACHINE,
+        "run.file_forgotten->next_file_added",
+        "After a file of a run was deleted and forgotten, the run's next new files go out as "
+        "updates of the run that carry only the new file.",
     ),
     covered(
         MACHINE,

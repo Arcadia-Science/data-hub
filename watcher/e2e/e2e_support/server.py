@@ -38,6 +38,7 @@ __all__ = [
     "EventRow",
     "FileRow",
     "HeartbeatRow",
+    "LocalFileTally",
     "RunRow",
     "ServerView",
     "WatcherRow",
@@ -168,6 +169,10 @@ class FileRow:
     ``upload_failure_reason`` and ``upload_failed_at`` are set while the file is
     ``upload_failed``, and ``auto_upload_expected_at`` while an auto-mode watcher has said it
     will upload the file (watcher 1.4.5).
+
+    ``local_folder`` is the watch folder the file was uploaded from (watcher 1.6.0).
+    ``local_state`` is what happened to the copy on the PC: ``deleted``, ``not_found``, ``kept``
+    (with ``local_kept_reason``), or ``None`` while nobody has checked it.
     """
 
     id: int
@@ -187,6 +192,23 @@ class FileRow:
     upload_failure_reason: str | None = None
     upload_failed_at: datetime | None = None
     auto_upload_expected_at: datetime | None = None
+    local_folder: str | None = None
+    local_state: str | None = None
+    local_kept_reason: str | None = None
+
+
+@dataclass(frozen=True)
+class LocalFileTally:
+    """What the server's events say became of the files it listed for deletion.
+
+    ``deleted`` is how many files were deleted, or in a dry run how many would have been, and
+    ``size_bytes`` their size. ``not_deleted`` counts the others by reason (``changed``,
+    ``locked``, ``not_found``, ...).
+    """
+
+    deleted: int = 0
+    size_bytes: int = 0
+    not_deleted: dict[str, int] = field(default_factory=dict)
 
 
 _WATCHER_COLUMNS = """id::text, instrument_id, status::text, status_reason, config_revision,
@@ -196,7 +218,8 @@ _WATCHER_COLUMNS = """id::text, instrument_id, status::text, status_reason, conf
 _FILE_SELECT = """SELECT f.id, r.instrument_id, r.run_id, f.relative_path, f.filename,
         f.status::text, f.size_bytes, f.s3_bucket, f.s3_key, f.upload_requested_at,
         f.uploaded_at, f.deleted_at, r.deleted_at, f.error_message,
-        f.upload_failure_reason::text, f.upload_failed_at, f.auto_upload_expected_at
+        f.upload_failure_reason::text, f.upload_failed_at, f.auto_upload_expected_at,
+        f.local_folder, f.local_state::text, f.local_kept_reason::text
     FROM files f JOIN instrument_runs r ON r.id = f.instrument_run_id"""
 
 
@@ -357,6 +380,26 @@ class ServerView:
             for e in self.events(watcher_id)
         ]
 
+    def local_file_tally(
+        self, watcher_id: str, policy_version: int, *, dry_run: bool = False
+    ) -> LocalFileTally:
+        """The counts in the ``local_files_deleted`` and ``local_files_kept`` events of one
+        version of the retention policy, added up. How the server spreads them over events is
+        its own business, so a test asserts on these totals and never on the number of events."""
+        deleted = size_bytes = 0
+        not_deleted: dict[str, int] = {}
+        for event in self.events(watcher_id):
+            details = event.details
+            if (details.get("policy_version"), details.get("dry_run")) != (policy_version, dry_run):
+                continue
+            if event.event_type == "local_files_deleted":
+                deleted += details["file_count"]
+                size_bytes += details["size_bytes"]
+            elif event.event_type == "local_files_kept":
+                for reason, count in details["reasons"].items():
+                    not_deleted[reason] = not_deleted.get(reason, 0) + count
+        return LocalFileTally(deleted, size_bytes, not_deleted)
+
     def heartbeats(self, watcher_id: str) -> list[HeartbeatRow]:
         """Every heartbeat the server stored for the watcher, oldest first."""
         rows = self.query(
@@ -496,6 +539,24 @@ class ServerView:
             (minutes, watcher_id),
         )
 
+    def age_run(self, instrument_id: str, run_id: str, days: float) -> None:
+        """Make everything that happened to the run's files ``days`` old, as if the instrument
+        had been quiet since. Local file retention counts from the newest of those times.
+
+        Call it once the run's files are uploaded: a later upload or report is new activity.
+        """
+        self.execute(
+            """UPDATE files f SET
+                   detected_at = now() - (%s * interval '1 day'),
+                   uploaded_at = CASE WHEN f.uploaded_at IS NOT NULL
+                                      THEN now() - (%s * interval '1 day') END,
+                   local_state_at = CASE WHEN f.local_state_at IS NOT NULL
+                                         THEN now() - (%s * interval '1 day') END
+               FROM instrument_runs r
+               WHERE r.id = f.instrument_run_id AND r.instrument_id = %s AND r.run_id = %s""",
+            (days, days, days, instrument_id, run_id),
+        )
+
     def clear_heartbeat(self, watcher_id: str) -> None:
         """Set ``last_heartbeat_at`` to null, as for a watcher that never checked in."""
         self.execute("UPDATE watchers SET last_heartbeat_at = NULL WHERE id = %s", (watcher_id,))
@@ -572,7 +633,8 @@ class ServerView:
                 for f in files:
                     lines.append(
                         f"  #{f.id} run={f.run_id} path={f.relative_path} {f.status} "
-                        f"size={f.size_bytes} deleted={f.deleted_at is not None}"
+                        f"size={f.size_bytes} deleted={f.deleted_at is not None} "
+                        f"on_pc={f.local_state or 'unchecked'}"
                     )
         except Exception as exc:
             lines.append(f"(could not read the server state: {type(exc).__name__}: {exc})")

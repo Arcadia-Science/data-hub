@@ -260,6 +260,39 @@ TRANSITIONS: tuple[Transition, ...] = (
         "reports files it gave up on, with `run_id`, `reason`, `folder` and `failed_count`, "
         "and none for a report it skips because it already has it.",
     ),
+    covered(
+        MACHINE,
+        "event.local_files_deleted->recorded",
+        "The server counts in `local_files_deleted` events the files that left the PC, or in a "
+        "dry run the ones that would have, with `file_count`, `size_bytes` and the version of "
+        "the setting.",
+    ),
+    covered(
+        MACHINE,
+        "event.local_files_kept->recorded",
+        "The server counts in `local_files_kept` events the files that were due and weren't "
+        "deleted, with `reasons`.",
+    ),
+    covered(
+        MACHINE,
+        "event.local_retention_changed->recorded",
+        "The server stores a `local_retention_changed` event when an admin changes the setting, "
+        "with the mode and the days before and after.",
+    ),
+    covered(
+        MACHINE,
+        "event.local_file_not_confirmed->recorded",
+        "The server stores an `error` event of kind `local_file_not_confirmed` when S3 can't "
+        "confirm the copy of a file that is due.",
+    ),
+    excluded(
+        MACHINE,
+        "event.local_deletion_without_go->recorded",
+        "The server stores an `error` event of kind `local_deletion_without_go` when a watcher "
+        "says it deleted a file that the server gave no go for.",
+        "The watcher deletes nothing without a go, so only a bug causes it. "
+        "watcher/tests/integration/test_local_deletion.py sends such a report.",
+    ),
     excluded(
         MACHINE,
         "notification.slack->sent",

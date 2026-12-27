@@ -426,14 +426,21 @@ def _terminate_process_tree(
 
 
 def _run_npx(npx: str, args: list[str], *, what: str, env: Mapping[str, str]) -> None:
-    """Run ``npx <args>`` in the web dir, raising with its output on failure."""
+    """Run ``npx <args>`` in the web dir, raising with its output on failure.
+
+    ``drizzle-kit push`` exits with 0 when one of its statements fails, and leaves out all that
+    come after it, so an error it prints counts as a failure too.
+    """
     result = subprocess.run(
         [npx, *args],
         cwd=str(_WEB_DIR),
         env=dict(env),
         capture_output=True,
     )
-    if result.returncode != 0:
+    stopped_early = args[0] == "drizzle-kit" and re.search(
+        rb"^error: ", result.stdout + b"\n" + result.stderr, re.MULTILINE
+    )
+    if result.returncode != 0 or stopped_early:
         raise RuntimeError(
             f"{what} failed (exit {result.returncode}).\n"
             f"--- stdout ---\n{result.stdout.decode(errors='replace')[-4000:]}\n"
@@ -771,6 +778,14 @@ def start_test_server() -> Generator[IntegrationEnv, None, None]:
         if not cur.fetchone():
             cur.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(pg.database)))
     admin_conn.close()
+
+    # 1a. The schema's trigram indexes need this extension. A migration creates it, and
+    #     `drizzle-kit push` doesn't.
+    test_conn = psycopg2.connect(test_dsn)
+    test_conn.autocommit = True
+    with test_conn.cursor() as cur:
+        cur.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
+    test_conn.close()
 
     # 2. Push the Drizzle schema.
     _run_npx(

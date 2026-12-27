@@ -145,6 +145,13 @@ When such a PC updates to 1.5.0 or later again, the watcher uses the settings in
 
 Some Data Hub features need a minimum watcher version. To turn a feature on for every PC, set **Latest version** to at least the version that adds it.
 
+### 1.6.0 [#v1-6-0]
+
+- The watcher can delete uploaded files from the instrument PC once their run has been quiet for a number of days that an admin sets for the instrument. It’s off by default, and a dry run counts what would be deleted without deleting anything; see [Delete files from instrument PCs](/docs/delete-files-from-instrument-pcs)
+- A file is deleted only after Data Hub confirms, at that moment, that S3 holds the same bytes. A file that was changed, is in use, is marked read-only, or can’t be confirmed stays on the PC
+- Only files uploaded from the folder the watcher runs now are deleted, and only by a watcher connected to production
+- A new file written at the path of a deleted one is uploaded as a new file. The same file put back there is recognized, and isn’t uploaded again
+
 ### 1.5.0 [#v1-5-0]
 
 - The settings live in Data Hub. `config.yaml` on the PC keeps only how to reach Data Hub. The first time 1.5.0 starts, it moves the settings out of `config.yaml` into Data Hub, and you don’t need to do anything

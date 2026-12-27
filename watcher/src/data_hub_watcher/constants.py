@@ -202,7 +202,8 @@ SERVICE_STOP_WAIT_HINT_MILLISECONDS = 30_000
 # config work), and a moment for the process to end. It is the same sequence as any
 # other stop, with much shorter waits: uploads are cut off first (`Uploader.abort`),
 # each of the four joins (file monitor's observer and stability checker, upload
-# worker, a heartbeat in progress) takes at most 1 s, and the events and the final
+# worker, a heartbeat in progress) takes at most 1 s, the deletion worker at most
+# `LOCAL_DELETION_STOP_FIRST_SECONDS`, and the events and the final
 # heartbeat share what is left of the 7 s, each request with a connect timeout of at
 # most 2 s and a read timeout of at most 3 s. A file whose upload was cut off is
 # uploaded again at the next start, as after any other stop. A file someone
@@ -339,6 +340,32 @@ UPLOAD_FAILURE_UNSAFE_PATH = "unsafe_path"
 # The most files that endpoint takes in one request, and the longest `detail` it takes.
 MAX_UPLOAD_FAILURES_PER_REQUEST = 1000
 UPLOAD_FAILURE_DETAIL_MAX_LENGTH = 1000
+# How often the deletion worker asks Data Hub which local files to delete, while it has
+# nothing to do (watcher 1.6.0). It asks again at once after a batch it got through.
+LOCAL_DELETION_POLL_INTERVAL_SECONDS = 60
+# How many of those intervals the worker leaves a file alone after a try that settled
+# nothing, such as a file that another record is still waiting to upload. Data Hub goes on
+# listing such a file, and each try hashes all of it.
+LOCAL_DELETION_SET_ASIDE_INTERVALS = 10
+# How many of those intervals the worker leaves Data Hub alone after it turned out to have no
+# deletion routes: a server older than watcher 1.6.0, or a build or a proxy that answered for
+# it for a while. The worker asks again after that, so the second kind doesn't end deletion
+# until the next start.
+LOCAL_DELETION_ROUTE_MISSING_INTERVALS = 10
+# What became of a listed file, as `POST /watchers/:id/local-deletions/results` takes it,
+# and why a file was kept.
+LOCAL_DELETION_DELETED = "deleted"
+LOCAL_DELETION_NOT_FOUND = "not_found"
+LOCAL_DELETION_KEPT = "kept"
+LOCAL_KEPT_LOCKED = "locked"
+LOCAL_KEPT_READ_ONLY = "read_only"
+LOCAL_KEPT_UNSAFE_PATH = "unsafe_path"
+# How long a stop waits for the deletion worker before it stops the file monitor. The worker
+# asks the monitor to forget the files it deleted, so it goes first. It ends at once unless a
+# request to Data Hub is in progress, and then it gets the rest of the time the uploads have.
+LOCAL_DELETION_STOP_FIRST_SECONDS = 0.5
+# The most results that endpoint takes in one request.
+MAX_LOCAL_DELETION_RESULTS_PER_REQUEST = 100
 # A run report that fails with a connection error or a 5xx is retried until it
 # succeeds, so a single-file run isn't stranded until the next restart. The
 # delay doubles from the base, then stays at the cap.

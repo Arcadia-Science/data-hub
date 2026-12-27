@@ -22,3 +22,4 @@ Changes to tests, docs, or `AGENTS.md` alone don't need a bump. Never tag `watch
 - Runtime code never imports `data_hub_shared`. It is a test-only dependency and isn't published to PyPI.
 - Give every new config field a default, so the YAML files already on lab PCs keep loading.
 - The `preview` environment never auto-updates lab PCs. Keep that check in `watcher/src/data_hub_watcher/updater.py`.
+- Outside `production` the watcher never deletes a file from the PC, unless `DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION=1` is set on that machine. Keep that check in `watcher/src/data_hub_watcher/local_deletion.py`, right before the delete.

@@ -1065,12 +1065,23 @@ class WatcherDriver(ABC):
                 conn.execute("ROLLBACK")
             conn.close()
 
-    def _install_insert_trigger(self, kind: str, table: str, body: str) -> str:
+    def _install_trigger(
+        self,
+        kind: str,
+        table: str,
+        body: str,
+        *,
+        operation: Literal["INSERT", "DELETE"] = "INSERT",
+        when: str | None = None,
+    ) -> str:
         if _SQL_NAME.fullmatch(table) is None:
             raise ValueError(f"{table!r} is not a plain table name")
         name = f"e2e_{kind}_{table}"
+        condition = "" if when is None else f"WHEN {when} "
         self.state_execute(f"DROP TRIGGER IF EXISTS {name}")
-        self.state_execute(f"CREATE TRIGGER {name} BEFORE INSERT ON {table} BEGIN {body}; END")
+        self.state_execute(
+            f"CREATE TRIGGER {name} BEFORE {operation} ON {table} {condition}BEGIN {body}; END"
+        )
         return name
 
     def _drop_trigger(self, name: str, *, kill_if_stuck: bool) -> None:
@@ -1090,8 +1101,18 @@ class WatcherDriver(ABC):
                 conn.execute(drop)
 
     @contextlib.contextmanager
-    def stall_writes(self, table: str) -> Generator[None, None, None]:
+    def stall_writes(
+        self,
+        table: str,
+        *,
+        operation: Literal["INSERT", "DELETE"] = "INSERT",
+        when: str | None = None,
+    ) -> Generator[None, None, None]:
         """Make the watcher's next insert into ``table`` of its state database take minutes.
+
+        ``operation="DELETE"`` stalls the next row it deletes instead. ``when`` is an SQL
+        condition on the row, for a table whose rows go through several states:
+        ``when="NEW.state = 'outcome'"``. Rows it doesn't match are written as usual.
 
         It adds a trigger that joins ``sqlite_master`` with itself nine times (about 2e10
         rows) before the insert goes through, so the watcher is stuck in that statement: for
@@ -1105,7 +1126,13 @@ class WatcherDriver(ABC):
         that wants the kill at a particular moment calls ``kill()`` inside the block.
         """
         cross_join = ", ".join(f"sqlite_master t{n}" for n in range(9))
-        name = self._install_insert_trigger("stall", table, f"SELECT count(*) FROM {cross_join}")
+        name = self._install_trigger(
+            "stall",
+            table,
+            f"SELECT count(*) FROM {cross_join}",
+            operation=operation,
+            when=when,
+        )
         try:
             yield
         finally:
@@ -1123,7 +1150,7 @@ class WatcherDriver(ABC):
         The trigger is always dropped when the block ends.
         """
         escaped = message.replace("'", "''")
-        name = self._install_insert_trigger("fail", table, f"SELECT RAISE(ROLLBACK, '{escaped}')")
+        name = self._install_trigger("fail", table, f"SELECT RAISE(ROLLBACK, '{escaped}')")
         try:
             yield
         finally:

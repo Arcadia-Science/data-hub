@@ -1,9 +1,10 @@
-"""Test-only environment-variable overrides for the watcher's built-in timers.
+"""Test-only environment-variable overrides for the watcher's built-in timers and limits.
 
 The end-to-end suite runs the real watcher, whose timers are minutes long
 (a 60-second heartbeat, an hourly update check, ...). These variables let the
-suite shrink them, and point self-update at a local package index, without
-patching code in the process under test. They are not an operator feature and
+suite shrink them, point self-update at a local package index, and let a
+watcher outside production delete local files, without patching code in the
+process under test. They are not an operator feature and
 are documented only in ``docs/developer/watcher.md``.
 
 Two rules keep them safe to ship:
@@ -40,6 +41,7 @@ from data_hub_watcher.constants import (
     DEFAULT_IDLE_TICKS_REQUIRED,
     DEFAULT_INDEX_URL,
     HEARTBEAT_INTERVAL_SECONDS,
+    LOCAL_DELETION_POLL_INTERVAL_SECONDS,
     UPLOAD_POLL_INTERVAL_SECONDS,
 )
 
@@ -50,6 +52,7 @@ UPLOAD_POLL_INTERVAL_ENV_VAR = "DATA_HUB_WATCHER_UPLOAD_POLL_INTERVAL_SECONDS"
 UPDATE_CHECK_INTERVAL_TICKS_ENV_VAR = "DATA_HUB_WATCHER_UPDATE_CHECK_INTERVAL_TICKS"
 UPDATE_IDLE_TICKS_ENV_VAR = "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS"
 INDEX_URL_ENV_VAR = "DATA_HUB_WATCHER_INDEX_URL"
+ALLOW_LOCAL_DELETION_ENV_VAR = "DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION"
 
 # An interval in seconds ends up as a ``threading.Event.wait`` timeout, which
 # raises OverflowError for very large values (``threading.TIMEOUT_MAX``, which
@@ -107,6 +110,11 @@ def _check_index_url(value: str) -> str | None:
     return None
 
 
+def _check_opt_in(value: str) -> str | None:
+    """Return what is wrong with *value* as a switch that only `1` turns on."""
+    return None if value == "1" else "expected 1"
+
+
 # Each variable with the check that decides whether its value is usable.
 _CHECKS: dict[str, Callable[[str], str | None]] = {
     HEARTBEAT_INTERVAL_ENV_VAR: _check_seconds,
@@ -114,6 +122,7 @@ _CHECKS: dict[str, Callable[[str], str | None]] = {
     UPDATE_CHECK_INTERVAL_TICKS_ENV_VAR: _check_ticks,
     UPDATE_IDLE_TICKS_ENV_VAR: _check_ticks,
     INDEX_URL_ENV_VAR: _check_index_url,
+    ALLOW_LOCAL_DELETION_ENV_VAR: _check_opt_in,
 }
 
 ALL_ENV_VARS: tuple[str, ...] = tuple(_CHECKS)
@@ -135,6 +144,14 @@ def upload_poll_interval_seconds() -> int:
     return _integer(UPLOAD_POLL_INTERVAL_ENV_VAR, UPLOAD_POLL_INTERVAL_SECONDS)
 
 
+def local_deletion_poll_interval_seconds() -> int:
+    """Seconds between polls of the list of local files to delete.
+
+    Shares the upload queue's variable, so a test that shortens one shortens both.
+    """
+    return _integer(UPLOAD_POLL_INTERVAL_ENV_VAR, LOCAL_DELETION_POLL_INTERVAL_SECONDS)
+
+
 def update_check_interval_ticks() -> int:
     """Heartbeat ticks between ``/update-check`` calls."""
     return _integer(UPDATE_CHECK_INTERVAL_TICKS_ENV_VAR, DEFAULT_CHECK_INTERVAL_TICKS)
@@ -152,6 +169,14 @@ def index_url() -> str:
         return DEFAULT_INDEX_URL
     announce_active_overrides()
     return value
+
+
+def allow_local_deletion() -> bool:
+    """Whether this machine lets a watcher outside production delete local files."""
+    if _validated(ALLOW_LOCAL_DELETION_ENV_VAR) is None:
+        return False
+    announce_active_overrides()
+    return True
 
 
 def announce_active_overrides() -> None:
@@ -174,8 +199,8 @@ def announce_active_overrides() -> None:
         _announced = True
     listing = ", ".join(f"{name}={value}" for name, value in active.items())
     logger.warning(
-        "Test-only overrides are active, so this watcher's timers or package index "
-        "differ from production: %s. Unset them on a real PC.",
+        "Test-only overrides are active, so this watcher's timers, package index or rule "
+        "for deleting local files differ from production: %s. Unset them on a real PC.",
         listing,
     )
 
