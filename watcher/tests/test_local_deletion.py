@@ -1219,19 +1219,78 @@ class TestWorkerPolls:
         lab.worker()._poll_once()
         assert lab.server.reported == [(file.file_id, "deleted", None)]
 
-    def test_an_unavailable_folder_ends_the_poll_and_reports_nothing(self, lab: Lab) -> None:
+    def test_a_folder_that_goes_after_the_list_ends_the_poll_and_reports_nothing(
+        self, lab: Lab
+    ) -> None:
         lab.list_only("run_a/gone.tif")
         lab.add("run_a/img.tif")
-        lab.folder_gone = True
+
+        def folder_goes() -> None:
+            lab.folder_gone = True
+
+        lab.server.on_list = folder_goes
 
         worker = lab.worker()
         assert worker._poll_once() is False
+        assert len(lab.server.lists) == 1
         assert lab.server.confirms == []
         assert lab.server.results == []
         # The file is not set aside for it: the next poll starts with it again.
         lab.folder_gone = False
+        lab.server.on_list = lambda: None
         worker._poll_once()
         assert [r[1] for r in lab.server.reported] == ["not_found", "deleted"]
+
+    def test_nothing_is_asked_while_the_folder_is_unavailable(self, lab: Lab) -> None:
+        lab.add("run_a/img.tif")
+        worker = lab.worker()
+        lab.folder_gone = True
+        assert worker._poll_once() is False
+        assert lab.server.lists == []
+
+        lab.folder_gone = False
+        worker._poll_once()
+        assert [r[1] for r in lab.server.reported] == ["deleted"]
+
+    @needs_symlinks
+    @pytest.mark.parametrize("mode", ["off", "delete"])
+    def test_nothing_is_asked_while_the_folder_leads_elsewhere(
+        self, lab: Lab, tmp_path: Path, caplog: pytest.LogCaptureFixture, mode: Mode
+    ) -> None:
+        # The first list gives the instrument's older files this folder for good, in any mode.
+        lab.server.mode = mode
+        file = lab.add("run_a/img.tif")
+        # What is saved already still goes out.
+        lab.state_db.save_local_deletion_outcome(
+            WATCHER,
+            LocalDeletionOutcome(
+                file_id=99,
+                relative_path="run_a/old.tif",
+                watch_directory=str(lab.watch_dir),
+                policy_version=7,
+                outcome="deleted",
+            ),
+        )
+        moved = tmp_path / "moved"
+        lab.watch_dir.rename(moved)
+        lab.watch_dir.symlink_to(moved, target_is_directory=True)
+        worker = lab.worker()
+
+        for _ in range(3):
+            assert worker._poll_once() is False
+
+        assert lab.server.lists == []
+        assert lab.server.reported == [(99, "deleted", None)]
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        assert str(lab.watch_dir) in warnings[0] and str(moved) in warnings[0]
+
+        # The folder is itself again, and the next poll sees it.
+        lab.watch_dir.unlink()
+        moved.rename(lab.watch_dir)
+        worker._poll_once()
+        assert lab.server.lists[0] == str(lab.watch_dir)
+        assert lab.server.confirmed == ([] if mode == "off" else [file.file_id])
 
     def test_one_file_that_raises_does_not_stop_the_others(
         self, lab: Lab, monkeypatch: pytest.MonkeyPatch

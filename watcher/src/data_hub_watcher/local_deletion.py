@@ -372,15 +372,24 @@ class LocalDeleter:
         logger.info("%s had been deleted before the watcher could say so", intent.relative_path)
         return True
 
+    def folder_answers(self) -> bool:
+        """Whether the watch folder is there and can be listed. The look is bounded in time."""
+        if self._watch_folder_unavailable is not None:
+            return not self._watch_folder_unavailable()
+        return watch_directory_problem(self._watch_dir) is None
+
+    def folder_now(self) -> Path:
+        """Where the watch folder leads now, which is itself unless something changed.
+
+        The settings hold the folder resolved. One that resolves elsewhere was replaced by a
+        link since, or is a mapped drive or a link that wasn't there when they were loaded.
+        Ask only after `folder_answers`, because on a share that has hung this look can block.
+        """
+        return self._watch_dir.resolve()
+
     def _folder_unavailable(self) -> bool:
         """Whether the watch folder can't be trusted to say what is in it."""
-        if self._watch_folder_unavailable is not None:
-            unavailable = self._watch_folder_unavailable()
-        else:
-            unavailable = watch_directory_problem(self._watch_dir) is not None
-        # The settings hold the folder resolved, so one that resolves elsewhere was replaced by
-        # a link, or is a mapped drive that wasn't there when the settings were loaded.
-        return unavailable or self._watch_dir.resolve() != self._watch_dir
+        return not self.folder_answers() or self.folder_now() != self._watch_dir
 
     def _keep(self, task: _Task, reason: str) -> Ending:
         if self._folder_unavailable():
@@ -516,8 +525,9 @@ class LocalDeletionWorker:
 
     It works only while the watcher is idle, one file at a time, and gives way when an upload
     starts or a new file appears. It asks for the list every *interval_seconds*, and at once
-    after a batch that got somewhere. A server without the routes ends the thread, until the
-    next start.
+    after a batch that got somewhere. It doesn't ask while the watch folder is unavailable, or
+    leads somewhere else than when the settings were loaded. A server without the routes ends
+    the thread, until the next start.
 
     *stop_event* is the one the uploader has, so whatever stops the uploads stops this too:
     a stop, a rebuild, or the watcher having been deregistered. *should_stop* also covers a stop
@@ -547,6 +557,7 @@ class LocalDeletionWorker:
         self._client = client
         self._state_db = state_db
         self._watcher_id = watcher_id
+        self._watch_dir = watch_directory
         self._watch_directory = str(watch_directory)
         self._stop_event = stop_event
         self._should_stop = should_stop
@@ -556,6 +567,8 @@ class LocalDeletionWorker:
         self._thread: threading.Thread | None = None
         # Set when the server turned out to have no such routes.
         self._unsupported = False
+        # Where the watch folder led when it last led elsewhere, so that is logged once.
+        self._leads_to: Path | None = None
         # The policy version of the last list. What is remembered below is about that version.
         self._policy_version: int | None = None
         # When a file whose last try settled nothing may be tried again (`time.monotonic()`).
@@ -619,6 +632,8 @@ class LocalDeletionWorker:
             return False
         self._deleter.recover()
         self._send_outcomes()
+        if not self._folder_is_the_one_stated():
+            return False
         try:
             listing = self._client.list_local_deletions(self._watcher_id, self._watch_directory)
         except ApiError as exc:
@@ -634,6 +649,33 @@ class LocalDeletionWorker:
         if listing.mode not in (_DRY_RUN, _DELETE):
             return False
         return self._work_through(listing)
+
+    def _folder_is_the_one_stated(self) -> bool:
+        """Whether the watch folder answers, and is still the one that every request states.
+
+        Data Hub records the folder of an instrument's first list requests on all its files from
+        before watcher 1.6.0, and doesn't change it later. If the folder leads elsewhere now, the
+        next start states that place instead, and files recorded under this one would never be
+        listed again. So the watcher doesn't ask, whatever the mode is. Nothing is lost: it
+        deletes nothing from such a folder either (`LocalDeleter._folder_unavailable`).
+        """
+        if not self._deleter.folder_answers():
+            # The supervisor looks at the folder too, and says so.
+            return False
+        now = self._deleter.folder_now()
+        if now == self._watch_dir:
+            self._leads_to = None
+            return True
+        if now != self._leads_to:
+            logger.warning(
+                "The watch folder %s now leads to %s, as a mapped drive or a link does that "
+                "wasn't there when the watcher loaded its settings. No files are deleted from "
+                "this PC until the watcher is restarted",
+                self._watch_directory,
+                now,
+            )
+            self._leads_to = now
+        return False
 
     def _work_through(self, listing: LocalDeletionListResponse) -> bool:
         """Check each file of *listing*. Returns whether to ask for the next ones at once."""

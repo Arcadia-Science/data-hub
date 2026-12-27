@@ -1297,6 +1297,29 @@ class TestCliDriver:
         assert fake_driver.exit_code == -signal.SIGKILL
         assert triggers(fake_driver) == []
 
+    def test_stall_writes_can_pick_the_operation_and_the_rows(self, fake_driver: CliDriver) -> None:
+        make_state_db(fake_driver, extra_tables=30)
+        fake_driver.state_execute("INSERT INTO meta VALUES ('old', 'x')")
+
+        def finishes(sql: str) -> bool:
+            """Whether the statement ends. One that is stuck in the trigger is interrupted."""
+            with contextlib.closing(sqlite3.connect(fake_driver.state_db_path())) as conn:
+                conn.set_progress_handler(lambda: 1, 1_000_000)
+                try:
+                    conn.execute(sql)
+                except sqlite3.OperationalError as exc:
+                    assert "interrupted" in str(exc)
+                    return False
+            return True
+
+        with fake_driver.stall_writes("meta", when="NEW.value = 'slow'"):
+            assert finishes("INSERT INTO meta VALUES ('a', 'fast')")
+            assert not finishes("INSERT INTO meta VALUES ('b', 'slow')")
+        with fake_driver.stall_writes("meta", operation="DELETE"):
+            assert finishes("INSERT INTO meta VALUES ('c', 'slow')")
+            assert not finishes("DELETE FROM meta WHERE key = 'old'")
+        assert triggers(fake_driver) == []
+
     def test_stall_writes_drops_its_trigger_when_the_watcher_was_killed_inside_the_block(
         self, fake_driver: CliDriver
     ) -> None:

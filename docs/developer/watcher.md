@@ -188,19 +188,19 @@ Every stop has a time limit, so a stop can't hang when the server stops answerin
 
 `WatcherSupervisor.stop` comes before these steps. It freezes the updater and chooses the `status_reason` of the final heartbeat, if there is one (see [Requested uploads stay queued across a restart](#requested-uploads-stay-queued-across-a-restart) and [An upgrade handed to the Windows worker](#an-upgrade-handed-to-the-windows-worker)), and passes it to `stop_runtime`. The steps of `stop_runtime`, in order, for a normal stop:
 
-1. `Uploader.request_stop()` sets the uploader's stop signal, which the upload worker shares. Nothing new starts: no part and no file, in the stability checker's own auto-mode upload or in the worker's uploads. Parts already sending finish. This comes before any wait, so a wait for the monitor can't leave an upload free to start more.
+1. `Uploader.request_stop()` sets the uploader's stop signal, which the upload worker shares. Nothing new starts: no part and no file, in the stability checker's own auto-mode upload or in the worker's uploads. Parts already sending finish. This comes before any wait, so a wait for the monitor can't leave an upload free to start more. The [deletion worker](#deleting-uploaded-files-from-the-pc) (from 1.6.0) shares the signal too and deletes nothing once it is set, even when a go arrives afterwards. It is waited for next, for at most 0.5 s (`LOCAL_DELETION_STOP_FIRST_SECONDS`), so that the monitor can still forget the files it deleted. If it is in a request to Data Hub, it gets the rest of the time the uploads have, after step 3.
 2. The file monitor is told to stop (the stability checker is signalled and the observer is waited for, at most 5 s), and then the stability checker is waited for. watchdog's `Observer.stop()` joins its emitter threads with no timeout, so `FileMonitor.stop` runs it on its own thread and waits for the stop and the observer's thread together for the 5 s (watcher 1.4.3). An observer stuck on a hung network share is then left behind, as a daemon thread, instead of holding the stop.
 3. The upload worker is stopped. Steps 2 and 3 wait for uploads in progress until 15 s into the stop, which is the deadline less the reserve. A thread that is still running then is cut off: `Uploader.abort()` ends each PUT and each hash in progress at its next read, and each thread gets at most 1 s more (`STOP_MIN_WAIT_SECONDS`).
 4. The heartbeat loop is stopped. It ticks until this step, so a long upload doesn't leave a gap in the heartbeats. A tick in progress is waited for until 15 s into the stop, and for at least 1 s. A tick that is still running after that is left behind: it is a daemon thread and ends with the process. If its request is slow, its `watching` heartbeat can reach the server after the final one, which then looks like a watcher that was killed.
 5. The `watcher_stopped` event is queued and the events are flushed, so the server hears the event before it sees the watcher stopped. The flush is done in time to leave the final heartbeat its share, which is the last 5 s of the budget (`STOP_FINAL_HEARTBEAT_SECONDS`), or half of what is left when less than 10 s remain. It retries as the usual flush does (3 attempts, waiting 1 s and 2 s), but only while a retry would have a second left to run, and only after a connection error or a 5xx. After a read timeout it doesn't retry, because the server may already have stored the batch and the events route has no dedup, so a retry could store it twice. Events that don't get out stay saved in the state DB (from 1.4.3) and are sent after the next start; before 1.4.3 they were dropped. A batch the server refuses with a 4xx is dropped either way.
 6. The final `stopped` heartbeat is sent with what is left of the budget, with the reason chosen at the top of the stop. The two requests have the client's usual timeout (`DEFAULT_TIMEOUT`: 5 s to connect and 30 s to read), cut down by `timeout_until` so that each fits in its time, so a server that answers in several seconds still gets the event and the heartbeat. The final heartbeat is sent even when the deadline has passed, with a short timeout.
-7. The event reporter's store is detached, after a wait of at most 2 s (`STOP_FLUSH_WAIT_SECONDS`), within what is left of the budget, for a flush that a tick left running (see [Saved events](#saved-events)). Then the state DB is closed, unless the upload worker or the stability checker is still running, which leaves it open because the process is about to end.
+7. The event reporter's store is detached, after a wait of at most 2 s (`STOP_FLUSH_WAIT_SECONDS`), within what is left of the budget, for a flush that a tick left running (see [Saved events](#saved-events)). Then the state DB is closed, unless the upload worker, the stability checker or the deletion worker is still running, which leaves it open because the process is about to end.
 
 Against a server that doesn't answer and with no uploads running, a stop therefore waits for a stuck heartbeat tick until 15 s, tries the event for 5 s and the final heartbeat for 5 s, and ends at 25 s.
 
 A stop for a preshutdown is the same sequence with a budget of 7 s (`SYSTEM_SHUTDOWN_STOP_BUDGET_SECONDS`) and much shorter waits:
 
-1. `Uploader.abort()` runs first instead of `request_stop()`. Each PUT and each hash in progress ends at its next read.
+1. `Uploader.abort()` runs first instead of `request_stop()`. Each PUT and each hash in progress ends at its next read. The deletion worker is waited for, for at most 0.5 s.
 2. The file monitor is stopped, waiting at most 1 s for the observer and its stop and 1 s for the stability checker (`SYSTEM_SHUTDOWN_JOIN_SECONDS`).
 3. The upload worker is stopped, waiting at most 1 s. There is no second wait.
 4. A heartbeat tick in progress is waited for 1 s at most.
@@ -536,6 +536,93 @@ The server checks settings with the same rules for web edits, for `from-pc` revi
 
 The new request fields are ignored by servers that don't know them. A server without config revisions leaves `config_revision` out of its replies, so the watcher never fetches anything. A 404 from a config-revision endpoint means either no revisions yet or an older server. Either way there is nothing to apply, and it is logged once per process. An older server rejects the `waiting` heartbeat status, so a waiting watcher shows as offline there.
 
+## Deleting uploaded files from the PC
+
+From watcher 1.6.0, the watcher can permanently delete a local file once Data Hub has confirmed that S3 holds the same bytes, so instrument drives don't fill up. It is off by default. An admin sets it per instrument: a mode (`off`, `dry_run` or `delete`) and how many days a run has to be quiet before its files are due. The setting lives on the instrument in Data Hub, not in the watcher's settings, so switching it off takes effect before the next file. Data Hub refuses `dry_run` and `delete` while the instrument's watcher is older than 1.6.0, or hasn't sent a heartbeat that says its version.
+
+Data Hub decides which files are due and gives the go for each one. The watcher never picks a file itself. The watcher's side is `local_deletion.py` (`LocalDeletionWorker` and `LocalDeleter`) with the path checks in `paths.py`, and the server's side is `web/lib/api/local-deletion/`. A mistake here destroys research data, so read the rules at the top of `local_deletion.py` before you change anything in it.
+
+### The worker
+
+`build_runtime` makes one `LocalDeletionWorker` per runtime, with a thread of its own. It asks for the list (`POST /watchers/:id/local-deletions/list`) every 60 seconds (`LOCAL_DELETION_POLL_INTERVAL_SECONDS`), for the first time one interval after the start, and again at once after a batch that got somewhere. The answer has the mode, the version of the setting (`policy_version`, which goes up with every change) and at most 20 files, from the oldest runs first.
+
+Every request states the watch folder, and so does every upload-URL request. It is the folder as the settings resolved it when they were loaded, the same text the heartbeat reports. Data Hub stores it with each uploaded file and lists only files that came from the folder the watcher runs now. Files uploaded before 1.6.0 have no folder, and get the one that the instrument's first list requests state. Data Hub doesn't change it later, so the worker asks for a list only while the watch folder is available and still resolves to the folder it states (`_folder_is_the_one_stated`). A mapped drive or a link that wasn't there when the settings were loaded fails that check. The worker then logs one warning and looks again at every poll. Usually a restart is what helps, because it loads the settings again.
+
+**The idle rule.** The worker starts a file only while the watcher is idle: no upload is in flight, and no file is waiting to become stable. It waits up to one interval for that, and then leaves the rest of the batch to the next poll. A hash that is under way ends when either starts. Rows in `pending_uploads` don't count as work, because a row can stay for good.
+
+### One file, step by step
+
+`LocalDeleter.check_and_delete` does the work on one listed file. Each step that finds a doubt keeps the file.
+
+1. **Path.** `locate_exactly` turns the listed path into one inside the watch folder. A path that leaves the folder or goes through a symlink or a junction, and anything that isn't a regular file, is kept as `unsafe_path`.
+2. **Missing file.** A file that isn't there is reported as `not_found`, but only after a look at the watch folder itself. When the folder is gone, doesn't answer, or resolves to another place than it did when the settings were loaded, the poll ends and nothing is reported.
+3. **Read.** The watcher reads the first byte. A file that can't be opened is kept as `locked`. One marked read-only (no write permission for anyone, which on Windows is the read-only attribute) is kept as `read_only`.
+4. **Hash.** The watcher notes the size and the times, hashes the whole file (`file_digests`), and compares the size and the times again. A file that changed meanwhile is left for a later poll.
+5. **Confirm.** `POST /watchers/:id/local-deletions/:fileId/confirm` sends the size, the CRC64NVME, the folder and the `policy_version`. Data Hub checks everything again, reads the object's own size and checksum from S3, and compares them. Only `go: true` is a permission, for this file and now. It is never kept for later.
+6. **Intent.** The watcher saves a note in `local_deletions` that it is about to delete the file. If that write fails, the file stays.
+7. **Last look.** The path, the size, the times and the stop signal are checked once more, and so is the production rule below.
+8. **Delete.** `os.unlink` on that one path, while the uploader's hold on it keeps an upload of the same path from starting. A delete that is refused keeps the file, as `locked` when another program has it open and as `read_only` when a permission is missing.
+9. **Empty folders.** `os.rmdir` removes the folders that the delete left empty, from the inside out. It stops at the first one that holds anything or is a link, and always at the watch folder. Nothing is ever deleted recursively.
+10. **Outcome.** `deleted` replaces the note, goes to Data Hub with `POST /watchers/:id/local-deletions/results`, and once Data Hub acknowledges it, the watcher forgets the path (see [Forgetting one file](#forgetting-one-file)).
+
+A dry run does steps 1 to 5. Data Hub counts what would have been deleted at step 5, and the watcher reports the rest (`not_found`, `kept`) with `dry_run: true`. No file is deleted and no path is forgotten.
+
+### What the watcher does with each answer
+
+| Answer | What the watcher does |
+| --- | --- |
+| Confirm: `go: true` | Goes on to step 6. In a dry run a go would break the contract, so it is logged as an error and not used. |
+| Confirm: `dry_run`, `changed` or `s3_unverified` | Goes on with the next file. Data Hub has recorded the answer. A file checked in a dry run isn't listed again under the same version of the setting. In `delete` mode, a `changed` file isn't listed again until the setting changes, and an `s3_unverified` one is after a day, or when the setting changes. An object that S3 holds without a checksum waits for a change of the setting. |
+| Confirm: `waiting_upload` or `folder_mismatch` | Goes on with the next file. Data Hub records nothing, so the watcher leaves the file alone for 10 polls (`LOCAL_DELETION_SET_ASIDE_INTERVALS`), or until the setting changes, instead of hashing it at every poll. The list leaves such files out, so this happens only when something changed after the list was made. |
+| Confirm: `policy_changed` | Drops the rest of the batch and asks for a new list at once. |
+| Confirm: no connection, a timeout or a 5xx | Counts as no. The batch ends, and the file is left alone for 10 polls. |
+| Confirm: a 4xx, or a reply it can't read | Counts as no. The file is left alone for 10 polls, and the next one gets its turn. |
+| Results: the file is in `acknowledged` | Drops the outcome. Forgets the path if the file is gone (`deleted` or `not_found`, and not in a dry run). Data Hub lists a `locked` file again after a day or when the setting changes, and a `read_only` or `unsafe_path` one when the setting changes. |
+| Results: not in `acknowledged`, no connection, or a 5xx | Keeps the outcome and sends it again at the next poll. |
+| Results: a 4xx, other than a missing route | Drops the batch and forgets no path. Data Hub then lists the files again. A deleted one is reported as `not_found`, which Data Hub records as `deleted` when it gave a go within the last day. |
+| List: the mode `off` | Does nothing. |
+| List: a 404 that isn't from the API | The server is older than this feature. The worker logs it once and ends until the next start. |
+
+### Outside production
+
+A PC can switch between environments, which share the watch folder but not the S3 bucket. A file that only staging has must stay on the PC for production to upload. So a watcher whose `environment` isn't `production` treats `delete` as a dry run. It says so in its confirm requests (`dry_run: true` with `dry_run_reason: "environment"`), and Data Hub stores the reason for the settings page.
+
+`DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION=1` in the watcher's environment or env file lets such a watcher delete. It is for tests and local development, and any value but `1` is ignored with a warning (see [Test-only overrides](#test-only-overrides)). The rule is `may_delete_files`, and it is checked twice: when the work on a file begins, and in the last look, right before the delete.
+
+### The notes, and what a crash leaves
+
+The `local_deletions` table of the state database carries a file over a crash. Each row belongs to a watcher ID and is in one of three states:
+
+| State | Meaning | After a crash |
+| --- | --- | --- |
+| `intent` | The watcher is about to delete the file. | If the file is gone, the folder answers, and the row is for the folder the watcher runs, the file is recorded as `deleted`. Otherwise the row is dropped. A file that is still there needs a new listing and a new go. |
+| `outcome` | What became of the file. Data Hub hasn't acknowledged it. | It is sent again at the first poll. Data Hub drops a repeat without counting it again. |
+| `acknowledged` | The file is gone and Data Hub knows. The path isn't forgotten yet. | `forget_deleted_files` forgets it at the next start, before the runs are loaded and the folder is scanned. |
+
+The worker settles intents when it starts and at every poll, so a failed write of an outcome is made good without a restart. A watcher that registered again on the same PC deletes the intents and outcomes of the earlier registration, and still forgets the paths that one had left.
+
+While a file has a row that says it was deleted, or was found missing, the uploader counts it as uploaded and not as a missing file (`Uploader._was_deleted_locally`).
+
+### Forgetting one file
+
+The watcher ignores a file at a path it already has in a run. So after a delete it forgets the path, and a later file there counts as new. This happens only once Data Hub has acknowledged a real `deleted` or `not_found`.
+
+- `FileMonitor.request_forget` takes the path from any thread. The stability checker carries it out at its next check, because only that thread may touch the run detector.
+- `RunDetector.forget_file` clears the path from the state database (`StateDB.forget_path`, in one transaction with the `local_deletions` row) and from the run's file list, and moves both of the run's cursors so that the run's next file is still reported.
+- The checker then looks at the path again. A file that landed there before the path was forgotten is queued like a new one.
+
+What Data Hub makes of a new file at such a path depends on whether it is the same file. One with the same size and creation time maps back to the old record, and nothing is uploaded. A different one gets a record of its own, under a name such as `scan~1a2b3c4d.csv`. The rules are at the top of `web/lib/api/run-file-identity.ts`.
+
+### Known limits
+
+- An instrument that always has a file waiting to become stable is never idle, so nothing is ever deleted from its PC.
+- A file whose check never ends in an answer keeps its place in the list of 20. That is one so large that new work interrupts every hash of it, or one that changes during each check. Twenty of those in the oldest runs would hold up all the others.
+- On Windows, a dry run can count a file as one it would delete when the delete itself would be refused, because another program has the file open and shares it for reading only. The dry run only tries to read the file.
+- On Windows, the last look can't see that a file was rewritten since its hash if the program kept its size and put its modification time back. On Linux and macOS the file's change time shows it.
+- Outside production, a machine that opts in after a dry run isn't given the files the dry run already checked, until the setting changes.
+- A watch folder that resolves differently from one start to the next, such as a mapped drive that wasn't connected when the watcher loaded its settings, counts as two folders. While the folder doesn't resolve to the one it loaded, the watcher asks for no list and deletes nothing. The files it uploads in that time are recorded under the folder as it was loaded, so later starts, which state the other one, don't get them listed.
+- A file that was changed after its upload is kept, and the watcher doesn't upload the new version, with or without retention.
+
 ## Local state
 
 The watcher maintains one SQLite database per environment at `~/.data-hub/watcher-<environment>.db` (e.g. `watcher-production.db`). `watch` and `upload` use that folder even when started with `--config`. The Windows service keeps the database beside the config file stored in its registry key instead; `state_db_dir` in `constants.py` holds both rules. Isolating state per environment is what lets a PC switch back and forth without one environment's uploads being recorded against another. A pre-multi-environment `~/.data-hub/watcher.db` is renamed to the active environment's file on first start. Each database has the following tables:
@@ -546,6 +633,7 @@ The watcher maintains one SQLite database per environment at `~/.data-hub/watche
 - `baseline_files` — files that already existed on disk when a `new-only` environment was first entered, keyed on `relative_path`. A baseline row means "skip" (never uploaded), as opposed to `uploaded_files` which means "sent". Unlike `uploaded_files`, baseline rows are never pruned. Empty in `full`-scan (production) environments.
 - `pending_uploads` — auto-mode uploads that have not succeeded yet, keyed on `relative_path`. A row is added in the transaction that records the accepted run report and its `detected_files` rows (from 1.4.1; before that, a separate write when the run detector handed the file to the uploader), so an auto-mode file is never recorded as reported without one. Files reported without upload (the report-only rescan after a config change) never get a row, and neither does anything in manual mode. A row is removed when the file is uploaded by any path. On startup the upload worker retries every row once. Each start counts as one attempt, including a retry that raised an unexpected error; after `MAX_PENDING_UPLOAD_ATTEMPTS` (3) the row is dropped with an `upload_retries_exhausted` event. From 1.4.5 every failed attempt is reported to Data Hub, and the last one drops the row only once Data Hub has the report (see [Files the watcher gives up on](#files-the-watcher-gives-up-on)). A file that can't be read yet isn't an attempt (from 1.4.2): its row keeps its count, and the upload worker tries the file again on every poll (see **Uploader** above). Nor is a file of a run that Data Hub refused as deleted (from 1.4.3): its row keeps its count and stays, and each start asks the server one or a few times for the run. A row whose file is no longer on disk is dropped with a `pending_upload_missing` event, or from 1.4.5 once Data Hub has the report. While the watch folder itself is gone or not answering, no row is dropped and no attempt is counted (from 1.4.3; see [The waiting state](#the-waiting-state)). `detected_files` can't serve this purpose: hydration treats every reported file as handled, and `uploaded_files` is pruned while `detected_files` is not, so "detected but not uploaded" would also match every file uploaded more than 90 days ago.
 - `pending_events` — events the watcher queued that the server hasn't taken yet (from 1.4.3), tagged with the watcher ID, and sent after a restart if the process was killed first. See [Saved events](#saved-events). A watcher that registered again on the same PC keeps the file, and its predecessor's rows are deleted at start. Rows are deleted as soon as the server has the events. An older watcher ignores the table.
+- `local_deletions` — files the watcher is deleting from the PC, what became of listed files until Data Hub knows, and paths it still has to forget (from 1.6.0), keyed on `(watcher_id, file_id)`. See [The notes, and what a crash leaves](#the-notes-and-what-a-crash-leaves).
 - `meta` — a small key/value store. Holds the preview deployment URL the database was seeded against, so the watcher can reset local state when a preview is redeployed to a new URL. From 1.4.0 it also holds the config revision bookkeeping described in [Config revisions from the web app](#config-revisions-from-the-web-app): `config_revision_seen` and `config_revision_unsent_result`, plus `config_revision_watcher_id`, the watcher those belong to. From 1.5.0 it holds `applied_config`, the record of the applied settings, which is where the watcher's settings live on the PC. The 1.4 keys `config_revision_applied` and `config_synced_checksum` are read once by the settings migration and removed when the first record is stored.
 
 Logs are written to `C:\ProgramData\DataHubWatcher\watcher.log` on Windows and `~/.data-hub/watcher.log` on macOS/Linux (10 MB rotating, 5 backups). Both the CLI `watch` command and the Windows service write to the same file so a single `Get-Content -Wait` (or `tail -F`) covers all entry points.
@@ -579,6 +667,8 @@ Because `watch` and the Windows service keep state in different folders, the com
 
 This is how a file the watcher already marked as uploaded gets a second chance after the server learns to keep same-named files from different folders.
 
+From 1.6.0 a running watcher forgets the files it deleted itself, one path at a time (see [Forgetting one file](#forgetting-one-file)).
+
 ### Adding a server behavior that needs a newer watcher
 
 1. Ship the watcher change and bump `[project].version` in `watcher/pyproject.toml`.
@@ -601,6 +691,8 @@ The watcher's primary observability surface is the per-watcher event log served 
 | `run_reported` | A run was POSTed to the API for the first time. |
 | `file_uploaded` / `upload_failed` | Per-file upload outcome. `file_uploaded` details carry `s3_key` and `sha256` and, from 1.3.0, `size_bytes`, `prep_seconds` (hashing and the upload-URL request, which run together, or one after the other for a file that was found unreadable before, from 1.4.2), `upload_seconds` (from the first upload slot taken until the single PUT succeeds or the multipart complete call returns, so later waits for a slot and retry backoff count, and, from 1.4.3, the second hash of a restart after a rejected checksum), and `part_count` (1 for a single PUT). `upload_failed` carries the S3 key and last error. The one for a run that Data Hub refused as deleted (from 1.4.3) carries `error`, `reason: "run_deleted"` and `run_id` instead, and no S3 key. From 1.4.2 `upload_failed` is also queued, once per file, when a file can't be read yet (see **Uploader** above): the message reads `Can't read scan.csv yet (Permission denied). Trying again on each upload poll.` (on Windows, the reason is the OS's text for the sharing violation), and `details` carry `error` (the OS error text), `will_retry: true`, `relative_path`, `run_id` and, for a requested file, `file_id`. The event for the upload itself follows once the file goes through. |
 | `upload_requests_cancelled` | The server writes this one, never the watcher, and `POST /watchers/:id/events` rejects it. A run was deleted while some of its files waited in the upload queue, so the server reverted them to `detected`. It goes on the instrument's active watcher, and none is written when the instrument has no active watcher. `details` is `{kind: "upload_requests_cancelled", reason: "run_deleted", run_id, cancelled_count}`. Only run deletion uses this type. The other server-side cancellations keep theirs: a watcher stop or removal and an instrument retirement write `watcher_stopped`, the offline sweep writes `error`, and a `watch_directory` change writes `config_synced`. All of them put `kind: "upload_requests_cancelled"` in `details`. |
+| `local_files_deleted` / `local_files_kept` | The server writes these, never the watcher (1.6.0): running totals of the files that left the PC, and of the ones that were due and didn't. For each version of the setting there is one of each per run, or one of each in all for a dry run. The same row goes up as the watcher reports more files. `details` carries `mode`, `dry_run`, `policy_version`, `file_count` and `size_bytes`, and for `local_files_kept` the count of each reason in `reasons`. |
+| `local_retention_changed` | The server writes this one when an admin changes an instrument's local file retention, or when a new registration steps it down from `delete` to `dry_run`. `details` carries `from`, `to`, `policy_version`, `reason` and `changed_by`. |
 | `update_started` / `update_succeeded` / `update_failed` | Auto-update lifecycle. `update_succeeded` is emitted from the *next* process startup once the new version is confirmed to be loaded. |
 | `error` | Generic bucket; use `details.kind` to discriminate (table below). |
 
@@ -628,6 +720,8 @@ The watcher's primary observability surface is the per-watcher event log served 
 | `upload_retries_exhausted` | An auto-mode upload still failed after `MAX_PENDING_UPLOAD_ATTEMPTS` watcher starts and is no longer retried. It can still be requested from the run page. From 1.4.5 only on a server without the upload-failures route. `details` includes `relative_path`, `run_id`, `attempts`. |
 | `pending_upload_missing` | An auto-mode upload waiting for a retry was no longer on disk, so the retry was dropped. From 1.4.5 only on a server without the upload-failures route. `details` includes `relative_path`, `run_id`. |
 | `update_check_failed` | `GET /watchers/:id/update-check` failed for 3 consecutive attempts (~3 hours of going dark on the update channel). |
+| `local_file_not_confirmed` | Written by the server (1.6.0). S3 couldn't confirm the copies of files that were due to be deleted from the PC, so the files stay. One per run and version of the setting, with a `file_count` and a few paths in `examples`. |
+| `local_deletion_without_go` | Written by the server (1.6.0). The watcher reported files as deleted that the server had given no go for, which only a bug can cause. Counted like `local_file_not_confirmed`. |
 | `watch_directory_unavailable` | The watch folder was missing, unreadable, not answering (`watch_directory not responding`) or can't be watched (`watch_directory can't be watched`), so the watcher entered the [waiting state](#the-waiting-state), at startup or, from 1.4.3, while it was running. `details` includes `watch_directory`, `reason`. |
 
 ### How the web app shows events
@@ -687,17 +781,18 @@ The auto-updater's idle check reads `last_files_uploaded`. `take()` sets it, fro
 
 ## Test-only overrides
 
-The [end-to-end suite](testing.md#end-to-end-tests-of-the-watcher) runs the real watcher, and the watcher's timers are minutes long. These environment variables shrink them and point self-update at a local package index, so the suite doesn't have to wait or patch the process it tests. They exist for that suite only. Don't set them on a lab PC. They are left out of the operator docs on purpose.
+The [end-to-end suite](testing.md#end-to-end-tests-of-the-watcher) runs the real watcher, and the watcher's timers are minutes long. These environment variables shrink them, point self-update at a local package index, and let a watcher outside production delete local files, so the suite doesn't have to wait or patch the process it tests. They exist for that suite and for local development only. Don't set them on a lab PC. They are left out of the operator docs on purpose.
 
 | Variable | Replaces |
 | --- | --- |
 | `DATA_HUB_WATCHER_HEARTBEAT_INTERVAL_SECONDS` | `HEARTBEAT_INTERVAL_SECONDS` (60). The heartbeat interval, including the waiting state's heartbeat. The [waiting state](#the-waiting-state) rechecks its folder on every heartbeat tick, and from 1.4.3 so does a running watcher, so this also sets how often either does. It is the base of the waiting state's start-failure backoff, which doubles from one interval up to `WAITING_START_RETRY_MAX_SECONDS` (15 minutes). |
-| `DATA_HUB_WATCHER_UPLOAD_POLL_INTERVAL_SECONDS` | `UPLOAD_POLL_INTERVAL_SECONDS` (60). How often the upload worker polls the server's upload queue. |
+| `DATA_HUB_WATCHER_UPLOAD_POLL_INTERVAL_SECONDS` | `UPLOAD_POLL_INTERVAL_SECONDS` (60). How often the upload worker polls the server's upload queue. From 1.6.0 also `LOCAL_DELETION_POLL_INTERVAL_SECONDS` (60), how often the deletion worker asks for its list. |
 | `DATA_HUB_WATCHER_UPDATE_CHECK_INTERVAL_TICKS` | `DEFAULT_CHECK_INTERVAL_TICKS` (60). Heartbeat ticks between auto-update checks. |
 | `DATA_HUB_WATCHER_UPDATE_IDLE_TICKS` | `DEFAULT_IDLE_TICKS_REQUIRED` (5). Idle heartbeat ticks before a non-mandatory update may install. |
 | `DATA_HUB_WATCHER_INDEX_URL` | `DEFAULT_INDEX_URL` (`https://pypi.org/simple/`). The index that `self-update`, the in-process updater and the Windows upgrade worker install from. |
+| `DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION` | The rule that a watcher outside `production` never deletes a local file (1.6.0). Only `1` turns it on. See [Outside production](#outside-production). |
 
-The values are read when they are needed, never at import. The interval and tick variables are read each time the supervisor builds a runtime or a waiting state. That happens at startup, again after a config revision rebuilds the watcher, and again each time the waiting state tries to start watching again, whether the attempt works or not. The upload poll interval only matters to a runtime, because the waiting state has no upload worker. The heartbeat variable is also read when a failed start schedules its retry. The index is read each time an upgrade is dispatched, and by `self-update`.
+The values are read when they are needed, never at import. The interval and tick variables are read each time the supervisor builds a runtime or a waiting state. That happens at startup, again after a config revision rebuilds the watcher, and again each time the waiting state tries to start watching again, whether the attempt works or not. The upload poll interval only matters to a runtime, because the waiting state has no upload worker. The heartbeat variable is also read when a failed start schedules its retry. The index is read each time an upgrade is dispatched, and by `self-update`. The switch for local deletes is read each time the supervisor builds a runtime.
 
 The watcher announces the overrides once, when it starts. `WatcherSupervisor.start` logs one warning that lists every override with a usable value, and it reports any unusable value then too. The warning appears even when only the index URL is set, which would otherwise go unmentioned until an upgrade installs from it. Both `watch` and the Windows service call `start` after they have loaded their env files and set up logging, so the warning reaches the log file and, on Windows, the Event Log. It is made once per process. `self-update` doesn't go through the supervisor, so it makes the same announcement the first time it reads an override.
 

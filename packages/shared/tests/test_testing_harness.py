@@ -452,13 +452,15 @@ def test_start_test_server_creates_and_uses_the_database_the_variable_names(
         pass
 
     # It looks for the database by name on the `postgres` database, creates it when it
-    # is missing, and points the schema push at it.
-    assert dsns == ["dbname=postgres user=postgres password=postgres host=127.0.0.1 port=5432"]
-    [(lookup, lookup_params), (create, _)] = executed
+    # is missing, adds the extension the schema needs to it, and points the schema push at it.
+    login = "user=postgres password=postgres host=127.0.0.1 port=5432"
+    assert dsns == [f"dbname=postgres {login}", f"dbname=data_hub_e2e {login}"]
+    [(lookup, lookup_params), (create, _), (extension, _)] = executed
     assert "pg_database" in lookup
     assert lookup_params == ("data_hub_e2e",)
     assert "CREATE DATABASE" in repr(create)
     assert "data_hub_e2e" in repr(create)
+    assert extension == "CREATE EXTENSION IF NOT EXISTS pg_trgm"
     assert pushed_urls == ["postgres://postgres:postgres@127.0.0.1:5432/data_hub_e2e"]
 
 
@@ -592,6 +594,21 @@ def test_start_test_server_does_not_count_a_failed_build_as_built(
 # ---------------------------------------------------------------------------
 # npx
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_a_schema_push_that_stops_at_an_error_fails_although_it_exits_with_0(
+    monkeypatch: pytest.MonkeyPatch, stream: str
+) -> None:
+    printed = {"stdout": b"[i] Pulling schema\n", "stderr": b""}
+    printed[stream] += b'error: operator class "gin_trgm_ops" does not exist\n    at query\n'
+    result = SimpleNamespace(returncode=0, **printed)
+    monkeypatch.setattr(testing.subprocess, "run", lambda *args, **kwargs: result)
+
+    with pytest.raises(RuntimeError, match="gin_trgm_ops"):
+        testing._run_npx("npx", ["drizzle-kit", "push"], what="drizzle-kit push", env={})
+    # Only the push does that. Another command's exit code says enough.
+    testing._run_npx("npx", ["next", "build"], what="Next.js build", env={})
 
 
 def test_resolve_npx_returns_the_path_shutil_finds(monkeypatch: pytest.MonkeyPatch) -> None:

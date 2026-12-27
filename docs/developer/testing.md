@@ -123,7 +123,8 @@ def integration_env() -> Generator[IntegrationEnv, None, None]:
 ```
 
 `start_test_server()` creates the test database (`data_hub_test` unless
-`DATA_HUB_TEST_PGDATABASE` says otherwise) if missing, pushes
+`DATA_HUB_TEST_PGDATABASE` says otherwise) if missing, creates the `pg_trgm`
+extension in it, which the schema's search indexes need, pushes
 the Drizzle schema via `npx drizzle-kit push --force`, seeds a deterministic
 `watcher_release_config` row, builds Next.js (once per process, see below) and
 starts `next start` on a free port, waits for it to respond, seeds a test user +
@@ -458,7 +459,7 @@ shared code is the package `watcher/e2e/e2e_support/`, which pytest finds throug
 | `drivers` | `WatcherDriver`, the only way a test starts, stops, kills or inspects the watcher. `CliDriver` runs the process on POSIX. See [Drivers](#drivers) |
 | `service_driver`, `windows_scm` | `WindowsServiceDriver`, which installs and drives the real Windows service, and the commands it runs (`sc.exe`, `reg.exe`, `schtasks.exe`, PowerShell for the Event Log) with the parsing of what they print. They import on any platform, and `watcher/tests/test_e2e_service_driver.py` tests them with a fake machine |
 | `server` | `ServerView`: the watcher row, the status the web app shows (`stale` included) and the watcher list route's rows (`list_watchers`), events, heartbeats, files, runs and their derived status, helpers that make a timestamp old, and the S3 stand-in's objects. It has `wait_for_*` methods that fail with a dump of the server's state |
-| `admin` | `Admin`: the actions of a person in the web app, through the real routes. Request upload, delete and restore a run, dismiss a file, change an instrument's status, deregister a watcher, save a config revision, set the release, revoke a token, run the cron sweep |
+| `admin` | `Admin`: the actions of a person in the web app, through the real routes. Request upload, delete and restore a run, dismiss a file, change an instrument's status, deregister a watcher, save a config revision, set the local file retention, set the release, revoke a token, run the cron sweep |
 | `waiting` | `wait_until`, the deadline poll behind every wait, and `stays_true` for "this must not happen". Tests never sleep for a fixed time. A timeout shows the last value seen. `known_bug()` and `KnownBugStillPresent` are for [tests of known bugs](#the-transition-catalog) |
 | `proxy_helpers` | What several scenario files do with the fault proxy. `silence_heartbeats` keeps a watcher's heartbeats from reaching the server, so a killed watcher's last heartbeat can be aged without one still on its way refreshing it. `wait_for_answer` waits until the proxy has noted the server's answer to a request. A test needs it before it reads `upstream_status` right after waiting for the server's state, because the server stores a file before it answers. `stopped_heartbeats` returns the bodies of the `stopped` heartbeats the watcher sent. A test reads the `status_reason` of an old process's final heartbeat there, because the server clears the reason on the watcher's row when the watcher heartbeats again |
 | `platforms` | Which kind of driver a `@pytest.mark.platforms(...)` test is for, and when a run skips it |
@@ -535,10 +536,11 @@ What a driver offers:
   switches for the watcher's own database: `stall_writes(table)` makes its next insert into the
   table take minutes (a watcher stuck inside it is killed when the block ends, and the trigger is
   always dropped) and `fail_writes(table, message)` makes inserts fail and roll back their
-  transaction. `wait_for_state_db_busy(hold_seconds)` waits until another process has held the
-  database's write lock for that long without a break, which is how a scenario knows the watcher
-  is stuck inside a stalled write without depending on which of its writes share a transaction.
-  A test never opens the database itself.
+  transaction. `stall_writes` can stall a delete instead (`operation="DELETE"`), or only the rows
+  that match a condition (`when=`). `wait_for_state_db_busy(hold_seconds)` waits until another
+  process has held the database's write lock for that long without a break, which is how a
+  scenario knows the watcher is stuck inside a stalled write without depending on which of its
+  writes share a transaction. A test never opens the database itself.
 
 Nothing supervises a watcher that runs as a CLI process. After an update it exits with code 1 and
 stays down, and `await_upgrade_restart` is the driver standing in for a supervisor and starting
@@ -611,8 +613,8 @@ the past to cross the 5-minute stale mark and the 15-minute sweep grace.
 The watcher and the server routes it calls are small state machines. `e2e_support/catalog/`
 lists every transition once, with an ID such as `file.pending->stable`, in one module per
 machine (`setup_startup`, `detection`, `upload_auto`, `upload_queue`, `heartbeat_status`,
-`events`, `registration_tokens`, `config_sync`, `settings_migration`, `shutdown`,
-`self_update`, `windows_service`). Each transition has a status:
+`events`, `registration_tokens`, `config_sync`, `settings_migration`, `local_deletion`,
+`shutdown`, `self_update`, `windows_service`). Each transition has a status:
 
 - `covered`: a test shows it.
 - `xfail_bug`: a known gap. The test asserts the intended behavior, so it fails today and fails

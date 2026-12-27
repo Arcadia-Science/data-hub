@@ -236,6 +236,7 @@ If the instrument is set to delete uploaded files and one is still on the PC, ch
 - The run page doesn’t say **Kept on the PC: watch folder changed**. The watcher leaves files from an earlier watch folder alone
 - The file has no **Kept on the PC** line under its status on the run page. [Why a file was kept](/docs/delete-files-from-instrument-pcs#why-a-file-was-kept) explains each reason and what to do. After you fix the cause, the watcher tries the file again when the setting changes; see [When the watcher tries a kept file again](/docs/delete-files-from-instrument-pcs#retries)
 - The watcher gets some idle time. It deletes files only while nothing is uploading and no new file is still being written
+- The watch folder was there when the watcher started. If it’s on a mapped drive or behind a link that was connected later, the watcher deletes nothing and writes a warning to `watcher.log`. Restart the watcher while the drive is connected
 
 ## Automatic updates never happen [#auto-update-never-fires]
 

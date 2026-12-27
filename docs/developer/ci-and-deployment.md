@@ -67,11 +67,11 @@ Runs the end-to-end suite described in [Testing](testing.md#end-to-end-tests-of-
 
 A push to `production` doesn't run it, so a watcher release runs the suite once, on its tag. A release with server changes only gets no end-to-end run unless you start one by hand.
 
-The `linux` job (`ubuntu-latest`, 45-minute limit):
+The `linux` job (`ubuntu-latest`, 55-minute limit):
 
 1. Starts a Postgres 17 service container and installs Node.js 24, `uv`, the web packages (`npm ci`) and the Python packages.
 2. Downloads the wheel artifact, when one is named.
-3. `make py-test-e2e`, with `DATA_HUB_E2E_ARTIFACTS` set to a folder under the runner's temp directory. The step has a 35-minute limit of its own, under the job's, so a hung test fails the step and the steps after it still run (a job that hits its own limit is cancelled with no chance to upload). `pytest` prints the stack of every thread when one test takes longer than 5 minutes (`-o faulthandler_timeout=300` in the Makefile target), which shows where a hang is.
+3. `make py-test-e2e`, with `DATA_HUB_E2E_ARTIFACTS` set to a folder under the runner's temp directory. The step has a 45-minute limit of its own, under the job's, so a hung test fails the step and the steps after it still run (a job that hits its own limit is cancelled with no chance to upload). `pytest` prints the stack of every thread when one test takes longer than 5 minutes (`-o faulthandler_timeout=300` in the Makefile target), which shows where a hang is.
 4. If the tests fail or the job is cancelled, uploads that folder as the `watcher-e2e-linux-artifacts` artifact (kept 14 days): per failed test, or for the test that was running when the run was cancelled, the watcher logs and state database, the server log, the fault proxy's request log, and a listing of the S3 stand-in.
 
 The `windows` job (`windows-latest`, 90-minute limit) runs the same suite against the real Windows service, with `DATA_HUB_E2E_DRIVER=service`. The suite installs the watcher with `uv tool install`, sets it up with `init` and `service install`, and drives the service from outside. It has the same triggers and inputs as the `linux` job.

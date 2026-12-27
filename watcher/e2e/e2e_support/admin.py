@@ -7,8 +7,8 @@ MCP server) calls, with the credential that route needs:
 
 * The ``*`` token the harness seeds: request-upload, run delete and restore, file dismiss,
   instrument status, watcher deregistration.
-* A token that lists ``watchers:read`` and ``watchers:admin`` explicitly: config revisions.
-  ``*`` and the legacy coarse scopes are refused there on purpose.
+* A token that lists ``watchers:read`` and ``watchers:admin`` explicitly: config revisions and
+  local file retention. ``*`` and the legacy coarse scopes are refused there on purpose.
 * The signed session cookie of a seeded admin (``seed_admin_session``): the watcher
   release settings (``PUT /api/v1/settings/watcher-release``) and revoking a token.
 * The cron secret: ``/api/cron/upload-queue-sweep``.
@@ -229,6 +229,26 @@ class Admin:
             f"/api/v1/watchers/{watcher_id}/config-revisions",
             headers=self._bearer(self.revision_token),
             json={"base_revision": base_revision, "settings": dict(settings)},
+        )
+
+    # ------------------------------------------------------------------
+    # Local file retention (a token that lists watchers:admin)
+    # ------------------------------------------------------------------
+
+    def set_local_retention(
+        self,
+        instrument_id: str,
+        mode: Literal["off", "dry_run", "delete"],
+        *,
+        days: int | None = 30,
+    ) -> ApiResult:
+        """``PUT`` the instrument's setting for deleting uploaded files from its PC once their
+        run has been quiet for ``days``. The body has the new ``policy_version``."""
+        return self._call(
+            "PUT",
+            f"/api/v1/instruments/{quote(instrument_id, safe='')}/local-retention",
+            headers=self._bearer(self.revision_token),
+            json={"mode": mode, "days": days},
         )
 
     # ------------------------------------------------------------------
