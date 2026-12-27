@@ -98,6 +98,55 @@ export interface InstrumentConfigFields {
   watchDirectory: string | null;
 }
 
+// The fields of an `instrument` section, or of stored revision settings,
+// which use the same key names. Anything missing or oddly shaped is left at
+// its empty value.
+function fieldsFromInstrument(instrument: unknown): InstrumentConfigFields {
+  const fields: InstrumentConfigFields = {
+    watchDirectory: null,
+    filePatterns: [],
+    runDetection: null,
+    uploadMode: WATCHER_DEFAULTS.upload_mode,
+  };
+  if (!isRecord(instrument)) {
+    return fields;
+  }
+  const dir = instrument.watch_directory;
+  if (typeof dir === "string") {
+    fields.watchDirectory = dir;
+  }
+  const patterns = instrument.file_patterns;
+  if (Array.isArray(patterns)) {
+    fields.filePatterns = patterns.map(String);
+  }
+  const detection = instrument.run_detection;
+  if (isRecord(detection) && typeof detection.pattern === "string") {
+    fields.runDetection = { pattern: detection.pattern };
+  }
+  if (instrument.upload_mode === "manual") {
+    fields.uploadMode = "manual";
+  }
+  return fields;
+}
+
+// The `instrument` section of a watcher's `config.yaml`, or null when the YAML
+// is missing, can't be parsed, or has no such section.
+function readInstrumentSection(
+  configYaml: string | null
+): Record<string, unknown> | null {
+  if (!configYaml) {
+    return null;
+  }
+  let doc: unknown;
+  try {
+    doc = YAML.parse(configYaml);
+  } catch {
+    return null;
+  }
+  const instrument = isRecord(doc) ? doc.instrument : null;
+  return isRecord(instrument) && !Array.isArray(instrument) ? instrument : null;
+}
+
 /**
  * The folder, file patterns, run detection and upload mode in a watcher's
  * `config.yaml`, for showing an instrument's state. Unlike `readSettingsFromYaml`
@@ -109,40 +158,66 @@ export interface InstrumentConfigFields {
 export function readInstrumentConfigFields(
   configYaml: string | null
 ): InstrumentConfigFields {
-  const fields: InstrumentConfigFields = {
-    watchDirectory: null,
-    filePatterns: [],
-    runDetection: null,
-    uploadMode: WATCHER_DEFAULTS.upload_mode,
-  };
-  if (!configYaml) {
-    return fields;
-  }
-  let doc: unknown;
-  try {
-    doc = YAML.parse(configYaml);
-  } catch {
-    return fields;
-  }
-  const instrument = (
-    doc as { instrument?: Record<string, unknown> | null } | null | undefined
-  )?.instrument;
-  const dir = instrument?.watch_directory;
-  if (typeof dir === "string") {
-    fields.watchDirectory = dir;
-  }
-  const patterns = instrument?.file_patterns;
-  if (Array.isArray(patterns)) {
-    fields.filePatterns = patterns.map(String);
-  }
-  const detection = instrument?.run_detection;
-  if (isRecord(detection) && typeof detection.pattern === "string") {
-    fields.runDetection = { pattern: detection.pattern };
-  }
-  if (instrument?.upload_mode === "manual") {
-    fields.uploadMode = "manual";
-  }
-  return fields;
+  return fieldsFromInstrument(readInstrumentSection(configYaml));
+}
+
+/**
+ * The stored settings of a watcher's newest applied revision and of its
+ * pending one, each null when there is none. `runningRevisionSettingsSql`
+ * reads both.
+ */
+export interface RunningRevisionSettings {
+  applied: unknown;
+  pending: unknown;
+}
+
+/**
+ * The fields of the settings the watcher runs, for showing an instrument.
+ * `runsAppliedRevision` is `watcherRunsAppliedRevision` of the watcher, and
+ * decides which copy to trust first:
+ *
+ * - Before 1.5.0, or with no known version, the watcher runs its `config.yaml`
+ *   and pushes every edit of it. The pushed file wins, even over an applied
+ *   revision, because an edit Data Hub can't turn into settings is stored
+ *   without a revision.
+ * - From 1.5.0 the watcher runs revisions and stops pushing the file, so the
+ *   newest applied revision wins and the pushed file is only the fallback. The
+ *   exception is a watcher that runs settings Data Hub refused, which are in
+ *   the file it pushed last.
+ *
+ * A file without a readable `instrument` section is skipped. A change waiting
+ * for the watcher doesn't show until the watcher applies it (the settings state
+ * says it's pending), so the pending revision counts only when there is
+ * nothing else, as for a watcher set up with `init` on 1.5.0 before its first
+ * start.
+ */
+export function runningConfigFields(
+  revisionSettings: RunningRevisionSettings | null,
+  configYaml: string | null,
+  runsAppliedRevision: boolean
+): InstrumentConfigFields {
+  const applied = revisionSettings?.applied ?? null;
+  const pushed = readInstrumentSection(configYaml);
+  const running = runsAppliedRevision
+    ? (applied ?? pushed)
+    : (pushed ?? applied);
+  return fieldsFromInstrument(running ?? revisionSettings?.pending ?? null);
+}
+
+/**
+ * The fields of the settings the watcher will start with, for the review of a
+ * pending instrument: the pending revision's when there is one, because the
+ * watcher applies it at its start, else the ones it runs
+ * (`runningConfigFields`).
+ */
+export function startingConfigFields(
+  revisionSettings: RunningRevisionSettings | null,
+  configYaml: string | null,
+  runsAppliedRevision: boolean
+): InstrumentConfigFields {
+  return revisionSettings?.pending
+    ? fieldsFromInstrument(revisionSettings.pending)
+    : runningConfigFields(revisionSettings, configYaml, runsAppliedRevision);
 }
 
 /**

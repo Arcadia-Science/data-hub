@@ -9,10 +9,12 @@
 
 import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { hasScope } from "@/lib/api/scopes";
-import { readInstrumentConfigFields } from "@/lib/api/watcher-config/from-yaml";
+import { runningConfigFields } from "@/lib/api/watcher-config/from-yaml";
 import {
   currentRevisionStatusSql,
   pcEditAwaitingRestartSql,
+  runningRevisionSettingsSql,
+  watcherRunsAppliedRevision,
 } from "@/lib/api/watcher-config/revisions";
 import { computeEffectiveStatus } from "@/lib/api/watcher-status";
 import { type DbExecutor, db } from "@/lib/db";
@@ -84,7 +86,9 @@ export async function getInstrumentWatcherInfo(
         createdAt: watchers.createdAt,
         instrumentStatus: instruments.status,
         instrumentConfirmedAt: instruments.confirmedAt,
+        appliedConfigRevision: watchers.appliedConfigRevision,
         configYaml: watchers.configYaml,
+        runningSettings: runningRevisionSettingsSql,
         configRevisionStatus: currentRevisionStatusSql,
         pcEditAwaitingRestart: pcEditAwaitingRestartSql,
       })
@@ -151,7 +155,11 @@ export async function getInstrumentWatcherInfo(
     const row = activeByInstrument.get(instrumentId);
     let watcher: InstrumentWatcher | null = null;
     if (row) {
-      const fields = readInstrumentConfigFields(row.configYaml);
+      const fields = runningConfigFields(
+        row.runningSettings,
+        row.configYaml,
+        watcherRunsAppliedRevision(row)
+      );
       watcher = {
         id: row.id,
         hostname: row.hostname,
@@ -298,11 +306,14 @@ export async function listInstrumentConnections(
       instrumentConfirmedAt: instruments.confirmedAt,
       watcherId: watchers.id,
       hostname: watchers.hostname,
+      watcherVersion: watchers.watcherVersion,
       status: watchers.status,
       statusReason: watchers.statusReason,
       lastHeartbeatAt: watchers.lastHeartbeatAt,
       createdAt: watchers.createdAt,
+      appliedConfigRevision: watchers.appliedConfigRevision,
       configYaml: watchers.configYaml,
+      runningSettings: runningRevisionSettingsSql,
       pastWatcherCount: sql<number>`(
         select cast(count(*) as int) from ${watchers} as past
         where past.instrument_id = ${instruments.id}
@@ -348,8 +359,11 @@ export async function listInstrumentConnections(
       watcher = {
         hostname: row.hostname,
         lastHeartbeatAt: row.lastHeartbeatAt,
-        watchDirectory: readInstrumentConfigFields(row.configYaml)
-          .watchDirectory,
+        watchDirectory: runningConfigFields(
+          row.runningSettings,
+          row.configYaml,
+          watcherRunsAppliedRevision(row)
+        ).watchDirectory,
       };
     }
     const connection = computeConnection(

@@ -3,6 +3,7 @@
 // share one definition.
 
 import { type Actor, actorDisplayName } from "@/lib/api/actor";
+import type { WatcherConfigState } from "@/lib/api/watcher-config/revisions";
 import type { EffectiveStatus } from "@/lib/api/watcher-status";
 import {
   deriveConfigState,
@@ -31,6 +32,25 @@ export function configNoticeKind(
 }
 
 /**
+ * Whether the watcher runs settings that Data Hub refused. Such a watcher
+ * (1.5.0 and later) reports no applied revision, and the `config.yaml` it
+ * pushed before it moved its settings out of the file can't be read, so Data
+ * Hub can't show what it runs.
+ */
+export function runsRefusedSettings(
+  state: Pick<
+    WatcherConfigState,
+    "reportedProblem" | "running" | "settingsOnServer"
+  >
+): boolean {
+  return (
+    state.settingsOnServer &&
+    state.running === null &&
+    state.reportedProblem !== null
+  );
+}
+
+/**
  * When a watcher picks up a saved change, as a phrase to end a sentence such
  * as "The watcher applies it {phrase}." The watcher learns of a change from its
  * heartbeat reply, so only one that is heartbeating gets "within about a
@@ -55,14 +75,20 @@ export function rejectionReasonText(reason: string | null): string {
 }
 
 /**
- * Who saved a pending change, for "{who} saved a change {time}": "You" when the
- * viewer did, else the person's or token's name. "Someone" when no one was
- * recorded.
+ * Who saved a pending change, for "{who} saved a change {time}". A change sent
+ * from the instrument PC (watcher 1.5.0 and later) is "Someone at the
+ * instrument PC": it carries the watcher's token, whose name says nothing
+ * about who sat at the PC. Otherwise "You" when the viewer saved it, else the
+ * person's or token's name, and "Someone" when no one was recorded.
  */
 export function pendingChangeAuthor(
-  savedBy: Actor | null,
+  revision: { source: "web" | "pc"; createdBy: Actor | null },
   viewerUserId: string
 ): string {
+  if (revision.source === "pc") {
+    return "Someone at the instrument PC";
+  }
+  const savedBy = revision.createdBy;
   if (!savedBy) {
     return "Someone";
   }

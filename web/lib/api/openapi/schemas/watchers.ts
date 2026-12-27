@@ -133,8 +133,16 @@ export const watcherDetail = z
     status: watcherStatusSchema.describe(
       "The status Data Hub shows for the watcher. `stale` is worked out when you ask and is never stored. A `watching` or `waiting` watcher is `stale` when its last heartbeat is more than 5 minutes old. A `stopped` watcher stays `stopped`, however old its last heartbeat, unless it stopped for a restart or an update (see `status_reason`): then it is `stale` when its last heartbeat is more than 15 minutes old. A `registered` watcher, which hasn't sent its first heartbeat, is `stale` 15 minutes after it registered, or after its instrument was confirmed if that came later; while its instrument is pending it stays `registered`. A deregistered watcher is always `stopped`. The `status` filter on the list endpoint returns the watchers that show that status."
     ),
-    config_yaml: z.string().nullable().optional(),
-    config_checksum: z.string().nullable().optional(),
+    config_yaml: z.string().nullable().optional().openapi({
+      deprecated: true,
+      description:
+        "Deprecated. The `config.yaml` that a watcher before 1.5.0 last pushed. Watcher 1.5.0 and later keep their settings only in config revisions and stop updating it, so read the settings from `GET /watchers/{watcherId}/config-revisions` instead. It will be removed once every watcher runs 1.5.0 or later.",
+    }),
+    config_checksum: z.string().nullable().optional().openapi({
+      deprecated: true,
+      description:
+        "Deprecated. The checksum of `config_yaml`, which watcher 1.5.0 and later stop updating. It will be removed with `config_yaml`.",
+    }),
     config_revision: z.number().int().nullable().optional(),
     applied_config_revision: z.number().int().nullable().optional(),
     status_reason: z.string().nullable().optional().openapi({
@@ -270,6 +278,31 @@ export const createWatcherConfigRevisionBody = z.object({
   base_revision: z.number().int().positive().nullable(),
   settings: watcherConfigSettings,
 });
+
+export const createPcConfigRevisionBody = z.object({
+  base_revision: z.number().int().positive().nullable().openapi({
+    description:
+      "The latest revision number when the edit started, or null when the watcher has none. A stale value gets 409 with `details.reason: stale_revision`.",
+  }),
+  settings: watcherConfigSettings,
+});
+
+export const pcConfigRevisionCreated = z
+  .object({
+    revision: z.number().int().positive().openapi({
+      description: "The number of the new revision.",
+    }),
+    status: z.enum(["pending", "applied", "rejected", "superseded"]).openapi({
+      description:
+        "Always `pending` when the revision is created. Read the revision from `GET /watchers/{watcherId}/config-revisions` to follow it.",
+    }),
+    // `.describe`, not `.openapi`, on schemas from `./common`. See the note
+    // at the top of that file.
+    watcher_status: watcherStatusSchema.describe(
+      "The watcher's status, as `GET /watchers/{watcherId}` reports it. A `watching` or `waiting` watcher picks the change up within about a minute; any other one applies it when it next starts."
+    ),
+  })
+  .openapi("PcConfigRevisionCreated");
 
 export const watcherConfigRevisionResultBody = z.object({
   status: z.enum(["applied", "rejected"]),

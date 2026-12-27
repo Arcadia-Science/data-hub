@@ -6,6 +6,7 @@ import {
   instrumentRuns,
   instruments,
   personalAccessTokens,
+  watcherConfigRevisions,
   watchers,
 } from "@/lib/db/schema";
 import {
@@ -139,6 +140,64 @@ describe("Confirming a pending instrument", () => {
           watchDirectory: "D:\\Exports",
         },
       });
+    });
+
+    it("shows the settings the watcher will start with", async () => {
+      await seedPending("plate-reader-g");
+      await seedWatcher("plate-reader-g", null);
+      const db = getTestDb();
+      const [watcher] = await db
+        .select({ id: watchers.id })
+        .from(watchers)
+        .where(eq(watchers.instrumentId, "plate-reader-g"));
+      const reviewedFolder = async () => {
+        const res = await api(
+          "/api/v1/instruments/plate-reader-g/confirm-review",
+          { headers: { Cookie: adminCookie } }
+        );
+        expect(res.status).toBe(200);
+        return (await res.json()).watcher.watchDirectory;
+      };
+      const settings = (watchDirectory: string) => ({
+        watch_directory: watchDirectory,
+        file_patterns: ["*.csv"],
+        run_detection: { pattern: "^([^_]+)", recursive: false },
+        upload_mode: "auto" as const,
+        stability_period_seconds: 5,
+        max_stability_wait_seconds: 300,
+        upload_parallelism: 4,
+      });
+
+      // With nothing pending, a watcher before 1.5.0 starts from its file,
+      // and a later one from the applied revision.
+      await db.insert(watcherConfigRevisions).values({
+        watcherId: watcher.id,
+        revision: 1,
+        source: "pc",
+        status: "applied",
+        settings: settings("D:\\Applied"),
+      });
+      expect(await reviewedFolder()).toBe("D:\\Exports");
+      await db
+        .update(watchers)
+        .set({ watcherVersion: "1.5.0" })
+        .where(eq(watchers.id, watcher.id));
+      expect(await reviewedFolder()).toBe("D:\\Applied");
+
+      // Either one applies a pending change at its start.
+      await db.insert(watcherConfigRevisions).values({
+        watcherId: watcher.id,
+        revision: 2,
+        source: "web",
+        status: "pending",
+        settings: settings("D:\\Pending"),
+      });
+      expect(await reviewedFolder()).toBe("D:\\Pending");
+      await db
+        .update(watchers)
+        .set({ watcherVersion: "1.4.8" })
+        .where(eq(watchers.id, watcher.id));
+      expect(await reviewedFolder()).toBe("D:\\Pending");
     });
 
     it("uses the newest raw file for the example, skipping deleted runs, deleted files and non-raw files", async () => {

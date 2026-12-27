@@ -4,8 +4,10 @@ import { readSettingsFromYaml } from "@/lib/api/watcher-config/from-yaml";
 import {
   type ConfigRevision,
   createWebConfigRevision,
+  getConfigRevision,
   getIntendedConfigRevision,
   getPendingConfigRevision,
+  watcherKeepsSettingsOnServer,
 } from "@/lib/api/watcher-config/revisions";
 import {
   type WatcherConfigSettings,
@@ -102,15 +104,20 @@ export function registerWatcherTools(server: McpServer) {
         return errorResult(`Watcher '${watcherId}' not found.`);
       }
       const { deregisteredBy, ...fields } = watcher;
-      const pending =
+      const [pending, applied] = await Promise.all([
         watcher.configRevisionStatus === "pending"
-          ? await getPendingConfigRevision(watcherId)
-          : null;
+          ? getPendingConfigRevision(watcherId)
+          : null,
+        watcher.appliedConfigRevision === null
+          ? null
+          : getConfigRevision(watcherId, watcher.appliedConfigRevision),
+      ]);
       return structuredResult({
         ...fields,
         deregisteredByUser: actorUser(deregisteredBy),
         deregisteredByToken: actorToken(deregisteredBy),
         pendingConfigRevision: pending ? toMcpRevision(pending) : null,
+        appliedConfigRevisionDetail: applied ? toMcpRevision(applied) : null,
       });
     }
   );
@@ -189,6 +196,11 @@ export function registerWatcherTools(server: McpServer) {
       const base =
         intended?.settings ?? (reported?.ok ? reported.settings : null);
       if (!base) {
+        if (watcherKeepsSettingsOnServer(watcher.watcherVersion)) {
+          return errorResult(
+            "Data Hub has no settings for this watcher, so there are none to change. Run `data-hub-watcher config edit` on the instrument PC to set them."
+          );
+        }
         return errorResult(
           reported && !reported.ok
             ? `Data Hub can't read this watcher's config file, so there are no settings to change. Fix config.yaml on the instrument PC. ${reported.reason}`

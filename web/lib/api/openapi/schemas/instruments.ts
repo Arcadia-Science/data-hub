@@ -78,12 +78,14 @@ export const instrumentWatcher = z
       .nullable()
       .optional()
       .describe(
-        "The folder the watcher watches. Needs scope `watchers:read`; left out without it."
+        "The folder the watcher watches, from the settings it runs. A change still waiting for the watcher (`config_state` is `pending`) shows here once the watcher applies it. Needs scope `watchers:read`; left out without it."
       ),
     file_patterns: z
       .array(z.string())
-      .describe("File patterns from the watcher's config, in config order."),
-    upload_mode: uploadModeSchema,
+      .describe("File patterns from the settings the watcher runs, in order."),
+    upload_mode: uploadModeSchema.describe(
+      "The upload mode in the settings the watcher runs."
+    ),
     config_state: z
       .enum(WATCHER_CONFIG_STATES)
       .describe(

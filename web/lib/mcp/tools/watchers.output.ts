@@ -7,6 +7,7 @@ import {
 } from "@/lib/api/openapi/schemas/common";
 import { watcherConfigSettingsSchema } from "@/lib/api/watcher-config/settings";
 import { mcpActorTokenSchema, mcpActorUserSchema } from "./common.output";
+import { deprecated } from "./instruments.output";
 
 const configRevisionStatusSchema = z.enum([
   "pending",
@@ -55,12 +56,27 @@ export const listWatchersOutputSchema = z.object({
 
 export const getWatcherOutputSchema = watcherListItemSchema.extend({
   osInfo: z.string().nullable(),
-  configYaml: z.string().nullable(),
-  configChecksum: z.string().nullable(),
+  configYaml: z
+    .string()
+    .nullable()
+    .meta(
+      deprecated(
+        "The config.yaml that a watcher before 1.5.0 last pushed. Watcher 1.5.0 and later stop updating it. Read appliedConfigRevisionDetail for the settings the watcher runs, and pendingConfigRevision for a change it hasn't applied yet. Removed once every watcher runs 1.5.0 or later, and no earlier than December 29, 2026."
+      )
+    ),
+  configChecksum: z
+    .string()
+    .nullable()
+    .meta(
+      deprecated(
+        "The checksum of configYaml, which watcher 1.5.0 and later stop updating. Removed with configYaml."
+      )
+    ),
   updatedAt: isoDateTime,
   deregisteredByUser: mcpActorUserSchema.nullable(),
   deregisteredByToken: mcpActorTokenSchema.nullable(),
   pendingConfigRevision: mcpConfigRevisionSchema.nullable(),
+  appliedConfigRevisionDetail: mcpConfigRevisionSchema.nullable(),
 });
 
 export const updateWatcherConfigOutputSchema = z.object({

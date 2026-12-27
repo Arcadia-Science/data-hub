@@ -12,11 +12,16 @@ import {
 } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import { isValidUUID } from "@/lib/api/validators";
+import { watcherClientFrom } from "@/lib/api/watcher-compat";
 import {
   recordConfigRevisionResult,
   toRevisionWire,
 } from "@/lib/api/watcher-config/revisions";
-import { enforceWatcherBinding, findActiveWatcher } from "@/lib/api/watchers";
+import {
+  cancelUploadRequestsAfterFolderChange,
+  enforceWatcherBinding,
+  findActiveWatcher,
+} from "@/lib/api/watchers";
 
 const REVISION_PATTERN = /^[1-9]\d{0,9}$/;
 
@@ -56,11 +61,34 @@ export const POST = withApiRoute(
       return body;
     }
 
+    // Watcher 1.5.0 and later no longer push `config.yaml` after applying a
+    // revision, so the folder-change work that `PUT /watchers/:id/config`
+    // does for older watchers happens here, in the same transaction as the
+    // result. Decided from this request's version header, because the stored
+    // version only changes at the next heartbeat and a watcher that just
+    // updated can report a result first. An older watcher, or a request
+    // without the header, still gets it from its push, and must not get it
+    // twice.
+    const cancelsUploadsHere =
+      watcherClientFrom(request).supports("settingsFromServer");
     const result = await recordConfigRevisionResult({
       watcherId,
       revision,
       status: body.status,
       reason: body.reason ?? null,
+      onFolderChange: cancelsUploadsHere
+        ? async (change, tx) => {
+            await cancelUploadRequestsAfterFolderChange(
+              {
+                watcherId,
+                instrumentId: watcher.instrumentId,
+                previousWatchDir: change.previous,
+                nextWatchDir: change.next,
+              },
+              tx
+            );
+          }
+        : undefined,
     });
     if (!result.ok) {
       return apiErrorFromResult(result);
