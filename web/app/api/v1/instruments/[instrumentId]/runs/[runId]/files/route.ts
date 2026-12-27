@@ -15,6 +15,7 @@ import {
   reviveProcessedFile,
 } from "@/lib/api/files";
 import { lookupRunByNaturalKey } from "@/lib/api/instrument-runs";
+import { fileLocalCopyToRest } from "@/lib/api/local-deletion/wire";
 import { createFileBody, readJsonBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import {
@@ -386,5 +387,6 @@ function formatFileResponse(f: typeof files.$inferSelect) {
     created_at: f.createdAt,
     file_created_at: f.fileCreatedAt,
     deleted_at: f.deletedAt,
+    ...fileLocalCopyToRest(f),
   };
 }

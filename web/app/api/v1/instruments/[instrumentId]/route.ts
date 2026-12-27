@@ -8,6 +8,7 @@ import {
   instrumentWatcherToRest,
   NO_WATCHER_INFO,
 } from "@/lib/api/instrument-watchers";
+import { retentionToRest } from "@/lib/api/local-deletion/wire";
 import { patchInstrumentBody, readJsonBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import {
@@ -66,6 +67,12 @@ export const GET = withApiRoute(
       watcher: instrumentWatcherToRest(info.watcher, authResult),
       connection: info.connection,
       past_watcher_count: info.pastWatcherCount,
+      local_retention: retentionToRest({
+        days: instrument.localRetentionDays,
+        mode: instrument.localRetentionMode,
+        updatedAt: instrument.localRetentionUpdatedAt,
+        version: instrument.localRetentionVersion,
+      }),
     });
   }
 );

@@ -35,7 +35,7 @@ import {
 } from "./file-select-checkbox";
 import { buildFileRef, useFileSelection } from "./file-selection-provider";
 import { DELETED_BADGE_CLASS, DELETED_TEXT_CLASS } from "./file-status-config";
-import { FileStatusIndicator } from "./file-status-indicator";
+import { FileStatusIndicator, KeptOnPcNote } from "./file-status-indicator";
 import { FileStatusLegendButton } from "./file-status-legend";
 import { FilesSortHeader } from "./files-sort-header";
 
@@ -242,6 +242,7 @@ function FileInfoCells({ file }: { file: RunFileRow }) {
       </TableCell>
       <TableCell className="py-2 align-middle">
         <FileStatusIndicator file={file} />
+        <KeptOnPcNote file={file} />
       </TableCell>
     </>
   );

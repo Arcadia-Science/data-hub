@@ -1,0 +1,315 @@
+---
+title: Delete files from instrument PCs
+description: Have the watcher delete uploaded files from the instrument PC after a set number of days, preview it with a dry run, and find out why a file is gone or was kept.
+contentType: How-to
+---
+
+<Audience>Administrators and scientists</Audience>
+
+Instrument PCs fill up, and a full drive stops the next person from using the instrument. An admin can have the watcher delete a run’s files from the instrument PC once they’re in Data Hub and the run has been quiet for a set number of days. The files stay in Data Hub, where you can open and download them as before.
+
+This is off until an admin turns it on for an instrument, and it needs watcher 1.6.0 or later.
+
+## If a file is gone from the instrument PC [#file-gone]
+
+Look for it in Data Hub first:
+
+<Steps>
+
+<Step>
+Find the run. [Search](/docs/browse-runs#search) finds a file by its name.
+</Step>
+
+<Step>
+On the run page, look at the line with **Reported** and **Updated**. If it also says **Deleted from the PC** and a date, the watcher deleted the run’s files from the instrument PC, and Data Hub has them.
+</Step>
+
+<Step>
+Download the files you need; see [Download files](/docs/browse-runs#download-files).
+</Step>
+
+</Steps>
+
+Save the download outside the watch folder. A copy put back into the watch folder usually counts as a new file, so the watcher uploads it again.
+
+If the line doesn’t say **Deleted from the PC**:
+
+- It may say **Not found on the PC** and a date. The run’s files were already gone when the watcher looked for them, so it deleted none of them. Someone may have moved or deleted them by hand. Data Hub still has its copies
+- Otherwise, look at the counts under the files table. They include **N deleted from the instrument PC** as soon as the watcher has deleted one of the run’s files. If that count is missing too, the watcher probably didn’t remove the file
+
+## What is deleted, and what never is [#what-is-deleted]
+
+The watcher deletes a file only when all of these are true:
+
+- The file is uploaded to Data Hub
+- It was uploaded from the watch folder that the watcher is using now
+- Its run is [due](#when-due)
+- The file on the PC is exactly the same as the copy in Data Hub, checked right before the delete
+
+These files always stay on the PC:
+
+- A file that isn’t uploaded, such as one that reads **Not uploaded**, **Waiting to upload**, or **Upload failed**
+- A file that changed after it was uploaded
+- A file that Data Hub doesn’t know about, such as one that doesn’t match the instrument’s file patterns
+- A file that was uploaded from an earlier watch folder
+- A file that Data Hub can’t compare with its uploaded copy, because its cloud storage has no [checksum](#checks) for that copy. Some older uploads may be like this
+
+When only some of a run’s files qualify, the watcher deletes those and leaves the rest.
+
+After it deletes a file, the watcher also removes the folders that this left empty. It never removes a folder that still holds something, or the watch folder itself.
+
+## Before you turn it on [#before-you-turn-it-on]
+
+<Callout type="warn">
+A deleted file doesn’t go to the Recycle Bin, and Data Hub can’t put it back on the PC. The copy in Data Hub may then be the only one.
+</Callout>
+
+- **The watcher must be idle.** It deletes files only while nothing is uploading and no new file is still being written. If an instrument always has a file being written, its watcher is never idle, and nothing is deleted there.
+- **Read-only files are kept.** If the instrument’s software marks its files read-only, turning this on doesn’t free any space.
+- **Some older uploads may stay.** Data Hub compares each file with a checksum that its cloud storage keeps for the uploaded copy. A copy from an older upload may not have one, and then its file stays on the PC. A dry run counts these files as **without a checksum in Data Hub to compare with**, so you can see how many there are.
+- **Some instrument types need a check first.** For some types, Data Hub’s processing expects one file per name or folder in a run. Once a file is deleted, the instrument can write a new file with the same name in the same place, and Data Hub then has two. If your instrument reuses file or folder names, ask the engineers who run your Data Hub to check its processing before you choose **Delete**.
+- **Nobody is notified.** Data Hub sends no message before or after it deletes files, so tell the people who use the instrument.
+
+## Modes [#modes]
+
+Each instrument has its own setting, with one of three modes:
+
+| Mode | What the watcher does |
+| --- | --- |
+| **Off** | Nothing. Files stay on the PC. This is the default. |
+| **Dry run** | Checks every file that is due and counts what it would delete and what it would keep. It deletes nothing. |
+| **Delete** | Makes the same checks, and deletes each file that passes them. |
+
+Only admins can change the mode or the number of days, and they can switch from any mode to any other. Members see the setting on the watcher’s page but can’t change it.
+
+**Dry run** and **Delete** need watcher 1.6.0 or later. Until the instrument’s watcher is on that version, neither can be saved from the app, the [API, or an AI assistant](#api-and-assistants). **Off** can always be saved.
+
+## Turn it on [#turn-it-on]
+
+Start with a dry run, and switch to **Delete** once its totals look right.
+
+<Steps>
+
+<Step>
+Open the [watcher’s page](/docs/manage-watchers#the-watcher-page) and choose the **Settings** tab. The **Delete from the instrument PC** card is between **Current settings** and **History**. If it shows a notice, read [Notices on the card](#card-notices) first.
+</Step>
+
+<Step>
+Choose **Edit** on that card. The first time, the dialog opens with **Dry run** and 30 days already filled in.
+
+![The Delete from the instrument PC dialog as it first opens, with Dry run chosen, 30 days filled in, and the preview of what is due right away](/images/delete-from-pc-dialog.webp)
+</Step>
+
+<Step>
+Choose **Dry run**, and enter a number from 1 to 365 in **Days after the run’s last activity**. Read [the preview](#preview) below it, then choose **Save**.
+</Step>
+
+<Step>
+Give the watcher time to work through the files. It reads each file in full, and only while it’s idle, so a PC with a lot of old data takes longer. The [totals on the card](#dry-run-totals) grow as it goes.
+</Step>
+
+<Step>
+When the totals stop growing, compare them with the preview. Look into the files under **Would keep** and **Not found**; see [Why a file was kept](#why-a-file-was-kept).
+</Step>
+
+<Step>
+Choose **Edit** again, choose **Delete**, and then **Continue**.
+</Step>
+
+<Step>
+The dialog now asks **Permanently delete files from the instrument PC?** It repeats the number of days and what is due right away. To go ahead, choose the button that names the new setting, such as **Set to Delete after 30 days**. **Back** returns to the fields without saving.
+</Step>
+
+</Steps>
+
+Every change that leaves the setting on **Delete** asks this question, even if you change only the number of days. Switching to **Off** or **Dry run** doesn’t.
+
+### Notices on the card [#card-notices]
+
+| Notice | What it means |
+| --- | --- |
+| **Update the watcher first** | The watcher is older than 1.6.0, so it can’t delete files or do a dry run. The dialog lets you choose only **Off** until the watcher is updated; see [Roll out watcher releases](/docs/watcher-releases). |
+| **Waiting for the watcher’s version** | The watcher hasn’t said which version it runs, because it hasn’t checked in yet. The dialog lets you choose only **Off** until it does. |
+| **This watcher isn’t on production, so it only does dry runs.** | See [Staging and preview](#staging-and-preview). |
+| **Switched to Dry run** | A new watcher registered; see [A new PC, or a watcher registered again](#new-watcher). |
+
+### What the preview shows [#preview]
+
+While **Dry run** or **Delete** is chosen, the dialog counts what **Delete** would do right away with the number of days you entered:
+
+- What is due, such as “12 runs are due right away: 340 files, 10.19 GB.”, or “Nothing is due right away.”
+- Files that “would stay because they aren’t uploaded”
+- Files that “would be skipped because Data Hub doesn’t know which folder they came from”
+- Files that “would be skipped because the watch folder has changed since the upload”
+
+The last three count only files in runs that are due, and each appears only when there are such files. Files whose upload failed because they weren’t on the PC aren’t counted. If the watcher hasn’t reported its watch folder yet, the preview says so and counts nothing as due.
+
+The preview doesn’t check the files themselves, so the watcher may keep some that the preview counts as due.
+
+Many files can show an unknown folder right after the watcher updates to 1.6.0. Data Hub fills in the folder of older files during the watcher’s first few minutes on that version, so look again a little later. [Files uploaded before watcher 1.6.0](#older-files) explains how.
+
+### What the card’s totals mean [#dry-run-totals]
+
+In a dry run, the card shows:
+
+- **Would delete**: files that passed every check, and the space that deleting them would free
+- **Would keep**: files that didn’t pass, counted by [reason](#why-a-file-was-kept)
+- **Not found**: files that Data Hub has, but that are no longer where the watcher found them. On a PC where people clear old runs by hand, a high number is normal. If you didn’t expect it, check the watch folder before you choose **Delete**
+
+In **Delete** mode, it shows:
+
+- **Deleted**: files the watcher deleted, and the space that freed
+- **Kept on the PC now**: files that are on the PC because the watcher kept them, counted by reason
+- **Not found**: files that were already gone when the watcher looked for them
+
+![The Delete from the instrument PC card in Delete mode, with who last changed the setting and how many files were deleted, kept on the PC, and not found](/images/delete-from-pc-card.webp)
+
+The totals count from the last time the setting changed, which **Last changed** shows. Changing the mode or the number of days starts them again from zero, and saving the same setting again changes nothing. **Kept on the PC now** is different: it counts every kept file that is still there, whatever the setting was when the watcher kept it. A dry run shows it too when files were kept earlier, and checks those files again like any other.
+
+A dry run checks each file once, and checks them all again after the setting changes.
+
+A dry run doesn’t try to delete anything, so it can’t tell when Windows would refuse. After you switch to **Delete**, the watcher may keep a few files that the dry run counted as deletable.
+
+## When a run is due [#when-due]
+
+A run is due when the number of days you set has passed since its last activity. Its last activity is the last time the watcher found a file in the run or uploaded one. All of a run’s files become due together.
+
+- A new file in the run, or a late upload, starts the count again
+- Processing, comments, claims, and downloads don’t affect it
+
+For example, with 30 days, a run whose last file was uploaded on March 1 is due on March 31. If the watcher finds another file in it on March 20, the run is due on April 19 instead, or later if the file takes longer to upload.
+
+The watcher starts with the oldest runs and works only while it’s idle, so files can stay on the PC for some time after the date.
+
+## How each file is checked [#checks]
+
+The watcher works through the files that are due, one at a time:
+
+1. It reads the whole file again and works out its checksum, a short code that comes out different if anything in the file has changed.
+2. It sends the checksum and the file’s size to Data Hub, and asks whether to delete the file.
+3. Data Hub checks the setting and the run again. Then it asks its cloud storage, Amazon S3, for the checksum and size of the uploaded copy.
+4. If both match, Data Hub says yes. The watcher makes sure the file hasn’t changed since it read it, and deletes it.
+
+If they don’t match, or S3 has no checksum for the uploaded copy, the file stays on the PC.
+
+If Data Hub or S3 doesn’t answer, the file stays, and the watcher tries again later. If a new file appears or an upload starts while the watcher is reading, it stops and comes back to the file later.
+
+## What you see in Data Hub [#what-you-see]
+
+### On the run page [#run-page]
+
+One of these can appear beside the times the run started, was reported, and was updated:
+
+| Text | Meaning |
+| --- | --- |
+| **Leaves the PC** and a date | The run’s uploaded files are due to be deleted then. A new file or a late upload moves the date. |
+| **Due to leave the PC** and a date | The date has passed, and files are waiting for the watcher to get to them. |
+| **Deleted from the PC** and a date | The run’s files are gone from the PC, and the watcher deleted at least one of them. The date is when the last one went. |
+| **Not found on the PC** and a date | The files were already gone when the watcher looked for them, so it deleted none of them. Someone moved or deleted them, or they’re in an [earlier watch folder](#folder-changed). |
+| **Kept on the PC: N files** | The run is due, and the watcher kept every file in it. Each file shows the reason under its status. |
+| **Kept on the PC: watch folder changed** | The files were uploaded from an earlier watch folder, so the watcher leaves them alone. |
+
+**Deleted from the PC** and **Not found on the PC** can end with **, except N files**. That many are still there, because the watcher kept them or they aren’t uploaded. The line is about the files that the files table shows, so files that were deleted in Data Hub don’t count. Neither do files whose upload failed because they weren’t on the PC. Those never reached Data Hub, and read **Upload failed** in the table.
+
+These two stay on the run page whatever the instrument’s mode is. The others appear only while the instrument is set to **Delete**. A date has its year when that isn’t the current year.
+
+The footer under the files table counts the files the watcher deleted as **N deleted from the instrument PC**, and the ones it kept as **N kept on the instrument PC**. Each count appears only when there are such files. Files that weren’t found are in neither count.
+
+A kept file has a line under its status with the reason, such as **Kept on the PC: open in another program**. The status itself, such as **Completed**, is about the copy in Data Hub, so it stays the same when the copy on the PC is deleted.
+
+### On the watcher’s Activity tab [#activity]
+
+These entries appear in the watcher’s [event log](/docs/manage-watchers#activity):
+
+- **Dry run**: what a dry run would delete, or wouldn’t, such as “48 files (51.90 GB) in 3 runs would be deleted from the instrument PC”
+- **Deleted from PC**: the files the watcher deleted from one run
+- **Not deleted from PC**: the files of one run that were due and weren’t deleted, with the reasons. Files that the watcher didn’t find are listed here too, and an entry with only such files says that they weren’t found
+- **Delete from PC setting changed**: who changed the setting, and what it was before and after
+- **Upload not confirmed**: an error that says Data Hub couldn’t confirm its own copy of a file, so the file stays on the PC
+- **Unexpected deletion**: an error that says the watcher deleted a file that Data Hub hadn’t confirmed. This shouldn’t happen. Set the instrument to **Off** and tell the engineers who run your Data Hub
+
+Each entry about files is a running total. It grows as the watcher works, and its time is when it last went up.
+
+The tab starts at the last 7 days, so choose a longer date range to find older entries. In the **Event type** filter, **Deleted from PC** and **Not deleted from PC** include the entries of dry runs, and **Error** has the last two.
+
+## Why a file was kept [#why-a-file-was-kept]
+
+The app uses the same words for a reason under the file’s status, on the card, and on the **Activity** tab. The last two show only where files are counted, not under a file’s status. A file that Data Hub has no checksum for reads **not confirmed by Data Hub** there, and one that wasn’t found wasn’t kept.
+
+A long reason is cut off under the status, and sooner in a narrow window. Point to it to read all of it.
+
+| Reason | What it means | What to do |
+| --- | --- | --- |
+| **changed since the upload** | The file on the PC isn’t the same as the copy in Data Hub, and Data Hub doesn’t have the version on the PC. | To add that version to Data Hub, save it in the watch folder under a new name. The watcher uploads it as a new file. |
+| **open in another program** | The watcher couldn’t open or delete the file, usually because another program was using it. | Nothing at first, because the watcher tries again after a day. If it keeps happening, close the program that has the file open. |
+| **marked read-only** | The file is read-only, or the watcher’s account isn’t allowed to delete it. | Clear the read-only setting, or let the watcher’s account delete files in that folder. |
+| **path outside the watch folder or through a link** | The file’s path leads out of the watch folder, or goes through a link to another folder. | Delete the file by hand if you don’t need it on the PC. |
+| **not confirmed by Data Hub** | Data Hub couldn’t compare the file with its uploaded copy. Its cloud storage didn’t confirm that it has the copy, or has no checksum for it. The copy on the PC may be the only good one. | Don’t delete the file by hand until you’ve downloaded the copy from Data Hub and checked that it’s complete. If you can’t download it, tell the engineers who run your Data Hub. |
+| **without a checksum in Data Hub to compare with** | Data Hub has the uploaded copy, but its cloud storage has no checksum for it, which can be the case for an older upload. | The same. Trying the file again gives the same answer. |
+| **not found on the PC** | Nothing is at the file’s path. Someone moved or deleted the file, or it’s in an [earlier watch folder](#folder-changed). | Nothing, if you expected it. |
+
+### When the watcher tries a kept file again [#retries]
+
+- **After any change of the setting.** When an admin changes the mode or the number of days, the watcher tries every kept file once more
+- **After a day**, if the file was open in another program, or if cloud storage didn’t confirm that it has the copy. A file whose copy has no checksum isn’t tried again each day, because the answer would be the same
+
+So after you fix a cause, for example by clearing a read-only setting, change the number of days, or switch to **Dry run** and back to **Delete**. Saving the same setting again doesn’t count as a change.
+
+### A file that stays without a reason [#no-reason]
+
+A file can also stay without a reason. If the same file is still waiting to upload as part of another run, the watcher leaves it until that upload is done.
+
+## Special cases [#special-cases]
+
+### A new PC, or a watcher registered again [#new-watcher]
+
+When a new watcher registers for an instrument set to **Delete**, Data Hub switches the instrument to **Dry run** and keeps the number of days. This happens when you replace the PC, or when someone deregisters the watcher and runs `data-hub-watcher init` again. A new setup is when a wrong folder or a partly copied drive is most likely.
+
+The card then shows the notice **Switched to Dry run**, and the **Activity** tab a **Delete from PC setting changed** entry that says why. Check the new dry run’s totals, then switch back to **Delete**. An instrument set to **Off** or **Dry run** stays as it is.
+
+### The watch folder changed [#folder-changed]
+
+The watcher deletes only files that were uploaded from the folder it’s using now. Files uploaded from an earlier folder stay on the PC, and in **Delete** mode their runs show **Kept on the PC: watch folder changed**. Clear the earlier folder by hand if you need the space. If you change the watch folder back, those files are included again.
+
+### Files uploaded before watcher 1.6.0 [#older-files]
+
+Older watchers didn’t record which folder a file came from. The first time watcher 1.6.0 checks in, Data Hub assumes that the instrument’s older files came from the folder the watcher is using then. This lets it clear files that were already on the PC.
+
+If the folder had changed before that, the watcher looks for the earlier folder’s files in the wrong place. They count as **Not found** on the card, and in **Delete** mode their runs show **Not found on the PC**. The files stay where they are, and nothing is deleted by mistake, because every file still has to match its copy in Data Hub.
+
+Some older uploads may have no checksum in cloud storage. Their files stay on the PC too, with the reason **not confirmed by Data Hub**.
+
+A file that is uploaded while the PC is rolled back to an older watcher has no folder on record, so it’s never deleted.
+
+### Runs and files deleted in Data Hub [#deleted-in-data-hub]
+
+Deleting a run or a file in Data Hub hides it, and its copy stays in storage. The watcher therefore clears these files from the PC as well, once their run is due. [Restoring](/docs/browse-runs#restore-files) the run or the file in Data Hub still works afterward.
+
+### A new file where a deleted one was [#reused-path]
+
+An instrument may write a new file with the same name in the same place as a deleted one. Data Hub stores it as a new file, with a short tag added to its name if it joins the same run. The earlier file isn’t replaced.
+
+If the watcher deleted a file and the same file comes back, Data Hub goes back to its earlier record and doesn’t upload it again. It counts as the same file only when Data Hub knows the size and the creation time of both, and they match. Otherwise it’s stored as a new file. Either way, the run’s count of days starts again, so the file isn’t deleted right away.
+
+### Staging and preview [#staging-and-preview]
+
+A watcher deletes files only when it’s connected to production. Connected to staging or a preview, it does a dry run even when the mode is **Delete**. Once it has checked a file there, the card says “This watcher isn’t on production, so it only does dry runs.” and shows a dry run’s totals. One PC can switch between these [environments](/docs/concepts#environment), and a file that only staging has must stay on the PC so that production can still get it.
+
+## Turn it off [#turn-it-off]
+
+Choose **Edit** on the **Delete from the instrument PC** card, then **Off**, and then **Save**. The watcher asks Data Hub before each file, so this takes effect before the next one, even if the watcher is partway through a run. Data Hub remembers the number of days for the next time.
+
+Files that were already deleted stay deleted from the PC. They’re still in Data Hub.
+
+## Change the setting with the API or an AI assistant [#api-and-assistants]
+
+- **API**: `PUT /api/v1/instruments/:instrumentId/local-retention` with a `mode` (`off`, `dry_run`, or `delete`) and `days`, which you can leave out for `off`. `GET /api/v1/instruments/:instrumentId/local-retention/preview?days=30` returns the preview’s counts. Signed-in callers must be admins, and tokens must list `watchers:admin` explicitly. A watcher’s own token is refused. See the [generated API docs](/docs/api).
+- **MCP**: the `set_local_retention` tool, for admins. It takes a mode and a number of days, and returns the saved setting and the preview’s counts. See [Files deleted from the instrument PC](/docs/mcp#instrument-pc-files).
+
+Both save the change at once, without the dialog’s second question. Both refuse **Dry run** and **Delete** while the instrument’s watcher is older than 1.6.0 or hasn’t reported its version, and say which version it’s on. The API answers `409` then, with `details.reason` set to `watcher_update_required`. An instrument with no active watcher accepts any mode, and **Delete** goes back to **Dry run** when a watcher registers.
+
+Anyone who can read an instrument and its runs can also read this through the API:
+
+- An instrument has `local_retention`: the `mode`, the `days`, and when it last changed
+- A run has `local_copy`: a `state`, a `date`, and how many files were deleted, not found, kept, or not uploaded. Files that were deleted in Data Hub don’t count
+- Each file of a run has `local_state` (`deleted`, `not_found`, or `kept`), `local_kept_reason`, and `local_state_at`. When `local_state` is `null`, nobody has checked the PC, so it doesn’t mean that the file is still there

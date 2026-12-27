@@ -14,7 +14,7 @@ export const getFileTool = {
   name: "get_file",
   title: "Get File",
   description:
-    "Get detailed metadata for a single file by its numeric ID, including status, S3 location, size, extracted metadata, and any error message. A deleted file is returned too: deletedAt is set, and deletedBy (a user ID) or deletedByToken names who deleted it.",
+    "Get detailed metadata for a single file by its numeric ID, including status, S3 location, size, extracted metadata, any error message, and what happened to its copy on the instrument PC (localState). A deleted file is returned too: deletedAt is set, and deletedBy (a user ID) or deletedByToken names who deleted it.",
   group: "files",
   scope: "files:read",
   inputSchema: { fileId: z.number().int().describe("Numeric file ID") },

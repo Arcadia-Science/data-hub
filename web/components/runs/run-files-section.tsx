@@ -25,7 +25,7 @@ import type {
 import type { InstrumentType } from "@/lib/db/schema";
 import { buildArchiveHref } from "@/lib/runs/archive-href";
 import { narrowsFileDownload } from "@/lib/runs/file-filters";
-import { filesFooter } from "@/lib/runs/files-footer";
+import { filesFooter, filesFooterCounts } from "@/lib/runs/files-footer";
 import {
   REPROCESS_REQUEST_CONCURRENCY,
   settleWithConcurrency,
@@ -352,13 +352,7 @@ function RunFilesSectionContent({
               </>
             ) : null}
           </span>
-          <span>
-            {stats.pending} waiting on the instrument PC &middot;{" "}
-            {stats.uploadFailed > 0
-              ? `${stats.uploadFailed} couldn't upload · `
-              : ""}
-            {stats.uploaded} uploaded
-          </span>
+          <span>{filesFooterCounts(stats).join(" · ")}</span>
         </div>
       </div>
 

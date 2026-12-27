@@ -1,15 +1,24 @@
 import { z } from "zod";
+import {
+  FILE_LOCAL_COPY,
+  RUN_LOCAL_COPY,
+} from "@/lib/api/local-deletion/descriptions";
 import { NO_GO_REASONS } from "@/lib/api/local-deletion/no-go-reasons";
 import {
   RETENTION_DAYS_RANGE,
   RETENTION_MODES,
 } from "@/lib/api/local-deletion/policy-transitions";
 import { KEPT_REASONS_BY_EVENT } from "@/lib/api/local-deletion/transitions";
-import { isoDateTime } from "./common";
+import {
+  fileLocalKeptReasonSchema,
+  fileLocalStateSchema,
+  isoDateTime,
+  localCopyStateSchema,
+} from "./common";
 
 // Deleting uploaded files from the instrument PC: the three requests of the
-// watcher (`/watchers/{watcherId}/local-deletions/…`) and the instrument's
-// retention setting.
+// watcher (`/watchers/{watcherId}/local-deletions/…`), the instrument's
+// retention setting, and what runs and files say about their copy on the PC.
 
 // The most results one request can report.
 export const MAX_LOCAL_DELETION_RESULTS_PER_REQUEST = 100;
@@ -159,7 +168,7 @@ export const localRetentionPreview = z
     bytes_due: z.number().int(),
     files_not_uploaded: z.number().int().openapi({
       description:
-        "Files of quiet runs that would stay because they aren't uploaded.",
+        "Files of quiet runs that would stay because they aren't uploaded. Files whose upload failed because they weren't on the PC don't count.",
     }),
     files_folder_unknown: z.number().int().openapi({
       description:
@@ -171,3 +180,36 @@ export const localRetentionPreview = z
     }),
   })
   .openapi("LocalRetentionPreview");
+
+/** What a file says about its copy on the instrument PC. */
+export const fileLocalCopyFields = {
+  local_state: fileLocalStateSchema.nullable().openapi({
+    description: FILE_LOCAL_COPY.state,
+  }),
+  local_kept_reason: fileLocalKeptReasonSchema.nullable().openapi({
+    description: FILE_LOCAL_COPY.keptReason,
+  }),
+  local_state_at: isoDateTime.nullable().openapi({
+    description: FILE_LOCAL_COPY.stateAt,
+  }),
+};
+
+// One flat object for every state, so a new state never adds a union member.
+export const runLocalCopy = z
+  .object({
+    state: localCopyStateSchema.describe(RUN_LOCAL_COPY.state),
+    date: isoDateTime.nullable().openapi({ description: RUN_LOCAL_COPY.date }),
+    files_deleted: z.number().int().openapi({
+      description: RUN_LOCAL_COPY.filesDeleted,
+    }),
+    files_not_found: z.number().int().openapi({
+      description: RUN_LOCAL_COPY.filesNotFound,
+    }),
+    files_kept: z.number().int().openapi({
+      description: RUN_LOCAL_COPY.filesKept,
+    }),
+    files_not_uploaded: z.number().int().openapi({
+      description: RUN_LOCAL_COPY.filesNotUploaded,
+    }),
+  })
+  .openapi("RunLocalCopy", { description: RUN_LOCAL_COPY.copy });

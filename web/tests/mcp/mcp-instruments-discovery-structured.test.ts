@@ -53,6 +53,7 @@ const { MOCK_LIST_INSTRUMENT, MOCK_INSTRUMENT_DETAIL } = vi.hoisted(() => {
       connection: listedInstrument.connection,
       pastWatcherCount: listedInstrument.pastWatcherCount,
       runCount: listedInstrument.runCount,
+      localRetention: { days: null, mode: "off", updatedAt: null, version: 0 },
       retiredAt: null,
       retiredBy: null,
       createdAt: listedInstrument.createdAt,

@@ -17,6 +17,7 @@
     "windows-service",
     "configure-run-detection",
     "manage-watchers",
+    "delete-files-from-instrument-pcs",
     "watcher-releases",
     "troubleshoot-a-watcher",
     "---Administration---",

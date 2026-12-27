@@ -123,7 +123,7 @@ export const getRunTool = {
   scope: "runs:read",
   title: "Get Run",
   description:
-    "Get details for a specific instrument run by its natural key (instrument ID + run ID). Returns metadata, timestamps, instrument info, attributions, and lab notebooks by default. Pass include to attach the first page of files, comments, and/or a failure_summary without extra tool calls. To show the interactive report (plate maps, spectra, images) or a bounded processed-CSV sample, call get_run_report for the same run.",
+    "Get details for a specific instrument run by its natural key (instrument ID + run ID). Returns metadata, timestamps, instrument info, attributions, lab notebooks, and what became of the files on the instrument PC (localCopy) by default. Pass include to attach the first page of files, comments, and/or a failure_summary without extra tool calls. To show the interactive report (plate maps, spectra, images) or a bounded processed-CSV sample, call get_run_report for the same run.",
   outputSchema: getRunOutputSchema,
   inputSchema: {
     instrumentId: z.string().describe("Instrument identifier"),
@@ -160,7 +160,7 @@ export const listRunFilesTool = {
   scope: "runs:read",
   title: "List Run Files",
   description:
-    "List files associated with a run (raw uploads and processed artifacts) with their status, category, and size. Paginated — runs can have thousands of files. Deleted files are left out unless includeDeleted is true; each deleted file has deletedAt and who deleted it, and restore_files brings it back. Filter by status to gather fileIds for request_run_upload (e.g. status=['detected', 'upload_failed']). An upload_failed file is one the watcher gave up on; its errorMessage and uploadFailureReason say why. Use get_file for full per-file detail including metadata and S3 location.",
+    "List files associated with a run (raw uploads and processed artifacts) with their status, category, size, and what happened to their copy on the instrument PC (localState). Paginated — runs can have thousands of files. Deleted files are left out unless includeDeleted is true; each deleted file has deletedAt and who deleted it, and restore_files brings it back. Filter by status to gather fileIds for request_run_upload (e.g. status=['detected', 'upload_failed']). An upload_failed file is one the watcher gave up on; its errorMessage and uploadFailureReason say why. Use get_file for full per-file detail including metadata and S3 location.",
   outputSchema: listRunFilesOutputSchema,
   inputSchema: {
     instrumentId: z.string().describe("Instrument identifier"),

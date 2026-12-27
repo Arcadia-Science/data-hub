@@ -18,6 +18,7 @@ type RunDetailLayoutProps = Pick<
   | "filesPagination"
   | "filesRelated"
   | "instrumentId"
+  | "localCopy"
   | "notebooksSlot"
   | "run"
   | "runId"
@@ -47,6 +48,7 @@ export function RunDetailLayout({
   filesPagination,
   filesRelated,
   instrumentId,
+  localCopy,
   notebooksSlot,
   run,
   runId,
@@ -82,6 +84,7 @@ export function RunDetailLayout({
         <RunDetail.Metadata
           attributionsSlot={attributionsSlot}
           fileStats={fileStats}
+          localCopy={localCopy}
           run={run}
         >
           {badges}

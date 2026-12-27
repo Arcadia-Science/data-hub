@@ -34,13 +34,14 @@ export type NotDeletedReason =
   | "not_found"
   | "s3_no_checksum";
 
-// Each reads after "Didn't delete 3 files of run X from the instrument PC: ".
+// Each reads after "Didn't delete 3 files of run X from the instrument PC: ",
+// after "Kept on the PC: ", and after a number.
 export const NOT_DELETED_SUMMARY: Record<NotDeletedReason, string> = {
   changed: "changed since the upload",
   locked: "open in another program",
   read_only: "marked read-only",
   unsafe_path: "path outside the watch folder or through a link",
-  s3_unverified: "Data Hub couldn't confirm its own copy",
+  s3_unverified: "not confirmed by Data Hub",
   s3_no_checksum: "without a checksum in Data Hub to compare with",
   not_found: "not found on the PC",
 };

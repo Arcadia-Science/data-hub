@@ -27,6 +27,7 @@ import {
   type RunDetail,
 } from "@/lib/api/instrument-runs";
 import { getInstrumentById } from "@/lib/api/instruments";
+import { getRunLocalCopy } from "@/lib/api/local-deletion/run-copy";
 import { runNotebookToWire } from "@/lib/api/notebook-wire";
 import { listNotebooksForRun } from "@/lib/api/notebooks";
 import { getReportItemsPage } from "@/lib/api/report-items";
@@ -197,6 +198,7 @@ async function RunDetailContentBody({
     auntyPlate,
     qpcrMeltingPlate,
     notebooks,
+    localCopy,
   ] = await Promise.all([
     buildRunFilesQuery(run.id, {
       page: filters.files_page,
@@ -231,6 +233,7 @@ async function RunDetailContentBody({
       isQpcr ? getQpcrMeltingPlateData(rf) : Promise.resolve(null)
     ),
     listNotebooksForRun(run.id),
+    getRunLocalCopy(run),
   ]);
 
   // The upload buttons and the offline notice follow the instrument badge, so
@@ -279,6 +282,7 @@ async function RunDetailContentBody({
             filesPagination={filesPage.pagination}
             filesRelated={filesPage.related}
             instrumentId={instrumentId}
+            localCopy={localCopy}
             notebooksSlot={
               <RunNotebookLinksSection
                 attributions={run.attributions}
@@ -290,7 +294,16 @@ async function RunDetailContentBody({
               />
             }
             qpcrMeltingPlate={qpcrMeltingPlate}
-            reportFiles={reportFiles}
+            // Without the S3 locations, which only the server reads.
+            reportFiles={reportFiles.map(
+              ({ category, contentType, deletedAt, filename, id }) => ({
+                category,
+                contentType,
+                deletedAt,
+                filename,
+                id,
+              })
+            )}
             reportItems={reportItems}
             run={run}
             runId={runId}

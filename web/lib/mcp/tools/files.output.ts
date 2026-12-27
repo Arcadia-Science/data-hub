@@ -6,7 +6,7 @@ import {
   linkedFileRelationSchema,
   uploadFailureReasonSchema,
 } from "@/lib/api/openapi/schemas/common";
-import { mcpActorTokenSchema } from "./common.output";
+import { mcpActorTokenSchema, mcpFileLocalCopyFields } from "./common.output";
 
 /** Full `files` row as returned by `get_file` after JSON round-trip. */
 export const getFileOutputSchema = z.object({
@@ -42,6 +42,7 @@ export const getFileOutputSchema = z.object({
   deletedBy: z.string().nullable(),
   deletedByToken: mcpActorTokenSchema.nullable(),
   stalled: z.boolean(),
+  ...mcpFileLocalCopyFields,
 });
 
 // True when nobody has claimed the run and it isn't deleted.

@@ -47,16 +47,13 @@ export function registerFileTools(server: McpServer) {
       // A deleted file is returned too, with the token that deleted it named
       // the way list_run_files names it.
       const tokens = await loadTokenRefs([file.deletedByToken]);
-      // What Data Hub knows of the copy on the instrument PC is not part of this
-      // tool's output, and the folder can hold a person's user name.
+      // The folder can hold a person's user name, and the others are bookkeeping
+      // of the deletion.
       const {
         localCheckedVersion,
         localConfirmedAt,
         localFolder,
-        localKeptReason,
         localRetryAfter,
-        localState,
-        localStateAt,
         ...fields
       } = file;
       return structuredResult({

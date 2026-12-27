@@ -9,10 +9,17 @@ import {
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
+import { localFolderFrom } from "@/lib/api/local-deletion/local-folder";
+import { countLocalFiles } from "@/lib/api/local-deletion/outcome-events";
 import { SCOPE_PRESETS } from "@/lib/api/scope-catalog";
+import { WATCHER_FEATURES } from "@/lib/api/watcher-compat";
 // biome-ignore lint/performance/noNamespaceImport: drizzle scripts need the full schema module for Db typing
 import * as schema from "@/lib/db/schema";
-import type { SeededRun, SeededTeammate } from "@/lib/db/seed";
+import {
+  SEED_WATCHER_VERSION,
+  type SeededRun,
+  type SeededTeammate,
+} from "@/lib/db/seed";
 import { generateToken, getTokenPrefix, hashToken } from "@/lib/tokens";
 import { createSessionCookie } from "./environment";
 
@@ -404,6 +411,184 @@ export async function removePendingUploadRun(world: World): Promise<void> {
 
 export function pendingUploadRunPath(): string {
   return `/instruments/hina-microscope/runs/${PENDING_RUN_ID}`;
+}
+
+// The seeded watchers are too old to delete files from their PC, and the card
+// for that only says to update them. This puts one on the version that can.
+export async function setCanDeleteFromPc(
+  world: World,
+  instrumentId: string,
+  canDelete: boolean
+): Promise<void> {
+  await world.db
+    .update(schema.watchers)
+    .set({
+      watcherVersion: canDelete
+        ? WATCHER_FEATURES.localDeletion
+        : SEED_WATCHER_VERSION,
+    })
+    .where(eq(schema.watchers.instrumentId, instrumentId));
+}
+
+const RETENTION_INSTRUMENT = "hina-microscope";
+const RETENTION_FOLDER = "D:\\ArcadiaJOBS2026";
+const RETENTION_VERSION = 2;
+const QUIET_RUN_IDS = Array.from(
+  { length: 12 },
+  (_, index) => `20260102_0915${10 + index}_${101 + index}`
+);
+const UPLOADED_FILES = 340;
+const WAITING_FILES = 6;
+
+export const RETENTION_PATH = `/instruments/${RETENTION_INSTRUMENT}/watcher/settings`;
+
+// What became of each uploaded file, by its number, once the watcher is done.
+function outcomeOf(
+  index: number
+): "changed" | "deleted" | "locked" | "not_found" {
+  if (index < 331) {
+    return "deleted";
+  }
+  if (index < 336) {
+    return "locked";
+  }
+  return index < 338 ? "changed" : "not_found";
+}
+
+// Every seeded run is new, so none is due to leave its PC. This adds runs that
+// have been quiet for 45 days, with a few files that nobody asked to upload.
+// With `deleted`, the instrument is set to Delete and its watcher has gone
+// through them. Otherwise nobody has touched the setting. `removeQuietRuns`
+// undoes it.
+export async function addQuietRuns(
+  world: World,
+  { deleted }: { deleted: boolean }
+): Promise<void> {
+  await removeQuietRuns(world);
+  await setCanDeleteFromPc(world, RETENTION_INSTRUMENT, true);
+  const [watcher] = await world.db
+    .update(schema.watchers)
+    .set({ runningWatchDirectory: RETENTION_FOLDER })
+    .where(eq(schema.watchers.instrumentId, RETENTION_INSTRUMENT))
+    .returning({ id: schema.watchers.id });
+  const quietSince = new Date(Date.now() - 45 * DAY_MS);
+  const deletedAt = new Date(Date.now() - DAY_MS);
+  const runs = await world.db
+    .insert(schema.instrumentRuns)
+    .values(
+      QUIET_RUN_IDS.map((runId) => ({
+        instrumentId: RETENTION_INSTRUMENT,
+        runId,
+        source: "watcher" as const,
+        watcherId: watcher.id,
+        createdAt: quietSince,
+      }))
+    )
+    .returning({
+      instrumentRunId: schema.instrumentRuns.id,
+      runId: schema.instrumentRuns.runId,
+    });
+
+  const uploaded = Array.from({ length: UPLOADED_FILES }, (_, index) => ({
+    ...runs[index % runs.length],
+    outcome: outcomeOf(index),
+    sizeBytes: 32_190_464,
+  }));
+  const fileIn = (runId: string, name: string) => ({
+    contentType: "image/nd2",
+    detectedAt: quietSince,
+    filename: name,
+    relativePath: `${runId}/${name}`,
+  });
+  await world.db.insert(schema.files).values([
+    ...uploaded.map(({ instrumentRunId, outcome, runId, sizeBytes }, index) => {
+      const isKept = outcome === "locked" || outcome === "changed";
+      return {
+        ...fileIn(runId, `Point${index}_ChannelBF,FITC_Seq0000.nd2`),
+        instrumentRunId,
+        sizeBytes,
+        status: "completed" as const,
+        uploadedAt: quietSince,
+        localFolder: localFolderFrom(RETENTION_FOLDER),
+        ...(deleted && {
+          localState: isKept ? ("kept" as const) : outcome,
+          localKeptReason: isKept ? outcome : null,
+          localStateAt: deletedAt,
+        }),
+      };
+    }),
+    ...Array.from({ length: WAITING_FILES }, (_, index) => ({
+      ...fileIn(runs[0].runId, `Point${index}_ChannelTRITC_Seq0000.nd2`),
+      instrumentRunId: runs[0].instrumentRunId,
+      status: "detected" as const,
+    })),
+  ]);
+  if (!deleted) {
+    return;
+  }
+
+  await world.db
+    .update(schema.instruments)
+    .set({
+      localRetentionMode: "delete",
+      localRetentionDays: 30,
+      localRetentionVersion: RETENTION_VERSION,
+      localRetentionUpdatedAt: new Date(Date.now() - 12 * DAY_MS),
+      localRetentionUpdatedBy: world.admin.userId,
+    })
+    .where(eq(schema.instruments.id, RETENTION_INSTRUMENT));
+  // Writes the events the card adds up, the way the results route does.
+  const outcomes = uploaded.map((file) => ({
+    ...file,
+    dryRun: false,
+    policyVersion: RETENTION_VERSION,
+  }));
+  await world.db.transaction((tx) =>
+    countLocalFiles(tx, watcher.id, { outcomes }, deletedAt)
+  );
+}
+
+export async function removeQuietRuns(world: World): Promise<void> {
+  const quietRuns = and(
+    eq(schema.instrumentRuns.instrumentId, RETENTION_INSTRUMENT),
+    inArray(schema.instrumentRuns.runId, QUIET_RUN_IDS)
+  );
+  // Files reference their run, so they go first.
+  await world.db
+    .delete(schema.files)
+    .where(
+      inArray(
+        schema.files.instrumentRunId,
+        world.db
+          .select({ id: schema.instrumentRuns.id })
+          .from(schema.instrumentRuns)
+          .where(quietRuns)
+      )
+    );
+  await world.db.delete(schema.instrumentRuns).where(quietRuns);
+  await world.db
+    .delete(schema.watcherEvents)
+    .where(
+      inArray(schema.watcherEvents.eventType, [
+        "local_files_deleted",
+        "local_files_kept",
+      ])
+    );
+  await world.db
+    .update(schema.instruments)
+    .set({
+      localRetentionMode: "off",
+      localRetentionDays: null,
+      localRetentionVersion: 0,
+      localRetentionUpdatedAt: null,
+      localRetentionUpdatedBy: null,
+    })
+    .where(eq(schema.instruments.id, RETENTION_INSTRUMENT));
+  await world.db
+    .update(schema.watchers)
+    .set({ runningWatchDirectory: null })
+    .where(eq(schema.watchers.instrumentId, RETENTION_INSTRUMENT));
+  await setCanDeleteFromPc(world, RETENTION_INSTRUMENT, false);
 }
 
 export async function setRunDeleted(

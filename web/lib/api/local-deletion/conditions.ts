@@ -5,7 +5,6 @@
 import {
   and,
   eq,
-  gt,
   inArray,
   isNotNull,
   isNull,
@@ -29,12 +28,18 @@ import {
   IN_S3_FILE_STATUSES,
   PRE_UPLOAD_FILE_STATUSES,
 } from "@/lib/runs/file-buckets";
+import type { UploadFailureReason } from "@/lib/runs/upload-failure";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** A run whose last activity is at this moment or earlier is due. */
 export function dueCutoff(days: number, now: Date): Date {
   return new Date(now.getTime() - days * DAY_MS);
+}
+
+/** When a run with this last activity is due: `dueCutoff` the other way round. */
+export function dueDate(days: number, lastActivityAt: Date): Date {
+  return new Date(lastActivityAt.getTime() + days * DAY_MS);
 }
 
 /**
@@ -54,6 +59,27 @@ export const uploadedByWatcherSql = and(
   foundByWatcherSql,
   isNotNull(files.relativePath),
   inArray(files.status, [...IN_S3_FILE_STATUSES])
+);
+
+// An upload fails for one of these reasons when the watcher finds nothing at the
+// file's path.
+const MISSING_ON_PC_REASONS = [
+  "folder_missing",
+  "file_missing",
+] as const satisfies readonly UploadFailureReason[];
+
+/**
+ * A file that stays on the PC because it isn't uploaded, for a query over
+ * `foundByWatcherSql` files. Leaves out a file whose upload failed because it
+ * wasn't on the PC.
+ */
+export const staysNotUploadedSql = and(
+  inArray(files.status, [...PRE_UPLOAD_FILE_STATUSES]),
+  isNull(files.localState),
+  or(
+    isNull(files.uploadFailureReason),
+    notInArray(files.uploadFailureReason, [...MISSING_ON_PC_REASONS])
+  )
 );
 
 /**
@@ -86,6 +112,20 @@ export function uncheckedSql(policyVersion: number): SQL {
   return sql`coalesce(${files.localCheckedVersion}, 0) < ${policyVersion}`;
 }
 
+type ActivityColumns = Record<
+  "detectedAt" | "localState" | "localStateAt" | "uploadedAt",
+  AnyPgColumn
+>;
+
+/**
+ * When something last happened to a file the watcher found, as its run's clock
+ * counts it: its detection or its upload, or, for a file that left the PC and
+ * came back, the moment it was seen again. Null when nothing did.
+ */
+function lastActivitySql(file: ActivityColumns): SQL {
+  return sql`greatest(${file.detectedAt}, ${file.uploadedAt}, case when ${file.localState} is null then ${file.localStateAt} end)`;
+}
+
 const recent = alias(files, "recent");
 
 /**
@@ -107,16 +147,19 @@ export function runActiveSinceSql(
           eq(recent.instrumentRunId, runId),
           eq(recent.category, "raw"),
           isNotNull(recent.detectedAt),
-          or(
-            gt(recent.detectedAt, cutoff),
-            gt(recent.uploadedAt, cutoff),
-            and(isNull(recent.localState), gt(recent.localStateAt, cutoff))
-          )
+          sql`${lastActivitySql(recent)} > ${sql.param(cutoff, files.detectedAt)}`
         )
       )
       .limit(1)
   );
 }
+
+/**
+ * A run's last activity, the moment `runActiveSinceSql` compares with the
+ * cutoff, for a query over the run's `foundByWatcherSql` files.
+ */
+export const runLastActivitySql =
+  sql<Date | null>`max(${lastActivitySql(files)})`.mapWith(files.detectedAt);
 
 const waiting = alias(files, "waiting");
 const waitingRun = alias(instrumentRuns, "waiting_run");

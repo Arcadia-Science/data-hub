@@ -26,7 +26,7 @@ export const GET = withApiRoute(
       requireExplicitTokenScope(authResult, "watchers:admin") ??
       (await refuseWatcherTokenAdmin(
         authResult,
-        "A watcher's token can't preview local file retention"
+        "A watcher's token can't preview the delete-from-PC setting"
       ));
     if (adminGate) {
       return adminGate;

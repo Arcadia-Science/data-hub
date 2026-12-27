@@ -3,6 +3,7 @@ import {
   instrumentStatusSchema,
   instrumentTypeSchema,
   isoDateTime,
+  localRetentionModeSchema,
 } from "@/lib/api/openapi/schemas/common";
 import { EFFECTIVE_STATUSES } from "@/lib/api/watcher-status";
 import {
@@ -109,6 +110,29 @@ export const listInstrumentsOutputSchema = z.object({
   instruments: z.array(instrumentListItemSchema),
 });
 
+/** The instrument's retention setting, from `retentionToMcp`. */
+const localRetentionSchema = z
+  .object({
+    mode: localRetentionModeSchema.describe(
+      "`off`: files stay on the instrument PC. `dry_run`: every check runs, the results are counted, and nothing is deleted. `delete`: the watcher permanently deletes each uploaded file that Data Hub confirms is in S3."
+    ),
+    days: z
+      .number()
+      .int()
+      .nullable()
+      .describe(
+        "How many days a run must be quiet before its files are due. Null until someone sets it. Kept while the mode is `off`."
+      ),
+    policyVersion: z
+      .number()
+      .int()
+      .describe("Goes up with every change of the setting."),
+    updatedAt: isoDateTime.nullable(),
+  })
+  .describe(
+    "Whether the watcher deletes uploaded files from the instrument PC, and after how many days. Change it with set_local_retention."
+  );
+
 /** Detail shape from `getInstrumentById` after JSON round-trip. */
 export const getInstrumentOutputSchema = z.object({
   id: z.string(),
@@ -118,6 +142,7 @@ export const getInstrumentOutputSchema = z.object({
   watcher: instrumentWatcherSchema,
   connection: instrumentConnectionSchema,
   pastWatcherCount: pastWatcherCountSchema,
+  localRetention: localRetentionSchema,
   runCount: z.number().int(),
   retiredAt: isoDateTime.nullable(),
   retiredByUser: mcpActorUserSchema.nullable(),
@@ -133,4 +158,46 @@ export const getInstrumentOutputSchema = z.object({
 export const getInstrumentFilterOptionsOutputSchema = z.object({
   instrumentId: z.string(),
   options: z.record(z.string(), z.unknown()),
+});
+
+export const setLocalRetentionOutputSchema = z.object({
+  instrumentId: z.string(),
+  localRetention: localRetentionSchema,
+  // Counted right after the change, from the same conditions the watcher's list
+  // uses. S3 isn't asked, so a few of the files counted as due can still stay.
+  preview: z
+    .object({
+      days: z.number().int(),
+      watchDirectory: z
+        .string()
+        .nullable()
+        .describe(
+          "The folder the watcher last reported. Null when there is no active watcher, or one that hasn't said. Nothing is due then."
+        ),
+      runsDue: z.number().int(),
+      filesDue: z.number().int(),
+      bytesDue: z.number().int(),
+      filesNotUploaded: z
+        .number()
+        .int()
+        .describe(
+          "Files of quiet runs that would stay because they aren't uploaded. Files whose upload failed because they weren't on the PC don't count."
+        ),
+      filesFolderUnknown: z
+        .number()
+        .int()
+        .describe(
+          "Uploaded files of quiet runs that would be skipped because Data Hub doesn't know which folder they came from."
+        ),
+      filesFolderChanged: z
+        .number()
+        .int()
+        .describe(
+          "Uploaded files of quiet runs that would be skipped because they came from another folder than the one the watcher runs now."
+        ),
+    })
+    .nullable()
+    .describe(
+      "What the mode `delete` would do right away with this number of days. Null when the mode is `off`."
+    ),
 });

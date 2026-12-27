@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filesFooter } from "@/lib/runs/files-footer";
+import { filesFooter, filesFooterCounts } from "@/lib/runs/files-footer";
 
 const base = {
   activeTotal: 9,
@@ -60,5 +60,40 @@ describe("filesFooter", () => {
       summary: "Showing 0 of 12",
       link: { label: "Show 2 deleted", show: true },
     });
+  });
+});
+
+describe("filesFooterCounts", () => {
+  const NONE = {
+    deletedFromPc: 0,
+    keptOnPc: 0,
+    pending: 0,
+    uploaded: 0,
+    uploadFailed: 0,
+  };
+
+  it("always says how many files wait and how many are uploaded", () => {
+    expect(filesFooterCounts(NONE)).toEqual([
+      "0 waiting on the instrument PC",
+      "0 uploaded",
+    ]);
+  });
+
+  it("adds what left the instrument PC, what stayed, and what couldn't upload", () => {
+    expect(
+      filesFooterCounts({
+        deletedFromPc: 30,
+        keptOnPc: 2,
+        pending: 1,
+        uploaded: 38,
+        uploadFailed: 3,
+      })
+    ).toEqual([
+      "1 waiting on the instrument PC",
+      "30 deleted from the instrument PC",
+      "2 kept on the instrument PC",
+      "3 couldn't upload",
+      "38 uploaded",
+    ]);
   });
 });

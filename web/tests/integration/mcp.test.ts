@@ -14,7 +14,7 @@ import {
 } from "@/tests/integration/helpers";
 
 /** Bump when adding/removing an MCP tool so the change shows up in review. */
-const EXPECTED_MCP_TOOL_COUNT = 51;
+const EXPECTED_MCP_TOOL_COUNT = 52;
 
 function jsonRpc(method: string, params: unknown = {}, id = 1) {
   return {
@@ -219,6 +219,7 @@ describe("MCP Server (HTTP)", () => {
     expect(toolNames).toContain("list_watcher_events");
     expect(toolNames).toContain("claim_runs");
     expect(toolNames).toContain("get_instrument_filter_options");
+    expect(toolNames).toContain("set_local_retention");
     expect(toolNames).toContain("search_docs");
     expect(toolNames).toContain("read_doc");
     expect(toolNames).toContain("search_changelog");
@@ -1235,6 +1236,241 @@ describe("MCP Server (HTTP)", () => {
     });
     expect(edit.isError).toBe(true);
     expect(edit.content[0].text).toMatch(/only edit your own/i);
+  });
+
+  // ---- Deleting files from the instrument PC -------------------------------
+
+  it("set_local_retention is for admins, and returns what is due right away", async () => {
+    const db = getTestDb();
+    const retentionInstrument = "mcp-retention-instrument";
+    const quiet = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    await db.insert(schema.instruments).values({
+      id: retentionInstrument,
+      displayName: "MCP Retention Instrument",
+      status: "active",
+    });
+    await db.insert(schema.watchers).values({
+      instrumentId: retentionInstrument,
+      runningWatchDirectory: "D:\\Lab Data",
+      status: "watching",
+      watcherVersion: "1.6.0",
+    });
+    const [run] = await db
+      .insert(schema.instrumentRuns)
+      .values({
+        createdAt: quiet,
+        instrumentId: retentionInstrument,
+        runId: "quiet-run",
+        source: "watcher",
+      })
+      .returning({ id: schema.instrumentRuns.id });
+    const uploaded = {
+      detectedAt: quiet,
+      instrumentRunId: run.id,
+      localFolder: "d:\\lab data",
+      status: "completed" as const,
+      uploadedAt: quiet,
+    };
+    await db.insert(schema.files).values([
+      {
+        ...uploaded,
+        filename: "a.csv",
+        relativePath: "a.csv",
+        s3Bucket: "raw",
+        s3Key: "mcp-retention/a.csv",
+        sizeBytes: 100,
+      },
+      {
+        ...uploaded,
+        filename: "b.csv",
+        localFolder: "c:\\users\\pat example\\exports",
+        relativePath: "b.csv",
+        s3Bucket: "raw",
+        s3Key: "mcp-retention/b.csv",
+        sizeBytes: 100,
+      },
+      {
+        detectedAt: quiet,
+        filename: "c.csv",
+        instrumentRunId: run.id,
+        relativePath: "c.csv",
+        status: "detected",
+      },
+    ]);
+    const args = {
+      instrumentId: retentionInstrument,
+      mode: "delete",
+      days: 30,
+    };
+    const readPolicy = async () =>
+      JSON.parse(
+        (
+          await callTool("get_instrument", {
+            instrumentId: retentionInstrument,
+          })
+        ).content[0].text
+      ).localRetention;
+
+    const refused = await callTool("set_local_retention", args, token);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toMatch(/Admin role required/);
+    const noDays = await callTool(
+      "set_local_retention",
+      { instrumentId: retentionInstrument, mode: "delete" },
+      adminAToken
+    );
+    expect(noDays.isError).toBe(true);
+    expect(noDays.content[0].text).toMatch(/days is required/);
+    const nowhere = await callTool(
+      "set_local_retention",
+      { ...args, instrumentId: "nowhere" },
+      adminAToken
+    );
+    expect(nowhere.isError).toBe(true);
+    expect(nowhere.content[0].text).toContain("'nowhere' not found");
+    const setVersion = (watcherVersion: string | null) =>
+      db
+        .update(schema.watchers)
+        .set({ watcherVersion })
+        .where(eq(schema.watchers.instrumentId, retentionInstrument));
+    await setVersion("1.5.0");
+    const tooOld = await callTool("set_local_retention", args, adminAToken);
+    expect(tooOld.isError).toBe(true);
+    expect(tooOld.content[0].text).toBe(
+      "Dry run and Delete need watcher 1.6.0 or later. This instrument's watcher is on 1.5.0."
+    );
+    await setVersion("1.6.0");
+    expect(await readPolicy()).toEqual({
+      mode: "off",
+      days: null,
+      policyVersion: 0,
+      updatedAt: null,
+    });
+
+    const saved = await callTool("set_local_retention", args, adminAToken);
+    expect(saved.isError).toBeFalsy();
+    expect(saved.content[0].text).not.toMatch(/pat example/i);
+    const body = JSON.parse(saved.content[0].text);
+    expect(body).toEqual({
+      instrumentId: retentionInstrument,
+      localRetention: {
+        mode: "delete",
+        days: 30,
+        policyVersion: 1,
+        updatedAt: expect.any(String),
+      },
+      preview: {
+        days: 30,
+        watchDirectory: "D:\\Lab Data",
+        runsDue: 1,
+        filesDue: 1,
+        bytesDue: 100,
+        filesNotUploaded: 1,
+        filesFolderUnknown: 0,
+        filesFolderChanged: 1,
+      },
+    });
+    expect(await readPolicy()).toEqual(body.localRetention);
+    const [stored] = await db
+      .select({ by: schema.instruments.localRetentionUpdatedBy })
+      .from(schema.instruments)
+      .where(eq(schema.instruments.id, retentionInstrument));
+    expect(stored.by).toBe(adminAId);
+
+    const off = await callTool(
+      "set_local_retention",
+      { instrumentId: retentionInstrument, mode: "off" },
+      adminAToken
+    );
+    expect(JSON.parse(off.content[0].text)).toMatchObject({
+      localRetention: { mode: "off", days: 30, policyVersion: 2 },
+      preview: null,
+    });
+  });
+
+  it("get_run, list_run_files and get_file say what happened on the instrument PC, without the folder", async () => {
+    const db = getTestDb();
+    const pcInstrument = "mcp-pc-copy-instrument";
+    const at = new Date("2026-01-05T00:00:00.000Z");
+    await db.insert(schema.instruments).values({
+      id: pcInstrument,
+      displayName: "MCP PC Copy Instrument",
+      status: "active",
+    });
+    const [run] = await db
+      .insert(schema.instrumentRuns)
+      .values({
+        instrumentId: pcInstrument,
+        runId: "pc-run",
+        source: "watcher",
+      })
+      .returning({ id: schema.instrumentRuns.id });
+    const file = {
+      detectedAt: at,
+      instrumentRunId: run.id,
+      localFolder: "c:\\users\\pat example\\exports",
+      localStateAt: at,
+      status: "completed" as const,
+      uploadedAt: at,
+    };
+    const [gone] = await db
+      .insert(schema.files)
+      .values([
+        {
+          ...file,
+          filename: "a.csv",
+          localState: "deleted",
+          relativePath: "a.csv",
+        },
+        {
+          ...file,
+          filename: "b.csv",
+          localKeptReason: "changed",
+          localState: "kept",
+          relativePath: "b.csv",
+        },
+      ])
+      .returning({ id: schema.files.id });
+    const read = async (name: string, args: Record<string, unknown>) => {
+      const answer = await callTool(name, args);
+      expect(answer.isError, name).toBeFalsy();
+      expect(JSON.stringify(answer), name).not.toMatch(/pat example/i);
+      expect(answer.content[0].text, name).not.toContain("localFolder");
+      return JSON.parse(answer.content[0].text);
+    };
+    const runArgs = { instrumentId: pcInstrument, runId: "pc-run" };
+    const iso = at.toISOString();
+
+    const runBody = await read("get_run", { ...runArgs, include: ["files"] });
+    expect(runBody.localCopy).toEqual({
+      state: "partly_deleted",
+      date: iso,
+      filesDeleted: 1,
+      filesNotFound: 0,
+      filesKept: 1,
+      filesNotUploaded: 0,
+    });
+    const listed = await read("list_run_files", runArgs);
+    for (const files of [runBody.files, listed.data]) {
+      expect(
+        files.map((f: Record<string, unknown>) => [
+          f.filename,
+          f.localState,
+          f.localKeptReason,
+          f.localStateAt,
+        ])
+      ).toEqual(
+        expect.arrayContaining([
+          ["a.csv", "deleted", null, iso],
+          ["b.csv", "kept", "changed", iso],
+        ])
+      );
+    }
+    expect(await read("get_file", { fileId: gone.id })).toMatchObject({
+      localState: "deleted",
+      localKeptReason: null,
+      localStateAt: iso,
+    });
   });
 
   // ---- Watcher config ------------------------------------------------------

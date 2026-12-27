@@ -5,6 +5,7 @@ import { MetadataField } from "@/components/runs/run-metadata-badges";
 import { RunTimestamps } from "@/components/runs/run-timestamps";
 import { Separator } from "@/components/ui/separator";
 import type { RunDetail, RunFileStats } from "@/lib/api/instrument-runs";
+import type { LocalCopy } from "@/lib/runs/local-copy";
 import { formatBytes } from "@/lib/utils";
 
 function RawFileMetadataLabel({ label }: { label: string }) {
@@ -19,12 +20,14 @@ function RawFileMetadataLabel({ label }: { label: string }) {
 export function RunMetadata({
   run,
   fileStats,
+  localCopy,
   attributionsSlot,
   children,
 }: {
   run: RunDetail;
   // Raw-only count/size — same aggregates as the runs-table Files/Size columns.
   fileStats: RunFileStats;
+  localCopy: LocalCopy;
   attributionsSlot?: ReactNode;
   children?: ReactNode;
 }) {
@@ -45,7 +48,7 @@ export function RunMetadata({
         </RunFilterLinkProvider>
       </div>
       <Separator />
-      <RunTimestamps run={run} />
+      <RunTimestamps localCopy={localCopy} run={run} />
     </div>
   );
 }

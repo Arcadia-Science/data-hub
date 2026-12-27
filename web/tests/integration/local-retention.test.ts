@@ -137,7 +137,7 @@ describe("a change of the setting", () => {
       {
         eventType: "local_retention_changed",
         message:
-          "Ada Admin changed local file retention from Off to Dry run after 30 days",
+          "Ada Admin changed the delete-from-PC setting from Off to Dry run after 30 days",
         details: {
           kind: "local_retention_changed",
           reason: "admin_change",
@@ -161,7 +161,7 @@ describe("a change of the setting", () => {
     });
     expect((await changes(instrument))[0]).toMatchObject({
       message:
-        "Lab automation changed local file retention from Off to Delete after 1 day",
+        "Lab automation changed the delete-from-PC setting from Off to Delete after 1 day",
       details: {
         changed_by: { type: "token", id: adminTokenId, name: "Lab automation" },
       },
@@ -369,7 +369,7 @@ describe("a watcher that registers", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       message:
-        "Local file retention went from Delete after 30 days to Dry run after 30 days because a new watcher registered",
+        "The delete-from-PC setting went from Delete after 30 days to Dry run after 30 days because a new watcher registered",
       details: {
         reason: "new_registration",
         from: { mode: "delete", days: 30 },
@@ -475,10 +475,28 @@ describe("the preview", () => {
       sizeBytes: 50_000,
     });
     await seedWaitingFile(run, "waiting.nd2");
+    // The watcher found this one, and couldn't send it.
+    const failed = {
+      status: "upload_failed" as const,
+      uploadFailedAt: daysAgo(39),
+    };
+    await seedWaitingFile(run, "failed.nd2", {
+      ...failed,
+      uploadFailureReason: "upload_error",
+    });
     await seedFile(run, "unknown.nd2", { localFolder: null });
     await seedFile(run, "moved.nd2", { localFolder: "e:\\earlier" });
     await seedFile(run, "moved-too.nd2", { localFolder: "e:\\earlier" });
-    // Nothing would happen to these.
+    // Nothing would happen to these. The first two weren't on the PC when the
+    // watcher went to upload them.
+    await seedWaitingFile(run, "missing.nd2", {
+      ...failed,
+      uploadFailureReason: "file_missing",
+    });
+    await seedWaitingFile(run, "renamed/missing.nd2", {
+      ...failed,
+      uploadFailureReason: "folder_missing",
+    });
     await seedFile(run, "plot.png", { category: "processed" });
     await seedFile(run, "gone.nd2", {
       localState: "deleted",
@@ -497,7 +515,7 @@ describe("the preview", () => {
       runs_due: 1,
       files_due: 5,
       bytes_due: 55_230,
-      files_not_uploaded: 1,
+      files_not_uploaded: 2,
       files_folder_unknown: 1,
       files_folder_changed: 2,
     });
