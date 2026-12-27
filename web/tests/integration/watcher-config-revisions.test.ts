@@ -9,6 +9,7 @@ import {
   it,
 } from "vitest";
 import YAML from "yaml";
+import { listInstrumentConnections } from "@/lib/api/instrument-watchers";
 import {
   pcConfigRevisionCreated,
   watcherConfigPushResponse,
@@ -118,6 +119,23 @@ describe("Watcher config revisions", () => {
       method: "POST",
       token: auth.token,
       headers: auth.cookie ? { Cookie: auth.cookie } : {},
+      body: { base_revision: baseRevision, settings },
+    });
+  }
+
+  // What `config edit` sends from watcher 1.5.0 and later.
+  async function saveFromPc(
+    settings: WatcherConfigSettings,
+    baseRevision: number | null,
+    auth: { token?: string; cookie?: string } = { token: watcherToken }
+  ) {
+    return await api(`${base()}/config-revisions/from-pc`, {
+      method: "POST",
+      token: auth.token,
+      headers: {
+        "X-Data-Hub-Watcher-Version": "1.5.0",
+        ...(auth.cookie ? { Cookie: auth.cookie } : {}),
+      },
       body: { base_revision: baseRevision, settings },
     });
   }
@@ -587,22 +605,6 @@ describe("Watcher config revisions", () => {
   // -------------------------------------------------------------------------
 
   describe("POST /config-revisions/from-pc", () => {
-    async function saveFromPc(
-      settings: WatcherConfigSettings,
-      baseRevision: number | null,
-      auth: { token?: string; cookie?: string } = { token: watcherToken }
-    ) {
-      return await api(`${base()}/config-revisions/from-pc`, {
-        method: "POST",
-        token: auth.token,
-        headers: {
-          "X-Data-Hub-Watcher-Version": "1.5.0",
-          ...(auth.cookie ? { Cookie: auth.cookie } : {}),
-        },
-        body: { base_revision: baseRevision, settings },
-      });
-    }
-
     it("stores a pending pc revision for the watcher's own token", async () => {
       await pushConfig(BASE);
       const res = await saveFromPc({ ...BASE, upload_mode: "manual" }, 1);
@@ -711,9 +713,22 @@ describe("Watcher config revisions", () => {
       expect(await revisions()).toHaveLength(2);
     });
 
-    it("refuses settings equal to the current ones, and invalid settings", async () => {
+    it("takes the newest applied settings again", async () => {
+      // The watcher runs settings Data Hub refused, so it reports no revision,
+      // and someone at the PC goes back to the ones Data Hub has.
       await pushConfig(BASE);
-      const same = await saveFromPc(BASE, 1);
+      const back = await saveFromPc(BASE, 1);
+      expect(back.status).toBe(201);
+      expect((await revisions()).map((r) => [r.revision, r.status])).toEqual([
+        [1, "applied"],
+        [2, "pending"],
+      ]);
+    });
+
+    it("refuses settings equal to a change still waiting, and invalid settings", async () => {
+      const waiting = { ...BASE, upload_mode: "manual" as const };
+      expect((await saveFromPc(waiting, null)).status).toBe(201);
+      const same = await saveFromPc(waiting, 1);
       expect(same.status).toBe(400);
       expect((await same.json()).error.message).toBe("No changes");
 
@@ -793,13 +808,22 @@ describe("Watcher config revisions", () => {
       };
     }
 
-    it("keeps the folder the watcher runs until it applies a pending change", async () => {
+    // The folder the offline-alert job reads, which goes through its own query.
+    async function alertJobFolder() {
+      const { instruments: all } = await listInstrumentConnections(new Date());
+      return all.find((row) => row.instrumentId === INSTRUMENT_ID)?.watcher
+        ?.watchDirectory;
+    }
+
+    const moved = {
+      ...BASE,
+      watch_directory: "/data/elsewhere",
+      upload_mode: "manual" as const,
+    };
+
+    it("keeps the folder a 1.5.0 watcher runs until it applies a pending change", async () => {
       await pushConfig(BASE);
-      const moved = {
-        ...BASE,
-        watch_directory: "/data/elsewhere",
-        upload_mode: "manual" as const,
-      };
+      await heartbeat({ watcher_version: "1.5.0" });
       expect((await saveFromWeb(moved, 1)).status).toBe(201);
       expect(await instrumentWatcher()).toMatchObject({
         watch_directory: "/data/plate",
@@ -807,12 +831,67 @@ describe("Watcher config revisions", () => {
         config_state: "pending",
       });
 
+      // It pushes nothing after applying, so the YAML keeps the old folder.
       await reportResult(2, { status: "applied" });
       expect(await instrumentWatcher()).toMatchObject({
         watch_directory: "/data/elsewhere",
         upload_mode: "manual",
         config_state: "applied",
       });
+      expect(await alertJobFolder()).toBe("/data/elsewhere");
+    });
+
+    it("shows the new folder of an older watcher once it pushes its config after applying", async () => {
+      await pushConfig(BASE);
+      expect((await saveFromWeb(moved, 1)).status).toBe(201);
+      await reportResult(2, { status: "applied" });
+      await pushConfig(moved, { based_on_revision: 2 });
+      expect(await instrumentWatcher()).toMatchObject({
+        watch_directory: "/data/elsewhere",
+        upload_mode: "manual",
+        config_state: "applied",
+      });
+    });
+
+    it("doesn't show an older watcher's first pending change as running", async () => {
+      // As for a watcher whose only push was before Data Hub kept revisions.
+      await db()
+        .update(watchers)
+        .set({ configYaml: configYaml(BASE) })
+        .where(eq(watchers.id, watcherId));
+      expect((await saveFromWeb(moved, null)).status).toBe(201);
+      expect(await instrumentWatcher()).toMatchObject({
+        watch_directory: "/data/plate",
+        upload_mode: "auto",
+        config_state: "pending",
+      });
+      expect(await alertJobFolder()).toBe("/data/plate");
+    });
+
+    it("shows an older watcher's edited file even when Data Hub can't turn it into settings", async () => {
+      await pushConfig(BASE);
+      // A Python-only named group: the watcher runs it, and Data Hub stores
+      // the file without a revision.
+      const body = await pushConfig({
+        ...moved,
+        run_detection: { pattern: "^(?P<run>[^_]+)", recursive: false },
+      });
+      expect(body.config_revision).toBe(1);
+      expect(await revisions()).toHaveLength(1);
+      expect(await instrumentWatcher()).toMatchObject({
+        watch_directory: "/data/elsewhere",
+        upload_mode: "manual",
+      });
+      expect(await alertJobFolder()).toBe("/data/elsewhere");
+
+      // After the update to 1.5.0 it still runs them, and reports no revision,
+      // because Data Hub refused them.
+      await heartbeat({ watcher_version: "1.5.0", config_revision: null });
+      expect(await instrumentWatcher()).toMatchObject({
+        watch_directory: "/data/elsewhere",
+        upload_mode: "manual",
+      });
+      expect(await alertJobFolder()).toBe("/data/elsewhere");
     });
 
     it("shows a pending revision when none was applied, as after init on 1.5.0", async () => {
@@ -1158,6 +1237,9 @@ describe("Watcher config revisions", () => {
         [3, "pc", "superseded"],
       ]);
       expect(rows[2].settings).toEqual(pcEdit);
+      expect(rows[2].statusReason).toBe(
+        "Edited on the instrument PC while offline. The newer change from Data Hub (revision 2) wins."
+      );
 
       // The heartbeat reports the highest number; the latest route serves the
       // pending web change ahead of the higher superseded PC edit.
@@ -1249,6 +1331,77 @@ describe("Watcher config revisions", () => {
         [3, "pc", "superseded"],
         [4, "pc", "applied"],
       ]);
+    });
+
+    // A PC where `config edit` of 1.5.0 sent a change while the watcher before
+    // 1.5.0 hadn't run it yet, and then `config.yaml` turns out to be edited.
+    describe("with a change from config edit waiting", () => {
+      const pcChange = { ...BASE, upload_mode: "manual" as const };
+      const fileEdit = { ...BASE, upload_parallelism: 1 };
+
+      beforeEach(async () => {
+        await pushConfig(BASE);
+        expect((await saveFromPc(pcChange, 1)).status).toBe(201);
+      });
+
+      it("keeps the waiting change when the file is older", async () => {
+        const older = {
+          based_on_revision: 1,
+          modified_at: new Date(Date.now() - 60 * 60_000).toISOString(),
+        };
+        expect((await pushConfig(fileEdit, older)).config_revision).toBe(3);
+        // Pushing the same file again adds nothing.
+        await pushConfig(fileEdit, older);
+        const rows = await revisions();
+        expect(rows.map((r) => [r.revision, r.source, r.status])).toEqual([
+          [1, "pc", "applied"],
+          [2, "pc", "pending"],
+          [3, "pc", "superseded"],
+        ]);
+        expect(rows[2].settings).toEqual(fileEdit);
+        expect(rows[2].statusReason).toBe(
+          "Edited on the instrument PC while offline. The newer change made on the PC with config edit (revision 2) wins."
+        );
+        expect((await watcherRow()).appliedConfigRevision).toBe(1);
+
+        // The watcher still gets the waiting change.
+        const latest = await api(`${base()}/config-revisions/latest`, {
+          token: watcherToken,
+        });
+        expect(await latest.json()).toMatchObject({
+          revision: 2,
+          status: "pending",
+          settings: pcChange,
+        });
+      });
+
+      it("replaces the waiting change when the file is newer", async () => {
+        const body = await pushConfig(fileEdit, {
+          based_on_revision: 1,
+          modified_at: new Date(Date.now() + 60_000).toISOString(),
+        });
+        expect(body.config_revision).toBe(3);
+        const rows = await revisions();
+        expect(rows.map((r) => [r.revision, r.source, r.status])).toEqual([
+          [1, "pc", "applied"],
+          [2, "pc", "superseded"],
+          [3, "pc", "applied"],
+        ]);
+        expect((await watcherRow()).appliedConfigRevision).toBe(3);
+      });
+
+      it("keeps the waiting change when the file still has the last applied settings", async () => {
+        const body = await pushConfig(BASE, {
+          based_on_revision: 1,
+          modified_at: new Date(Date.now() + 60_000).toISOString(),
+        });
+        expect(body.config_revision).toBe(2);
+        expect((await revisions()).map((r) => [r.revision, r.status])).toEqual([
+          [1, "applied"],
+          [2, "pending"],
+        ]);
+        expect((await watcherRow()).appliedConfigRevision).toBe(1);
+      });
     });
 
     it("records nothing when a push after a rejection matches what the watcher runs", async () => {

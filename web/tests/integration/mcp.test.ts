@@ -1239,6 +1239,57 @@ describe("MCP Server (HTTP)", () => {
 
   // ---- Watcher config ------------------------------------------------------
 
+  it("update_watcher_config says how to set the settings Data Hub doesn't have", async () => {
+    const db = getTestDb();
+    await db.insert(schema.instruments).values({
+      id: "mcp-config-refused",
+      displayName: "MCP Config Refused",
+      status: "active",
+    });
+    // Data Hub can't read this run pattern, so it has no revision.
+    const [watcher] = await db
+      .insert(schema.watchers)
+      .values({
+        instrumentId: "mcp-config-refused",
+        watcherVersion: "1.5.0",
+        status: "watching",
+        lastHeartbeatAt: new Date(),
+        configYaml: [
+          "instrument:",
+          "  id: mcp-config-refused",
+          "  watch_directory: /data/plate",
+          "  file_patterns: ['*.csv']",
+          "  run_detection:",
+          "    pattern: '^(?P<run>[^_]+)'",
+        ].join("\n"),
+      })
+      .returning({ id: schema.watchers.id });
+    const update = () =>
+      callTool(
+        "update_watcher_config",
+        {
+          watcherId: watcher.id,
+          baseRevision: null,
+          settings: { upload_mode: "manual" },
+        },
+        adminAToken
+      );
+
+    // From 1.5.0 the watcher doesn't read its settings from config.yaml.
+    const later = await update();
+    expect(later.isError).toBe(true);
+    expect(later.content[0].text).toContain("data-hub-watcher config edit");
+    expect(later.content[0].text).not.toContain("config.yaml");
+
+    await db
+      .update(schema.watchers)
+      .set({ watcherVersion: "1.4.8" })
+      .where(eq(schema.watchers.id, watcher.id));
+    const before = await update();
+    expect(before.isError).toBe(true);
+    expect(before.content[0].text).toContain("Fix config.yaml");
+  });
+
   it("update_watcher_config is for admins and merges over the latest settings", async () => {
     const db = getTestDb();
     const configInstrument = "mcp-config-instrument";

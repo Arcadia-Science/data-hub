@@ -3,6 +3,7 @@
 // share one definition.
 
 import { type Actor, actorDisplayName } from "@/lib/api/actor";
+import type { WatcherConfigState } from "@/lib/api/watcher-config/revisions";
 import type { EffectiveStatus } from "@/lib/api/watcher-status";
 import {
   deriveConfigState,
@@ -28,6 +29,25 @@ export function configNoticeKind(
   return state === "pending" || state === "rejected" || state === "edited_on_pc"
     ? state
     : null;
+}
+
+/**
+ * Whether the watcher runs settings that Data Hub refused. Such a watcher
+ * (1.5.0 and later) reports no applied revision, and the `config.yaml` it
+ * pushed before it moved its settings out of the file can't be read, so Data
+ * Hub can't show what it runs.
+ */
+export function runsRefusedSettings(
+  state: Pick<
+    WatcherConfigState,
+    "reportedProblem" | "running" | "settingsOnServer"
+  >
+): boolean {
+  return (
+    state.settingsOnServer &&
+    state.running === null &&
+    state.reportedProblem !== null
+  );
 }
 
 /**

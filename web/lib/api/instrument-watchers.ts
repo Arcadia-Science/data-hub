@@ -14,6 +14,7 @@ import {
   currentRevisionStatusSql,
   pcEditAwaitingRestartSql,
   runningRevisionSettingsSql,
+  watcherRunsAppliedRevision,
 } from "@/lib/api/watcher-config/revisions";
 import { computeEffectiveStatus } from "@/lib/api/watcher-status";
 import { type DbExecutor, db } from "@/lib/db";
@@ -85,6 +86,7 @@ export async function getInstrumentWatcherInfo(
         createdAt: watchers.createdAt,
         instrumentStatus: instruments.status,
         instrumentConfirmedAt: instruments.confirmedAt,
+        appliedConfigRevision: watchers.appliedConfigRevision,
         configYaml: watchers.configYaml,
         runningSettings: runningRevisionSettingsSql,
         configRevisionStatus: currentRevisionStatusSql,
@@ -153,7 +155,11 @@ export async function getInstrumentWatcherInfo(
     const row = activeByInstrument.get(instrumentId);
     let watcher: InstrumentWatcher | null = null;
     if (row) {
-      const fields = runningConfigFields(row.runningSettings, row.configYaml);
+      const fields = runningConfigFields(
+        row.runningSettings,
+        row.configYaml,
+        watcherRunsAppliedRevision(row)
+      );
       watcher = {
         id: row.id,
         hostname: row.hostname,
@@ -300,10 +306,12 @@ export async function listInstrumentConnections(
       instrumentConfirmedAt: instruments.confirmedAt,
       watcherId: watchers.id,
       hostname: watchers.hostname,
+      watcherVersion: watchers.watcherVersion,
       status: watchers.status,
       statusReason: watchers.statusReason,
       lastHeartbeatAt: watchers.lastHeartbeatAt,
       createdAt: watchers.createdAt,
+      appliedConfigRevision: watchers.appliedConfigRevision,
       configYaml: watchers.configYaml,
       runningSettings: runningRevisionSettingsSql,
       pastWatcherCount: sql<number>`(
@@ -351,8 +359,11 @@ export async function listInstrumentConnections(
       watcher = {
         hostname: row.hostname,
         lastHeartbeatAt: row.lastHeartbeatAt,
-        watchDirectory: runningConfigFields(row.runningSettings, row.configYaml)
-          .watchDirectory,
+        watchDirectory: runningConfigFields(
+          row.runningSettings,
+          row.configYaml,
+          watcherRunsAppliedRevision(row)
+        ).watchDirectory,
       };
     }
     const connection = computeConnection(

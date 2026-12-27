@@ -7,6 +7,7 @@ import {
   getConfigRevision,
   getIntendedConfigRevision,
   getPendingConfigRevision,
+  watcherKeepsSettingsOnServer,
 } from "@/lib/api/watcher-config/revisions";
 import {
   type WatcherConfigSettings,
@@ -195,6 +196,11 @@ export function registerWatcherTools(server: McpServer) {
       const base =
         intended?.settings ?? (reported?.ok ? reported.settings : null);
       if (!base) {
+        if (watcherKeepsSettingsOnServer(watcher.watcherVersion)) {
+          return errorResult(
+            "Data Hub has no settings for this watcher, so there are none to change. Run `data-hub-watcher config edit` on the instrument PC to set them."
+          );
+        }
         return errorResult(
           reported && !reported.ok
             ? `Data Hub can't read this watcher's config file, so there are no settings to change. Fix config.yaml on the instrument PC. ${reported.reason}`

@@ -42,6 +42,12 @@ export const POST = withApiRoute(
       return apiError(404, NOT_FOUND, `Watcher '${watcherId}' not found`);
     }
 
+    // A watcher with no live token, for example after its token was revoked, is
+    // claimed by the first token that calls one of the routes meant for the
+    // watcher itself. This is one of them, so a claim here also allows a
+    // settings change. Refusing it only here wouldn't help, because the same
+    // token can claim the watcher with one heartbeat first, and it would break
+    // `config edit` on a PC that got a new token.
     const bindingError = await enforceWatcherBinding(authResult, watcher);
     if (bindingError) {
       return bindingError;
