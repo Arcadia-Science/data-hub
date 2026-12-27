@@ -1,5 +1,6 @@
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { readLogSince } from "@/tests/integration/helpers";
 
 // Runs against the third server from global-setup.ts, whose database role may
 // open no connections: every query fails with 53300, as it would when the
@@ -24,13 +25,6 @@ function logPath(): string {
     throw new Error("__TEST_DB_DOWN_SERVER_LOG not set — global setup failed?");
   }
   return file;
-}
-
-// The server's stderr after `offset`. Its output reaches the file a little
-// after the response.
-async function logSince(offset: number): Promise<string> {
-  await new Promise((r) => setTimeout(r, 500));
-  return readFileSync(logPath()).subarray(offset).toString("utf8");
 }
 
 async function expectDatabaseBusy(response: Response) {
@@ -67,7 +61,7 @@ describe("when the database refuses every connection", () => {
     });
 
     await expectDatabaseBusy(response);
-    expectOneCleanLogLine(await logSince(offset));
+    expectOneCleanLogLine(await readLogSince(baseUrl(), logPath(), offset));
   });
 
   it("answers a watcher's events with 503, so the watcher keeps the batch", async () => {
@@ -93,6 +87,6 @@ describe("when the database refuses every connection", () => {
     );
 
     await expectDatabaseBusy(response);
-    expectOneCleanLogLine(await logSince(offset));
+    expectOneCleanLogLine(await readLogSince(baseUrl(), logPath(), offset));
   });
 });

@@ -77,7 +77,7 @@ export const GET = withApiRoute(
             includeDeleted ? undefined : isNull(files.deletedAt)
           )
         )
-        .orderBy(files.createdAt),
+        .orderBy(files.createdAt, files.id),
       listNotebooksForRun(run.id),
       getRunLocalCopy(run),
     ]);

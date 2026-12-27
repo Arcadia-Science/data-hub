@@ -127,6 +127,10 @@ describe("getPresignedUploadUrl under the integration mirror", () => {
 
   it("keeps the AWS presigned URL when VERCEL is set", async () => {
     vi.stubEnv("VERCEL", "1");
+    // The SDK would otherwise take an endpoint from the shell or ~/.aws/config.
+    vi.stubEnv("AWS_ENDPOINT_URL", "");
+    vi.stubEnv("AWS_ENDPOINT_URL_S3", "");
+    vi.stubEnv("AWS_IGNORE_CONFIGURED_ENDPOINT_URLS", "true");
     const { getPresignedUploadUrl } = await import("@/lib/s3");
     const url = new URL(
       await getPresignedUploadUrl("bucket", "inst/run/file.csv", "text/csv")
