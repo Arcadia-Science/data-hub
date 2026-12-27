@@ -199,7 +199,7 @@ describe("Settings › Watchers and the old /watchers list", () => {
       const res = await page("/settings/watchers", memberCookie);
       const html = await res.text();
       expect(res.status).toBe(200);
-      expect(html).toContain("Admins Only");
+      expect(html).toContain("Admins only");
       expect(html).not.toContain("All watchers");
     });
 

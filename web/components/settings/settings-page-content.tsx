@@ -1,16 +1,11 @@
-import { cn } from "@/lib/utils";
-
 /**
- * Constrains settings page body copy and cards to two-thirds of the layout
- * container width. Access Tokens keeps full width because its table needs the space.
- * Members uses a slightly wider `className` so the four-column table breathes.
+ * The body of a settings page: its header, then each section, 32 px apart.
+ * The settings layout sets the column's width, so pages don't.
  */
 export function SettingsPageContent({
   children,
-  className,
 }: {
   children: React.ReactNode;
-  className?: string;
 }) {
-  return <div className={cn("mx-auto w-2/3", className)}>{children}</div>;
+  return <div className="flex flex-col gap-8">{children}</div>;
 }

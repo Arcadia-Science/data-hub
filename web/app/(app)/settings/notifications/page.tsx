@@ -4,6 +4,7 @@ import { SignInRequired } from "@/components/auth/sign-in-required";
 import { NotificationsSettingsForm } from "@/components/notifications/notifications-settings-form";
 import { NotificationsSettingsFormSkeleton } from "@/components/notifications/notifications-settings-skeleton";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
+import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import {
   getPreferences,
   listInstrumentSubscriptions,
@@ -32,31 +33,17 @@ export default async function NotificationsSettingsPage() {
 
   return (
     <SettingsPageContent>
-      <div>
-        <h1 className="font-semibold text-lg tracking-tight">Notifications</h1>
-        <p className="text-muted-foreground text-sm">
-          Choose which Data Hub events to be notified about, and whether to
-          receive them in-app, via Slack DM, or both. In-app and Slack are
-          independent — for each type you can turn either channel on or off
-          without affecting the other.
-        </p>
-      </div>
-
-      <div className="mt-6">
-        {/*
-          One boundary does double duty: it streams the settings data (so the
-          header paints first) and satisfies the `useSearchParams` requirement
-          inside the client form.
-        */}
-        <Suspense
-          fallback={<NotificationsSettingsFormSkeleton isAdmin={isAdmin} />}
-        >
-          <NotificationsFormSection
-            isAdmin={isAdmin}
-            userId={session.user.id}
-          />
-        </Suspense>
-      </div>
+      <SettingsPageHeader title="Notifications" />
+      {/*
+        One boundary does double duty: it streams the settings data (so the
+        header paints first) and satisfies the `useSearchParams` requirement
+        inside the client form.
+      */}
+      <Suspense
+        fallback={<NotificationsSettingsFormSkeleton isAdmin={isAdmin} />}
+      >
+        <NotificationsFormSection isAdmin={isAdmin} userId={session.user.id} />
+      </Suspense>
     </SettingsPageContent>
   );
 }

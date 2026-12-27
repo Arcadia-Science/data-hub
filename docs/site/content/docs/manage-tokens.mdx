@@ -6,7 +6,7 @@ contentType: How-to
 
 <Audience>Administrators</Audience>
 
-Personal access tokens authenticate the watcher, the processing Lambda, and scripts that call the Data Hub API. Only admins can create and revoke tokens. Members can view the list at **Settings → Access Tokens** but can’t create or delete tokens. For roles and scopes, see [Security and permissions](/docs/security).
+Personal access tokens authenticate the watcher, the processing Lambda, and scripts that call the Data Hub API. Only admins can create and revoke tokens. Members can view the list at **Settings → Access tokens** but can’t create or delete tokens. For roles and scopes, see [Security and permissions](/docs/security).
 
 ## How a token acts [#how-a-token-acts]
 
@@ -23,7 +23,7 @@ Sign in as an admin.
 </Step>
 
 <Step>
-Go to **Settings → Access Tokens**.
+Go to **Settings → Access tokens**.
 </Step>
 
 <Step>
@@ -111,7 +111,7 @@ MCP clients sign in with OAuth instead of a token. See [MCP overview](/docs/mcp)
 
 ## View tokens [#view-tokens]
 
-**Settings → Access Tokens** lists every active token with these columns:
+**Settings → Access tokens** lists every active token with these columns:
 
 - **Name**
 - **Created by**: the admin who made the token. For tokens created before October 6, 2026, this shows the person the token used to act as.
@@ -121,14 +121,14 @@ MCP clients sign in with OAuth instead of a token. See [MCP overview](/docs/mcp)
 - **Expires**
 - **Created**
 
-![Access Tokens page listing tokens with their creator, token prefix, scopes, last used time, and expiry](/images/tokens-list.webp)
+![Access tokens page listing tokens with their creator, token prefix, scopes, last used time, and expiry](/images/tokens-list.webp)
 
 ## Revoke a token [#revoke-a-token]
 
 <Steps>
 
 <Step>
-Go to **Settings → Access Tokens**.
+Go to **Settings → Access tokens**.
 </Step>
 
 <Step>
@@ -178,6 +178,6 @@ Tokens keep working after the admin who created them leaves or their account is 
 - **Set expirations**: give temporary setups a token that expires
 - **Give each token the fewest scopes it needs**: don’t hand out a broad token for a single read-only integration; see [Token scopes](/docs/security#token-scopes)
 - **Revoke unused and exposed tokens immediately**: revoke a token when you stop using its watcher or the token may have been exposed. Revoking takes effect at once, and clients using the token start getting `401 Unauthorized`; see [After revoking a token](#after-revoking-a-token).
-- **Revoke a departing person’s tokens**: tokens keep working when the person who created them leaves, so check the **Created by** column under **Settings → Access Tokens**
+- **Revoke a departing person’s tokens**: tokens keep working when the person who created them leaves, so check the **Created by** column under **Settings → Access tokens**
 
 Data Hub stores only a SHA-256 hash of each token, never the token itself.

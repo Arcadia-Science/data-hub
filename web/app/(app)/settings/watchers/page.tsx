@@ -3,6 +3,8 @@ import type { Metadata } from "next/types";
 import { Suspense } from "react";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { AdminsOnly } from "@/components/settings/admins-only";
+import { SettingsPageContent } from "@/components/settings/settings-page-content";
+import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { WatcherReleaseForm } from "@/components/watcher-release/watcher-release-form";
 import { WatcherReleaseFormSkeleton } from "@/components/watcher-release/watcher-release-form-skeleton";
 import { RolloutPill } from "@/components/watchers/rollout-pill";
@@ -43,11 +45,8 @@ export default async function WatchersSettingsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="font-semibold text-lg tracking-tight">Watchers</h1>
-        <p className="text-muted-foreground text-sm">{description}</p>
-      </div>
+    <SettingsPageContent>
+      <SettingsPageHeader title="Watchers" />
 
       <Suspense fallback={<WatcherReleaseFormSkeleton />}>
         <WatcherReleaseSection />
@@ -56,7 +55,7 @@ export default async function WatchersSettingsPage() {
       <Suspense fallback={<AllWatchersFallback />}>
         <AllWatchersSection />
       </Suspense>
-    </div>
+    </SettingsPageContent>
   );
 }
 
