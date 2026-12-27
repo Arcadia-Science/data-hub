@@ -368,7 +368,7 @@ export const requestUploadUrlBody = z.object({
   watch_directory: z.unknown().optional().openapi({
     type: "string",
     description:
-      "The watch folder the watcher reads the file from, as configured on the instrument PC. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request.",
+      "The watch folder the watcher reads the file from, the same text that its heartbeat sends. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request.",
   }),
 });
 export const commentBody = z.object({ body: z.string().min(1).max(10_000) });

@@ -377,6 +377,89 @@
           }
         ]
       },
+      "LocalRetention": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "dry_run",
+              "delete"
+            ],
+            "description": "`off`: files stay on the instrument PC. `dry_run`: every check runs, the results are counted, and nothing is deleted. `delete`: the watcher deletes each file that Data Hub confirms is in S3."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "policy_version": {
+            "type": "integer"
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "mode",
+          "days",
+          "policy_version",
+          "updated_at"
+        ]
+      },
+      "LocalRetentionPreview": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer"
+          },
+          "watch_directory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The folder the instrument's watcher last reported. Null when it has no active watcher, or one that hasn't said. Nothing is due then."
+          },
+          "runs_due": {
+            "type": "integer"
+          },
+          "files_due": {
+            "type": "integer",
+            "description": "Files that would be checked right away, and deleted if S3 has the same bytes. Files that were kept before count too, because each change of the setting gives them another try."
+          },
+          "bytes_due": {
+            "type": "integer"
+          },
+          "files_not_uploaded": {
+            "type": "integer",
+            "description": "Files of quiet runs that would stay because they aren't uploaded."
+          },
+          "files_folder_unknown": {
+            "type": "integer",
+            "description": "Uploaded files of quiet runs that would be skipped because Data Hub doesn't know which folder they came from."
+          },
+          "files_folder_changed": {
+            "type": "integer",
+            "description": "Uploaded files of quiet runs that would be skipped because they came from another folder than the one the watcher runs now."
+          }
+        },
+        "required": [
+          "days",
+          "watch_directory",
+          "runs_due",
+          "files_due",
+          "bytes_due",
+          "files_not_uploaded",
+          "files_folder_unknown",
+          "files_folder_changed"
+        ]
+      },
       "RunListItem": {
         "type": "object",
         "properties": {
@@ -3211,6 +3294,262 @@
         }
       }
     },
+    "/instruments/{instrumentId}/local-retention": {
+      "put": {
+        "operationId": "setInstrumentLocalRetention",
+        "summary": "Set how long uploaded files stay on the instrument PC",
+        "description": "Requires a token that lists `watchers:admin` explicitly; legacy tokens with `*` or `watchers:write` get 403. Browser sessions must belong to an admin. A token that registered a watcher gets 403, even for its own instrument. Every change raises `policy_version`, starts a new dry-run count, and takes effect before the watcher deletes another file. Saving the current setting again changes nothing. `dry_run` and `delete` need watcher 1.6.0 or later: they get 409 while the instrument's active watcher is older or hasn't reported its version. `off` is always accepted, and so is any mode while the instrument has no active watcher.",
+        "tags": [
+          "Instruments"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "plate-reader"
+            },
+            "required": true,
+            "name": "instrumentId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "dry_run",
+                      "delete"
+                    ],
+                    "description": "`off`: files stay on the instrument PC. `dry_run`: every check runs, the results are counted, and nothing is deleted. `delete`: the watcher deletes each file that Data Hub confirms is in S3."
+                  },
+                  "days": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "minimum": 1,
+                    "maximum": 365,
+                    "description": "How many days a run must be quiet before its files are due. Required unless the mode is `off`, which keeps the last number when this is left out."
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The saved setting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRetention"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/instruments/{instrumentId}/local-retention/preview": {
+      "get": {
+        "operationId": "previewInstrumentLocalRetention",
+        "summary": "Preview deleting uploaded files from the instrument PC",
+        "description": "Counts what the mode `delete` would do right away with this number of days. Nothing is changed. Takes the same callers as `PUT /instruments/{instrumentId}/local-retention`.",
+        "tags": [
+          "Instruments"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "example": "plate-reader"
+            },
+            "required": true,
+            "name": "instrumentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 365
+            },
+            "required": true,
+            "name": "days",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The counts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LocalRetentionPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/instrument-runs": {
       "get": {
         "operationId": "listInstrumentRuns",
@@ -5731,7 +6070,7 @@
                   },
                   "watch_directory": {
                     "type": "string",
-                    "description": "The watch folder the watcher reads the file from, as configured on the instrument PC. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request."
+                    "description": "The watch folder the watcher reads the file from, the same text that its heartbeat sends. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request."
                   }
                 },
                 "required": [
@@ -10271,7 +10610,7 @@
       "get": {
         "operationId": "listWatcherEvents",
         "summary": "List watcher events",
-        "description": "Requires scope `watchers:read`.",
+        "description": "Requires scope `watchers:read`. Newest first by `timestamp`. Some events are running totals: `local_files_deleted`, `local_files_kept`, and the `error` events whose `details.kind` is `local_file_not_confirmed` or `local_deletion_without_go`. Such an event keeps its `id` and `created_at`, and its `message`, `details` and `timestamp` change each time the count goes up.",
         "tags": [
           "Watchers"
         ],
@@ -10321,7 +10660,10 @@
                               "update_succeeded",
                               "update_failed",
                               "upload_requests_cancelled",
-                              "uploads_failed"
+                              "uploads_failed",
+                              "local_files_deleted",
+                              "local_files_kept",
+                              "local_retention_changed"
                             ]
                           },
                           "message": {
@@ -10499,7 +10841,7 @@
                   },
                   "watch_directory": {
                     "type": "string",
-                    "description": "The watch folder the watcher is running, as configured on the instrument PC. A value that is missing or can't be a folder leaves the one Data Hub has."
+                    "description": "The watch folder the watcher is running. The watcher resolves it when it loads its settings, so it can differ from the folder in the settings: a mapped drive can come through as a UNC path. A value that is missing or can't be a folder leaves the one Data Hub has."
                   },
                   "files_uploaded_since_last_heartbeat": {
                     "type": "integer",
@@ -11066,6 +11408,624 @@
                   "required": [
                     "failed",
                     "skipped"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watchers/{watcherId}/local-deletions/list": {
+      "post": {
+        "operationId": "listWatcherLocalDeletions",
+        "summary": "List files to check for deletion from the instrument PC",
+        "description": "Requires scope `watchers:report`. PAT only; browser sessions are rejected. Watcher 1.6.0 and later call it every minute. It returns the instrument's retention mode and up to 20 uploaded files whose run has been quiet for the set number of days, and that came from the folder in the request. The watcher hashes each file and asks `POST /watchers/{watcherId}/local-deletions/{fileId}/confirm` before it deletes anything. The first requests for an instrument also record the folder on files uploaded before watcher 1.6.0. A request without `X-Data-Hub-Watcher-Version: 1.6.0` or later is told `off`.",
+        "tags": [
+          "Watchers"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "watcherId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "watch_directory": {
+                    "type": "string",
+                    "description": "The watch folder the watcher runs, the same string that its heartbeat and its upload requests send."
+                  }
+                },
+                "required": [
+                  "watch_directory"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The mode and the files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "dry_run",
+                        "delete"
+                      ],
+                      "description": "`off`: files stay on the instrument PC. `dry_run`: every check runs, the results are counted, and nothing is deleted. `delete`: the watcher deletes each file that Data Hub confirms is in S3."
+                    },
+                    "policy_version": {
+                      "type": "integer"
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "file_id": {
+                            "type": "integer"
+                          },
+                          "relative_path": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "file_id",
+                          "relative_path"
+                        ]
+                      },
+                      "description": "Up to 20 files to check, from the oldest runs first. Empty when the mode is `off`."
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "policy_version",
+                    "files"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database is busy and nothing was saved. Wait the number of seconds in `Retry-After`, then send the same request again.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watchers/{watcherId}/local-deletions/{fileId}/confirm": {
+      "post": {
+        "operationId": "confirmWatcherLocalDeletion",
+        "summary": "Ask whether to delete a file from the instrument PC",
+        "description": "Requires scope `watchers:report`. PAT only; browser sessions are rejected. The watcher calls it after hashing the file. Data Hub checks everything again and compares the size and checksum with what S3 has for the object at that moment. `go: true` is the only permission to delete, for this file and now. Returns 503 when S3 didn't answer: keep the file, and ask again later.",
+        "tags": [
+          "Watchers"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "watcherId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            },
+            "required": true,
+            "name": "fileId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "watch_directory": {
+                    "type": "string",
+                    "description": "The watch folder the watcher runs, the same string that its heartbeat and its upload requests send."
+                  },
+                  "policy_version": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The version of the retention setting, from the list the file came from. It goes up with every change of the setting."
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "The size of the file on the PC."
+                  },
+                  "crc64nvme": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "The base64 CRC64NVME of the whole file, computed from the file on the PC just now."
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "description": "True when the watcher will not delete the file even on a go."
+                  },
+                  "dry_run_reason": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "environment",
+                      null
+                    ],
+                    "description": "`environment` when the mode is `delete` and the watcher only does a dry run because it isn't connected to production."
+                  }
+                },
+                "required": [
+                  "watch_directory",
+                  "policy_version",
+                  "size_bytes",
+                  "crc64nvme",
+                  "dry_run"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The decision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "go": {
+                      "type": "boolean",
+                      "description": "True only when the watcher may delete this file, now. Never true in a dry run."
+                    },
+                    "dry_run": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "dry_run",
+                        "changed",
+                        "s3_unverified",
+                        "waiting_upload",
+                        "folder_mismatch",
+                        "policy_changed",
+                        null
+                      ],
+                      "description": "Why not, when `go` is false. `dry_run`: every check passed, and this is a dry run. `changed`: the size or checksum differs from the object in S3. `s3_unverified`: S3 couldn't confirm the object. `waiting_upload`: another file record for the same path hasn't uploaded yet. `folder_mismatch`: the file wasn't uploaded from this folder. `policy_changed`: the setting changed, or the file is no longer due."
+                    }
+                  },
+                  "required": [
+                    "go",
+                    "dry_run",
+                    "reason"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication is required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The token does not have the required scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The requested resource was not found.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request conflicts with resource state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "S3 or the database didn't answer, and nothing was recorded about the file. Keep it, and ask again later.",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds to wait before sending the request again.",
+                "schema": {
+                  "type": "integer",
+                  "example": 10
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/watchers/{watcherId}/local-deletions/results": {
+      "post": {
+        "operationId": "reportWatcherLocalDeletions",
+        "summary": "Report what happened to files on the instrument PC",
+        "description": "Requires scope `watchers:report`. PAT only; browser sessions are rejected. Reporting the same result twice is safe.",
+        "tags": [
+          "Watchers"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "watcherId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "results": {
+                    "type": "array",
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "file_id": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "dry_run": {
+                              "type": "boolean",
+                              "description": "True for what a dry run found: `not_found` and `kept` then say what would have happened."
+                            },
+                            "watch_directory": {
+                              "type": "string",
+                              "description": "The watch folder the watcher runs, the same string that its heartbeat and its upload requests send."
+                            },
+                            "policy_version": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "The version of the retention setting, from the list the file came from. It goes up with every change of the setting."
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "deleted"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "file_id",
+                            "dry_run",
+                            "watch_directory",
+                            "policy_version",
+                            "outcome"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "file_id": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "dry_run": {
+                              "type": "boolean",
+                              "description": "True for what a dry run found: `not_found` and `kept` then say what would have happened."
+                            },
+                            "watch_directory": {
+                              "type": "string",
+                              "description": "The watch folder the watcher runs, the same string that its heartbeat and its upload requests send."
+                            },
+                            "policy_version": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "The version of the retention setting, from the list the file came from. It goes up with every change of the setting."
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "not_found"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "file_id",
+                            "dry_run",
+                            "watch_directory",
+                            "policy_version",
+                            "outcome"
+                          ]
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "file_id": {
+                              "type": "integer",
+                              "exclusiveMinimum": 0
+                            },
+                            "dry_run": {
+                              "type": "boolean",
+                              "description": "True for what a dry run found: `not_found` and `kept` then say what would have happened."
+                            },
+                            "watch_directory": {
+                              "type": "string",
+                              "description": "The watch folder the watcher runs, the same string that its heartbeat and its upload requests send."
+                            },
+                            "policy_version": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "The version of the retention setting, from the list the file came from. It goes up with every change of the setting."
+                            },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "kept"
+                              ]
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "locked",
+                                "read_only",
+                                "unsafe_path"
+                              ],
+                              "description": "Why the file was left alone. `locked`: another program had it open, and it is listed again after a day. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link. Files kept for the last two are listed again after the retention setting changes."
+                            }
+                          },
+                          "required": [
+                            "file_id",
+                            "dry_run",
+                            "watch_directory",
+                            "policy_version",
+                            "outcome",
+                            "reason"
+                          ]
+                        }
+                      ]
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "results"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The files that need no further report.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acknowledged": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer"
+                      },
+                      "description": "The files Data Hub has dealt with, whether it recorded the result or dropped it as stale, repeated or unknown. Don't send these again."
+                    }
+                  },
+                  "required": [
+                    "acknowledged"
                   ]
                 }
               }

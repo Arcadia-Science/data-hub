@@ -60,6 +60,9 @@ export const watcherEventTypeSchema = z.enum(watcherEventTypeEnum.enumValues);
 export const SERVER_ONLY_WATCHER_EVENT_TYPES = [
   "upload_requests_cancelled",
   "uploads_failed",
+  "local_files_deleted",
+  "local_files_kept",
+  "local_retention_changed",
 ] as const;
 export const watcherEventInputTypeSchema = watcherEventTypeSchema.exclude(
   SERVER_ONLY_WATCHER_EVENT_TYPES

@@ -37,8 +37,13 @@
 // Every other move is refused. A late result can't move a file that is already
 // gone from the PC back to `kept`, and only the file itself turning up again
 // makes it `null`.
+//
+// A kept file gets another try when its retry time has passed, or once the
+// retention setting has a new version (`keptUntil` and `isKeptFileDue`).
 
+import type { SavedRetentionPolicy } from "@/lib/api/local-deletion/policy";
 import type { files } from "@/lib/db/schema";
+import type { NotDeletedReason } from "@/lib/watchers/local-retention";
 
 export type LocalState = NonNullable<(typeof files.$inferSelect)["localState"]>;
 export type LocalKeptReason = NonNullable<
@@ -109,6 +114,77 @@ export const KEPT_REASONS_BY_EVENT = {
 } as const satisfies Partial<
   Record<LocalStateEvent, readonly LocalKeptReason[]>
 >;
+
+/**
+ * Why a file was kept, as the counts tell it: its `local_kept_reason`, except
+ * that `s3_no_checksum` stands apart from the rest of `s3_unverified`.
+ */
+export type KeptOutcome = Exclude<NotDeletedReason, "not_found">;
+
+const RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+
+// What can pass on its own, so the file is tried again a day later. The others
+// need someone to act: to clear a read-only flag, put a file back as it was, or
+// store the object again with a checksum. Trying those every day would read the
+// same files over and over.
+const RETRIED_KEPT_OUTCOMES: readonly KeptOutcome[] = [
+  "locked",
+  "s3_unverified",
+];
+
+/**
+ * The columns that say when a file kept now is tried again: a retry time, or the
+ * version of the setting it was kept under, and not both. The version goes in
+ * `local_checked_version`, which leaves the file out of every list for that
+ * version, so with it the retry time would never come. A dry run does write that
+ * version on a file with a retry time, for the same effect: it checks the file
+ * once.
+ */
+export function keptUntil(
+  outcome: KeptOutcome,
+  policyVersion: number,
+  now: Date
+): Pick<typeof files.$inferSelect, "localCheckedVersion" | "localRetryAfter"> {
+  return RETRIED_KEPT_OUTCOMES.includes(outcome)
+    ? {
+        localCheckedVersion: null,
+        localRetryAfter: new Date(now.getTime() + RETRY_AFTER_MS),
+      }
+    : { localCheckedVersion: policyVersion, localRetryAfter: null };
+}
+
+/**
+ * A kept file may be tried again when its retry time is at this moment or
+ * earlier: now, or a day after the setting last changed. A retry time is always
+ * a day after the last try, so the second one means that the file was last tried
+ * under an earlier version.
+ */
+export function retryCutoff(
+  policy: Pick<SavedRetentionPolicy, "updatedAt">,
+  now: Date
+): Date {
+  const forVersion = policy.updatedAt
+    ? policy.updatedAt.getTime() + RETRY_AFTER_MS
+    : 0;
+  return new Date(Math.max(now.getTime(), forVersion));
+}
+
+/**
+ * Whether a kept file may be tried again. `mayBeTriedSql` in `conditions.ts` is
+ * the same rule for queries.
+ */
+export function isKeptFileDue(
+  file: Pick<
+    typeof files.$inferSelect,
+    "localCheckedVersion" | "localRetryAfter"
+  >,
+  policy: Pick<SavedRetentionPolicy, "updatedAt" | "version">,
+  now: Date
+): boolean {
+  return file.localRetryAfter === null
+    ? (file.localCheckedVersion ?? 0) < policy.version
+    : file.localRetryAfter <= retryCutoff(policy, now);
+}
 
 /** The states of a file that is no longer on the instrument PC. */
 export const GONE_LOCAL_STATES = [

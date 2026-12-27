@@ -17,9 +17,10 @@ import {
 import { TEST_RAW_BUCKET } from "@/tests/integration/test-buckets";
 
 // A file record whose file is gone from the instrument PC (`local_state` is
-// `deleted` or `not_found`). Nothing on the server sets that state yet, so these
-// tests write it straight to the table and then report and request files the way
-// a watcher does. The folder a watcher states with an upload is here too.
+// `deleted` or `not_found`). These tests write that state straight to the table
+// (local-deletion-results.test.ts covers how it gets there) and then report and
+// request files the way a watcher does. The folder a watcher states with an
+// upload is here too.
 
 const instrumentId = "path-identity-instrument";
 const watcherHeaders = { [WATCHER_VERSION_HEADER]: "1.5.0" };
@@ -113,8 +114,7 @@ async function markUploaded(fileId: number) {
   expect(res.status).toBe(200);
 }
 
-// What the server will record once the watcher has deleted the copy, or found
-// none.
+// What the server records once the watcher has deleted the copy, or found none.
 async function markGone(fileId: number, localState: LocalState = "deleted") {
   await getTestDb()
     .update(files)

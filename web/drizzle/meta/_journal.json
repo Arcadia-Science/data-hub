@@ -533,6 +533,13 @@
       "when": 1798356026178,
       "tag": "0075_file_gone_from_pc_frees_its_path",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1798360855596,
+      "tag": "0076_local_retention",
+      "breakpoints": true
     }
   ]
 }
