@@ -224,9 +224,34 @@ class TestSwitchSettings:
         assert "the watcher sends them when it starts" in result.output
         assert load_config(path).environment == "production"
         # The production watcher's first start sends them, instead of waiting for settings.
-        assert _record(tmp_path, "production") == AppliedConfig(
-            "w-prod", None, _current_settings(tmp_path)
+        record = _record(tmp_path, "production")
+        assert record is not None and record.unsent_since is not None
+        assert record == AppliedConfig(
+            "w-prod", None, _current_settings(tmp_path), unsent_since=record.unsent_since
         )
+
+    def test_every_copy_of_unsent_settings_has_the_same_time(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `watch` and the Windows service open different databases, and both get a copy.
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(
+            cli_module,
+            "state_db_dir",
+            lambda _path, *, service: tmp_path / ("service" if service else "watch"),
+        )
+
+        assert cli_module._keep_settings_for_next_start(
+            tmp_path / "config.yaml", "staging", "w-staging", _current_settings(tmp_path)
+        )
+
+        times = []
+        for name in ("service", "watch"):
+            record = _record(tmp_path / name, "staging")
+            assert record is not None
+            times.append(record.unsent_since)
+        assert times[0] is not None
+        assert times[0] == times[1]
 
     def test_a_target_whose_revisions_cant_be_read_keeps_nothing(
         self, tmp_path: Path, fake_client: MagicMock, monkeypatch: pytest.MonkeyPatch
@@ -267,7 +292,11 @@ class TestSwitchSettings:
         path = _write_config(tmp_path, environment="staging", watcher_ids={"staging": "w-staging"})
         state_db_path(tmp_path, "staging").unlink()
         data = yaml.safe_load(path.read_text())
-        data["instrument"].update(_current_settings(tmp_path))
+        # The folder as it was typed, which resolves to another text. Data Hub has it as typed,
+        # and would take the resolved one for a move of the folder.
+        typed = f"{tmp_path}/data/../data"
+        settings = {**_current_settings(tmp_path), "watch_directory": typed}
+        data["instrument"].update(settings)
         path.write_text(yaml.safe_dump(data))
 
         result = _invoke(path, monkeypatch, ["production", "--api-key", "dhub_key"])
@@ -276,12 +305,12 @@ class TestSwitchSettings:
         assert load_config(path).environment == "production"
         assert "watch_directory" not in path.read_text()
         # Production gets them as revision 1.
-        fake_client.create_pc_config_revision.assert_called_once_with(
-            "w-prod", None, _current_settings(tmp_path)
-        )
+        fake_client.create_pc_config_revision.assert_called_once_with("w-prod", None, settings)
         # The staging watcher sends them to Data Hub when it next starts there.
-        assert _record(tmp_path, "staging") == AppliedConfig(
-            "w-staging", None, _current_settings(tmp_path)
+        record = _record(tmp_path, "staging")
+        assert record is not None and record.unsent_since is not None
+        assert record == AppliedConfig(
+            "w-staging", None, settings, unsent_since=record.unsent_since
         )
 
 

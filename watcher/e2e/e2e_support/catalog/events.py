@@ -213,6 +213,14 @@ TRANSITIONS: tuple[Transition, ...] = (
         "An `error` event of kind `no_settings` is stored when a watcher with no settings, "
         "on the PC or in Data Hub, starts waiting for them, with the reason.",
     ),
+    excluded(
+        MACHINE,
+        "event.settings_unavailable->emitted",
+        "An `error` event of kind `settings_unavailable` is stored once when a watcher that "
+        "could not load its settings starts waiting, with the reason, and not at every try.",
+        "It needs a failure in the middle of a start; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
+    ),
     covered(
         MACHINE,
         "event.settings_not_recorded->emitted",

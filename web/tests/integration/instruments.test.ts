@@ -6,7 +6,10 @@ import {
   instrumentListItem,
   instrumentRecord,
 } from "@/lib/api/openapi";
-import { NO_SETTINGS_STATUS_REASON } from "@/lib/api/watcher-status";
+import {
+  NO_SETTINGS_STATUS_REASON,
+  SETTINGS_UNAVAILABLE_STATUS_REASON,
+} from "@/lib/api/watcher-status";
 import { instruments, watcherConfigRevisions, watchers } from "@/lib/db/schema";
 import {
   api,
@@ -447,6 +450,16 @@ describe("Instruments API: watcher and connection", () => {
         ageMs: MINUTE,
       },
       expected: { state: "offline", reason: "no_settings" },
+    },
+    {
+      id: "conn-settings-unavailable",
+      name: "a watcher that couldn't load its settings is offline for that reason",
+      watcher: {
+        status: "waiting",
+        reason: SETTINGS_UNAVAILABLE_STATUS_REASON,
+        ageMs: MINUTE,
+      },
+      expected: { state: "offline", reason: "settings_unavailable" },
     },
   ];
 

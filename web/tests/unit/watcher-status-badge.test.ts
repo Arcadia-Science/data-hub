@@ -1,4 +1,4 @@
-import { FolderX, SlidersHorizontal } from "lucide-react";
+import { FileWarning, FolderX, SlidersHorizontal } from "lucide-react";
 import { describe, expect, it } from "vitest";
 import {
   type WaitingTooltip,
@@ -8,10 +8,11 @@ import {
 import {
   AUTO_UPDATE_STATUS_REASON,
   NO_SETTINGS_STATUS_REASON,
+  SETTINGS_UNAVAILABLE_STATUS_REASON,
 } from "@/lib/api/watcher-status";
 
 // A `waiting` watcher waits for its folder or, from watcher 1.5.0, for
-// settings. The badge and its tooltip tell the two apart by the heartbeat's
+// settings or to load them. The badge and its tooltip tell these apart by the heartbeat's
 // `status_reason`.
 
 function sentenceText(tooltip: WaitingTooltip): string {
@@ -27,6 +28,18 @@ describe("watcherBadgeLook", () => {
       "Waiting: no settings",
       SlidersHorizontal,
     ]);
+  });
+
+  it("reads Waiting: settings not loaded for a watcher that couldn't load them", () => {
+    const look = watcherBadgeLook(
+      "waiting",
+      SETTINGS_UNAVAILABLE_STATUS_REASON
+    );
+    expect(look).toEqual({
+      label: "Waiting: settings not loaded",
+      Icon: FileWarning,
+      className: watcherBadgeLook("waiting", null).className,
+    });
   });
 
   it("reads Waiting: folder not found for any other waiting reason", () => {
@@ -60,6 +73,14 @@ describe("waitingTooltip", () => {
       code: "data-hub-watcher config edit",
     });
     expect(sentenceText(tooltip)).not.toContain(NO_SETTINGS_STATUS_REASON);
+  });
+
+  it("says the watcher tries again when it couldn't load its settings", () => {
+    const tooltip = waitingTooltip(SETTINGS_UNAVAILABLE_STATUS_REASON);
+    expect(tooltip.detail).toBeNull();
+    expect(sentenceText(tooltip)).toBe(
+      "The watcher is running but couldn't load its settings. It tries again at each check-in. If this lasts, see the watcher's log on the instrument PC."
+    );
   });
 
   it("shows the watcher's words above the folder sentence for any other reason", () => {

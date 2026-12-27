@@ -677,6 +677,21 @@ describe("describeEvent: error kinds", () => {
     );
   });
 
+  it("settings_unavailable", () => {
+    const event = error("settings_unavailable", {
+      reason: "Data Hub can't be reached.",
+    });
+    expect(event.label).toBe("Settings not loaded");
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "The watcher couldn't load its settings, so it is waiting. It tries again at each check-in."
+    );
+    expect(event.facts).toEqual([
+      { kind: "value", label: "Reason", value: "Data Hub can't be reached." },
+    ]);
+    expect(error("settings_unavailable").facts).toEqual([]);
+  });
+
   it("settings_not_recorded", () => {
     const event = error("settings_not_recorded", {
       reason: "Use at most 50 file patterns.",
@@ -735,6 +750,7 @@ describe("describeEvent: never shows a raw name", () => {
     "unsafe_upload_path",
     "config_revision_rejected",
     "no_settings",
+    "settings_unavailable",
     "settings_not_recorded",
     "upload_requests_cancelled",
     "a_kind_nobody_wrote_yet",

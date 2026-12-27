@@ -16,6 +16,7 @@ An instrument’s badge reads **Offline** when new files can’t reach Data Hub 
 | --- | --- | --- |
 | **New files aren’t being picked up** | The watcher is running but can’t find its watch folder. | Create or reconnect the folder on the PC, or let an admin choose **Change folder**. See [The watcher shows “Waiting: folder not found”](#waiting-folder-not-found). |
 | **The watcher has no settings** | The watcher is running but has no settings, on the PC or in Data Hub (watcher 1.5.0 and later). | Run `data-hub-watcher config edit` on the PC. See [The watcher says “No settings yet”](#no-settings). |
+| **The watcher can’t load its settings** | The watcher is running but couldn’t load its settings, from the PC or from Data Hub (watcher 1.5.0 and later). | Wait a minute: the watcher tries again at each check-in. If the notice stays, see [The watcher shows “Waiting: settings not loaded”](#settings-not-loaded). |
 | **The watcher isn’t checking in** | No heartbeat for 5 minutes, or the watcher didn’t come back within 15 minutes of a restart or an update. The PC may be off, the watcher may have crashed, or the network may be blocking Data Hub. | On the PC, check that the watcher is running (`data-hub-watcher service status` on Windows) and that it can reach Data Hub; see [“Connection error” or “Request timed out”](#connection-error-or-request-timed-out). Its last events are on the **Activity** tab. |
 | **The watcher never checked in** | The watcher registered but sent no heartbeat within 15 minutes of registering, or of an admin confirming the instrument if that came later. The service may never have started, or the PC can’t reach Data Hub. | Start the watcher on the PC, as in [step 5 of Set up an instrument](/docs/set-up-an-instrument#start-the-watcher-service). If it won’t start, see [The watcher will not start](#the-watcher-will-not-start). If it is running, check that it can reach Data Hub; see [“Connection error” or “Request timed out”](#connection-error-or-request-timed-out). |
 | **Uploads from this instrument are paused** | Someone stopped the watcher, for example with `data-hub-watcher service stop` or Ctrl+C. | Start it again: `data-hub-watcher service start` on Windows, or `data-hub-watcher watch`. |
@@ -49,10 +50,10 @@ The wizard refuses keys that don’t start with `dhub_`. It also removes invisib
 ## The watcher won’t start [#the-watcher-will-not-start]
 
 - Run `data-hub-watcher config show` to check the config and environment
-- Run `data-hub-watcher watch --dry-run`, which prints the first check that fails
+- Run `data-hub-watcher watch --dry-run`, which prints the first check that fails, and which settings the watcher would start with
 - Check that an admin has confirmed the instrument; a **Pending** instrument can’t upload
 - On Windows, if the service won’t start, see [Windows service problems](#windows-service)
-- After a rollback from 1.5.0 or later to an older version, a `Config validation failed` error that names `watch_directory` means the settings aren’t in `config.yaml` any more. See [Roll back](/docs/watcher-releases#roll-back)
+- After a rollback from 1.5.0 or later to an older version, a `Config validation failed` error that names `watch_directory` means the settings aren’t in `config.yaml` any more. See [Put the settings back after a rollback](/docs/watcher-releases#settings-after-a-rollback)
 
 ## The watcher stopped and says it was deregistered [#the-watcher-was-deregistered]
 
@@ -101,9 +102,15 @@ A watcher from 1.5.0 takes its settings from Data Hub. When it has none, on the 
 
 Run `data-hub-watcher config edit` on the PC and answer each question. The waiting watcher applies the settings within about a minute and starts watching, without a restart. The watcher’s **Settings** tab in Data Hub can’t help here, because it has no settings to start from.
 
+## The watcher shows “Waiting: settings not loaded” [#settings-not-loaded]
+
+The watcher has settings somewhere, or may have, but couldn’t load them (watcher 1.5.0 and later). For example, it has none on the PC yet and Data Hub didn’t answer, or it can’t read its state database on the PC. It keeps sending heartbeats but watches nothing. The instrument reads **Offline** with the notice “The watcher can’t load its settings”.
+
+You don’t need to do anything at first: the watcher tries again at each check-in, so this normally clears within a minute. If it lasts, look in the watcher’s log on the PC for the reason; see [Where are the logs?](#where-are-the-logs).
+
 ## A config change shows “Change rejected” [#change-rejected]
 
-The watcher checked a change made in the web app or with `config edit` on the PC and refused it, so it kept its previous settings. The reason shows in a **Change rejected** notice on the watcher’s **Settings** tab and as an `error` event with `details.kind` set to `config_revision_rejected`. For example, the folder doesn’t exist on the PC or the watcher can’t read it. Fix the cause, then save the change again or **Restore** an earlier version from the history.
+The watcher checked a change made in the web app or with `config edit` on the PC and refused it, so it kept its previous settings. The reason shows in a **Change rejected** notice on the watcher’s **Settings** tab and as an `error` event with `details.kind` set to `config_revision_rejected`. For example, the change names a new folder that doesn’t exist on the PC, or that the watcher can’t read. A change that keeps the current folder isn’t rejected while that folder is missing (watcher 1.5.0 and later): the watcher applies it and waits for the folder. Fix the cause, then save the change again or **Restore** an earlier version from the history.
 
 ## “Data Hub can’t read the watcher’s config file” [#config-file-unreadable]
 
@@ -111,7 +118,7 @@ For a watcher before 1.5.0, the watcher’s **Settings** tab shows this when the
 
 Until it’s fixed, edits made on the PC aren’t recorded in the history, and if Data Hub has no earlier copy of the settings, there’s nothing to edit in the web app. Fix the file on the instrument PC, for example with `data-hub-watcher config edit`.
 
-Watcher 1.5.0 sends such settings to Data Hub once, when it moves them out of `config.yaml`. Data Hub refuses them, and the watcher keeps watching with them and records a `settings_not_recorded` error event with the reason. `data-hub-watcher config show` on the PC says the same. Run `data-hub-watcher config edit` to fix the settings; the watcher applies the fixed ones without a restart.
+Watcher 1.5.0 sends such settings to Data Hub once, when it moves them out of `config.yaml`. Data Hub refuses them, and the watcher keeps watching with them and records a `settings_not_recorded` error event with the reason. `data-hub-watcher config show` on the PC says the same. Run `data-hub-watcher config edit` to fix the settings: it starts from the refused ones and shows the reason, and the watcher applies the fixed ones without a restart.
 
 ## A config change stays on “Change pending” [#change-pending]
 

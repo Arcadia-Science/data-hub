@@ -40,7 +40,7 @@ export const instrumentWatcherSchema = z
       .string()
       .nullable()
       .describe(
-        "Why the watcher is waiting (`no_settings` when it has no settings, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
+        "Why the watcher is waiting (`no_settings` when it has no settings, `settings_unavailable` when it couldn't load them, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
       ),
     lastHeartbeatAt: isoDateTime.nullable(),
     watchDirectory: z
@@ -76,7 +76,7 @@ export const instrumentConnectionSchema = z
       .enum(CONNECTION_REASONS)
       .nullable()
       .describe(
-        "Why the instrument is offline. Null in every other state. `folder_missing` and `no_settings` are a running watcher that waits: for its watch folder, or for settings, which `data-hub-watcher config edit` on the instrument PC sends."
+        "Why the instrument is offline. Null in every other state. `folder_missing`, `no_settings` and `settings_unavailable` are a running watcher that waits: for its watch folder, for settings, which `data-hub-watcher config edit` on the instrument PC sends, or to load settings it couldn't load, which it tries again at each heartbeat."
       ),
   })
   .describe(

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +173,13 @@ class _Pc:
             db.close()
         assert record is not None
         return record.settings
+
+    def store_record(self, record: AppliedConfig) -> None:
+        db = StateDB(self.db_path)
+        try:
+            db.record_applied_config(record)
+        finally:
+            db.close()
 
 
 INSTRUMENT_ID = "watcher-contract-test"
@@ -401,9 +409,8 @@ class TestPcRevision:
         assert excinfo.value.detail is not None and excinfo.value.detail.details is not None
         assert excinfo.value.detail.details["latest_revision"] == 2
 
-    def test_no_change_is_refused(self, pc: _Pc) -> None:
-        pc.start()
-
+    def test_the_settings_of_a_change_still_waiting_are_refused(self, pc: _Pc) -> None:
+        # Revision 1, from `init`, waits for the first start.
         with pytest.raises(ApiError) as excinfo:
             pc.client.create_pc_config_revision(pc.watcher_id, 1, pc.settings())
 
@@ -500,6 +507,52 @@ class TestStartup:
         assert sup.rt is not None and sup.rt.monitor._patterns == ["*.csv", "*.json"]
         assert pc.saved_instrument()["file_patterns"] == ["*.csv", "*.json"]
         assert [r["revision"] for r in admin.revisions(pc.watcher_id)] == [2, 1]
+
+    def test_a_record_behind_the_applied_revision_catches_up(
+        self, pc: _Pc, admin: _Admin, integration_env: IntegrationEnv
+    ) -> None:
+        self._apply_revision_2(pc, admin)
+        # The PC's other state database, or one restored from an older image.
+        pc.store_record(AppliedConfig(pc.watcher_id, 1, pc.settings()))
+
+        sup = pc.start()
+
+        assert _patterns(sup) == ["*.csv", "*.txt"]
+        assert sup.applied_revision == 2
+        assert [(r["revision"], r["status"]) for r in admin.revisions(pc.watcher_id)] == [
+            (2, "applied"),
+            (1, "applied"),
+        ]
+        _heartbeat(sup)
+        row = _watcher_row(integration_env.db_dsn, pc.watcher_id)
+        assert (row[2], row[3]) == (2, 2)
+
+    def test_an_out_of_date_unsent_copy_is_not_sent(self, pc: _Pc, admin: _Admin) -> None:
+        self._apply_revision_2(pc, admin)
+        # A copy that `init` left in the state database that wasn't used.
+        pc.store_record(
+            AppliedConfig(
+                pc.watcher_id,
+                None,
+                pc.settings(),
+                unsent_since=datetime.now(timezone.utc) - timedelta(hours=1),
+            )
+        )
+
+        sup = pc.start()
+
+        assert _patterns(sup) == ["*.csv", "*.txt"]
+        assert sup.applied_revision == 2
+        assert [r["revision"] for r in admin.revisions(pc.watcher_id)] == [2, 1]
+
+    @staticmethod
+    def _apply_revision_2(pc: _Pc, admin: _Admin) -> None:
+        """Run the watcher until an admin's change is applied, then stop it."""
+        sup = pc.start()
+        admin.save(pc.watcher_id, pc.settings(file_patterns=["*.csv", "*.txt"]))
+        _heartbeat(sup)
+        assert sup.applied_revision == 2
+        sup.stop(stopped_message="stopped")
 
     def test_offline_conflict_won_by_the_web_change(
         self, pc: _Pc, admin: _Admin, integration_env: IntegrationEnv

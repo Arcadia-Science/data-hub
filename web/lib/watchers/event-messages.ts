@@ -795,6 +795,19 @@ const ERROR_KINDS: Record<string, ErrorHandler> = {
       ),
     ],
   }),
+  settings_unavailable: (_event, details) => {
+    const reason = text(details, "reason");
+    return {
+      label: "Settings not loaded",
+      tone: "warning",
+      message: [
+        t(
+          "The watcher couldn't load its settings, so it is waiting. It tries again at each check-in."
+        ),
+      ],
+      facts: reason ? [{ kind: "value", label: "Reason", value: reason }] : [],
+    };
+  },
   settings_not_recorded: (_event, details) => {
     const reason = text(details, "reason");
     return {

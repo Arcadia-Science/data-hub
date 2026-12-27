@@ -41,6 +41,7 @@ function render(
   opts: {
     settingsOnServer?: boolean;
     history?: ConfigRevision[];
+    statusReason?: string | null;
     deletedAt?: Date | null;
   } = {}
 ): string {
@@ -55,8 +56,8 @@ function render(
     hostname: "LAB-PC-01",
     osInfo: null,
     watcherVersion: version,
-    effectiveStatus: "watching",
-    statusReason: null,
+    effectiveStatus: opts.statusReason ? "waiting" : "watching",
+    statusReason: opts.statusReason ?? null,
     configYaml: null,
     configChecksum: null,
     configRevision: latest?.revision ?? null,
@@ -111,6 +112,15 @@ describe("the Settings tab of a watcher that runs refused settings", () => {
       expect(html).toContain("data-hub-watcher config edit");
       expect(html).not.toContain("config.yaml");
       expect(html).not.toContain(NOTHING_APPLIED);
+    }
+  );
+
+  it.each(["no_settings", "settings_unavailable"])(
+    "doesn't say so for a watcher that waits with %s, which runs nothing",
+    (statusReason) => {
+      const html = render({ statusReason });
+      expect(html).not.toContain(REFUSED);
+      expect(html).toContain(NOTHING_APPLIED);
     }
   );
 

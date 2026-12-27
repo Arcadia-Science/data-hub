@@ -154,6 +154,11 @@ AUTO_UPDATE_STATUS_REASON = "auto_update"
 # settings, not for its folder. A watcher waiting for its folder sends the problem in
 # words. The server's `NO_SETTINGS_STATUS_REASON` must say the same.
 NO_SETTINGS_STATUS_REASON = "no_settings"
+# The `status_reason` on the `waiting` heartbeats of a watcher that could not load its
+# settings, from this PC or from Data Hub (watcher 1.5.0 and later). There may be some, so it
+# tries again at each heartbeat, and nobody has to run `config edit`. The server's
+# `SETTINGS_UNAVAILABLE_STATUS_REASON` must say the same.
+SETTINGS_UNAVAILABLE_STATUS_REASON = "settings_unavailable"
 # How long the watcher remembers that it handed an upgrade to the Windows upgrade
 # worker (`UpgradeHandoff`). The worker stops the service within seconds, so a service
 # still running after this long was not stopped by it. For this long the updater

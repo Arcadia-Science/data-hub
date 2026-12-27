@@ -22,7 +22,7 @@ API keys must start with `dhub_`. The watcher removes zero-width and non-breakin
 
 ## Upload examples
 
-Upload files once, without running the watcher:
+Upload files once, without running the watcher. `upload` uses the settings on the PC. On a PC where the watcher hasn’t started yet, it uses the latest settings in Data Hub:
 
 ```sh
 data-hub-watcher upload --file /path/to/file.csv --run-id RUN001
@@ -31,6 +31,17 @@ data-hub-watcher upload --dry-run
 ```
 
 Pass both `--file` and `--run-id` to upload one file. Leave out both to work through the server’s upload queue, the way a manual-mode watcher does.
+
+## Checking the settings without starting
+
+```sh
+data-hub-watcher watch --dry-run
+data-hub-watcher config validate
+```
+
+`watch --dry-run` lists the files the watcher would handle with the settings `watch` would start with, and says which settings those are. That includes a change that is still waiting in Data Hub. It sends nothing. If it can’t read the changes in Data Hub, it says so and uses the settings on the PC.
+
+`config validate` checks the config file and the watch folder without contacting Data Hub. It says which settings it checked: a revision number, or that they are only on this PC or still in the config file. A change that is still waiting in Data Hub isn’t checked.
 
 ## Switching environments
 

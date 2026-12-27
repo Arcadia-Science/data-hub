@@ -17,6 +17,7 @@ from click.testing import CliRunner, Result
 from data_hub_watcher import cli as cli_module
 from data_hub_watcher.config_io import save_config
 from data_hub_watcher.models import (
+    ConfigRevisionResponse,
     InstrumentConfig,
     RunDetectionConfig,
     RunningConfig,
@@ -29,7 +30,12 @@ from data_hub_watcher.uploader import CantReadYet
 
 
 @pytest.fixture
-def uploader_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock:
+def client() -> MagicMock:
+    return MagicMock(name="DataHubClient")
+
+
+@pytest.fixture
+def uploader_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: MagicMock) -> MagicMock:
     """Stub the config, client, state folder and `Uploader`, and return the `Uploader` class."""
     watch_dir = tmp_path / "data"
     watch_dir.mkdir()
@@ -56,7 +62,6 @@ def uploader_class(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MagicMock
     finally:
         db.close()
 
-    client = MagicMock()
     client.get_instrument.return_value = MagicMock(status="active")
     client.get_upload_queue.return_value = UploadQueueResponse(
         files=[
@@ -111,15 +116,44 @@ class TestUploadCommand:
         assert result.exit_code == 0, result.output
         assert uploader_class.call_args.kwargs["upload_parallelism"] == 3
 
-    def test_a_pc_with_no_settings_has_nothing_to_upload_from(
-        self, tmp_path: Path, uploader_class: MagicMock
+    def test_before_the_first_start_the_latest_settings_in_data_hub_are_used(
+        self, tmp_path: Path, uploader_class: MagicMock, client: MagicMock
+    ) -> None:
+        # `init` sent the settings as revision 1, and the watcher hasn't started since.
+        (tmp_path / "watcher-staging.db").unlink()
+        client.list_config_revisions.return_value = [
+            ConfigRevisionResponse(
+                revision=1,
+                source="pc",
+                status="pending",
+                settings={
+                    "watch_directory": str(tmp_path / "data"),
+                    "file_patterns": ["*.csv"],
+                    "run_detection": {"pattern": r"^([^_]+)", "recursive": False},
+                    "upload_mode": "auto",
+                    "stability_period_seconds": 5,
+                    "max_stability_wait_seconds": 300,
+                    "upload_parallelism": 2,
+                },
+            )
+        ]
+
+        result = _upload()
+
+        assert result.exit_code == 0, result.output
+        assert uploader_class.call_args.kwargs["upload_parallelism"] == 2
+
+    def test_with_no_settings_anywhere_there_is_nothing_to_upload_from(
+        self, tmp_path: Path, uploader_class: MagicMock, client: MagicMock
     ) -> None:
         (tmp_path / "watcher-staging.db").unlink()
+        client.list_config_revisions.return_value = []
 
         result = _upload()
 
         assert result.exit_code == 1
-        assert "no settings on this PC yet" in result.output
+        assert "no settings on this PC or in Data Hub yet" in result.output
+        assert "config edit" in result.output
         uploader_class.assert_not_called()
 
     def test_one_file_upload_passes_the_parallelism_and_a_stop_event(

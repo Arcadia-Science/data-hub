@@ -9,7 +9,13 @@ import yaml
 from pydantic import ValidationError
 
 from data_hub_watcher.constants import DEFAULT_CONFIG_DIR
-from data_hub_watcher.models import LEGACY_SETTINGS_KEYS, InstrumentConfig, WatcherConfig
+from data_hub_watcher.models import (
+    LEGACY_SETTINGS_KEYS,
+    InstrumentConfig,
+    WatcherConfig,
+    is_absolute_watch_path,
+)
+from data_hub_watcher.remote_config import settings_dict
 
 
 def ensure_config_dir() -> Path:
@@ -91,6 +97,24 @@ def legacy_settings(path: Path) -> InstrumentConfig | None:
         return InstrumentConfig.model_validate(instrument)
     except ValidationError as exc:
         raise _validation_failed(exc, f"The settings in {path} are not valid") from exc
+
+
+def legacy_settings_dict(path: Path) -> dict[str, Any] | None:
+    """`legacy_settings` in the shape of a revision's settings, with the folder as typed.
+
+    `InstrumentConfig` resolves the folder, so a mapped drive or a link would become its
+    target. Data Hub has the text an older watcher pushed from this file, and would take the
+    target for a move of the folder and cancel requested uploads. Only a folder that Data Hub
+    wouldn't accept as typed, such as `~/data`, is sent resolved.
+    """
+    inst = legacy_settings(path)
+    if inst is None:
+        return None
+    settings = settings_dict(inst)
+    typed = _read_mapping(path)["instrument"].get("watch_directory")
+    if isinstance(typed, str) and is_absolute_watch_path(typed):
+        settings["watch_directory"] = typed
+    return settings
 
 
 def save_config(config: WatcherConfig, path: Path) -> None:

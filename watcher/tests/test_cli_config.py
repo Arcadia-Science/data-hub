@@ -6,7 +6,7 @@ as a config revision and waits for the watcher to apply it (machine F in
 """
 
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -53,7 +53,7 @@ def _revision(
         source=extra.pop("source", "pc"),
         status=status,
         settings=settings,
-        created_at=datetime.now(timezone.utc),
+        created_at=extra.pop("created_at", datetime.now(timezone.utc)),
         **extra,
     )
 
@@ -124,10 +124,12 @@ def config_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def _store_record(tmp_path: Path, record: AppliedConfig) -> None:
+def _store_record(tmp_path: Path, record: AppliedConfig, *, seen: int = 0) -> None:
+    """Store *record*, and *seen* as the highest revision the watcher has seen."""
     db = StateDB(tmp_path / "watcher-staging.db")
     try:
         db.record_applied_config(record)
+        db.record_config_revision_seen(seen)
     finally:
         db.close()
 
@@ -309,6 +311,179 @@ class TestConfigEditOutcomes:
         assert "Cannot reach Data Hub" in result.output
 
 
+class TestConfigEditLostReply:
+    """Data Hub's reply to the save was lost, so the command looks for the revision itself."""
+
+    @staticmethod
+    def _lose_the_reply(hub: _Hub, error: Exception, *, saved: bool) -> None:
+        def create(watcher_id: str, base: int | None, settings: dict[str, Any]) -> None:
+            if saved:
+                hub._create(watcher_id, base, settings)
+            raise error
+
+        hub.client.create_pc_config_revision.side_effect = create
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ApiError("Request timed out", read_timed_out=True),
+            ApiError("Connection error: reset"),
+            ApiError("bad gateway", status_code=502),
+            ValueError("not JSON"),
+        ],
+        ids=["read-timeout", "dropped", "5xx", "unreadable"],
+    )
+    def test_a_saved_change_is_waited_for(
+        self,
+        config_path: Path,
+        watch_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        self._lose_the_reply(hub, error, saved=True)
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == ConfigEditExit.APPLIED, result.output
+        assert "Saved as revision 4" in result.output
+        assert "The watcher applied revision 4" in result.output
+
+    def test_a_saved_change_for_a_stopped_watcher_applies_at_its_next_start(
+        self, config_path: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        hub.outcome = None
+        hub.client.get_watcher_status.return_value = "stopped"
+        self._lose_the_reply(hub, ApiError("Connection error: reset"), saved=True)
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == ConfigEditExit.WATCHER_NOT_RUNNING, result.output
+        assert "Data Hub shows it as stopped" in result.output
+
+    def test_a_status_that_cant_be_read_waits_for_the_result(
+        self, config_path: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(cli_module, "CONFIG_EDIT_WAIT_SECONDS", 0)
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        hub.outcome = None
+        hub.client.get_watcher_status.side_effect = ApiError("down")
+        self._lose_the_reply(hub, ApiError("Connection error: reset"), saved=True)
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == ConfigEditExit.STILL_PENDING, result.output
+
+    @pytest.mark.parametrize(
+        "error",
+        [ApiError("Connection error: reset"), ApiError("oops", status_code=500), ValueError("x")],
+        ids=["dropped", "5xx", "unreadable"],
+    )
+    def test_a_change_that_was_not_saved_says_so(
+        self,
+        config_path: Path,
+        watch_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        self._lose_the_reply(hub, error, saved=False)
+        # A change from someone else, and an older one from this PC, are not this save.
+        mine = _settings(watch_dir, file_patterns=["*.txt"])
+        hub.revisions = [
+            _revision(3, _settings(watch_dir)),
+            _revision(2, mine, "superseded"),
+        ]
+        _use(monkeypatch, hub)
+        lose = hub.client.create_pc_config_revision.side_effect
+
+        def someone_else_saves(*args: Any) -> None:
+            hub.revisions.insert(0, _revision(4, mine, "pending", source="web"))
+            lose(*args)
+
+        hub.client.create_pc_config_revision.side_effect = someone_else_saves
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == 1, result.output
+        assert "Could not send the settings to Data Hub" in result.output
+        assert "Nothing was saved" in result.output
+
+    def test_after_a_read_timeout_it_may_still_be_saved(
+        self, config_path: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        self._lose_the_reply(hub, ApiError("timed out", read_timed_out=True), saved=False)
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == 1, result.output
+        assert "Data Hub may still save it" in result.output
+        assert "Nothing was saved" not in result.output
+
+    @pytest.mark.parametrize("unread", [ApiError("down"), ValueError("not JSON")])
+    def test_when_the_revisions_cant_be_read_either_it_may_have_been_saved(
+        self,
+        config_path: Path,
+        watch_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        unread: Exception,
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        self._lose_the_reply(hub, ApiError("Connection error: reset"), saved=True)
+        hub.client.list_config_revisions.side_effect = [hub._list(WATCHER_ID), unread]
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == 1, result.output
+        assert "It may have been saved" in result.output
+        assert "config show" in result.output
+
+    def test_an_answer_that_refuses_the_request_is_not_a_lost_reply(
+        self, config_path: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        self._lose_the_reply(hub, ApiError("forbidden", status_code=403), saved=False)
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == 1, result.output
+        assert "Could not send the settings to Data Hub: forbidden" in result.output
+        assert hub.client.list_config_revisions.call_count == 1
+
+    @pytest.mark.parametrize("error", [ApiError("reset"), ValueError("not JSON")])
+    def test_a_failed_read_during_the_wait_is_tried_again(
+        self,
+        config_path: Path,
+        watch_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        error: Exception,
+    ) -> None:
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        reads = iter([None, error, None])
+
+        def list_revisions(*_args: Any, **_kwargs: Any) -> list[ConfigRevisionResponse]:
+            failure = next(reads)
+            if failure is not None:
+                raise failure
+            return hub._list(WATCHER_ID)
+
+        hub.client.list_config_revisions.side_effect = list_revisions
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == ConfigEditExit.APPLIED, result.output
+        assert "The watcher applied revision 4" in result.output
+
+
 class TestConfigEditStartingPoint:
     """Which settings `config edit` offers as the current ones."""
 
@@ -354,6 +529,102 @@ class TestConfigEditStartingPoint:
         assert result.exit_code == ConfigEditExit.APPLIED, result.output
         assert "Nothing changed" not in result.output
         assert hub.created == [(None, _settings(watch_dir))]
+
+    def test_settings_data_hub_refused_win_over_an_older_applied_revision(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The watcher runs the refused settings, so they are the ones to fix.
+        refused = _settings(watch_dir, file_patterns=["*.raw"])
+        record = AppliedConfig(WATCHER_ID, None, refused, "Too many patterns")
+        _store_record(tmp_path, record, seen=3)
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        _use(monkeypatch, hub)
+
+        result = _edit()
+
+        assert "Data Hub refused the settings on this PC" in result.output
+        assert result.output.index("Too many patterns") < result.output.index("Watch directory")
+        assert "File patterns (comma-separated) [*.raw]" in result.output
+        # Pressing Enter through sends them: Data Hub doesn't have them.
+        assert "Nothing changed" not in result.output
+        assert hub.created == [(3, refused)]
+
+    def test_a_revision_applied_after_the_refusal_wins_over_the_refused_settings(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The watcher switches to revision 4 when it starts, because it hasn't seen it yet.
+        refused = _settings(watch_dir, file_patterns=["*.raw"])
+        record = AppliedConfig(WATCHER_ID, None, refused, "Too many patterns")
+        _store_record(tmp_path, record, seen=3)
+        hub = _Hub([_revision(4, _settings(watch_dir))])
+        _use(monkeypatch, hub)
+
+        result = _edit()
+
+        assert "Data Hub refused" not in result.output
+        assert "File patterns (comma-separated) [*.csv]" in result.output
+        assert "Nothing changed" in result.output
+
+    def test_a_pending_revision_wins_over_settings_data_hub_refused(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        refused = _settings(watch_dir, file_patterns=["*.raw"])
+        _store_record(tmp_path, AppliedConfig(WATCHER_ID, None, refused, "Too many patterns"))
+        hub = _Hub([_revision(3, _settings(watch_dir), "pending")])
+        _use(monkeypatch, hub)
+
+        result = _edit()
+
+        assert "Data Hub refused" not in result.output
+        assert "Nothing changed" in result.output
+
+    def test_an_out_of_date_copy_of_unsent_settings_does_not_win(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The settings were stored in two state databases, and revision 3 came later.
+        now = datetime.now(timezone.utc)
+        unsent = _settings(watch_dir, file_patterns=["*.raw"])
+        _store_record(tmp_path, AppliedConfig(WATCHER_ID, None, unsent, unsent_since=now))
+        later = now + timedelta(minutes=1)
+        hub = _Hub([_revision(3, _settings(watch_dir), created_at=later)])
+        _use(monkeypatch, hub)
+
+        result = _edit()
+
+        assert "File patterns (comma-separated) [*.csv]" in result.output
+        assert "Nothing changed" in result.output
+
+    def test_going_back_to_the_applied_settings_is_sent(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The watcher runs settings Data Hub refused, so the ones it last applied are a change.
+        refused = _settings(watch_dir, file_patterns=["*.raw"])
+        record = AppliedConfig(WATCHER_ID, None, refused, "Too many patterns")
+        _store_record(tmp_path, record, seen=3)
+        hub = _Hub([_revision(3, _settings(watch_dir))])
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.csv")
+
+        assert result.exit_code == ConfigEditExit.APPLIED, result.output
+        assert "Nothing changed" not in result.output
+        assert hub.created == [(3, _settings(watch_dir))]
+
+    def test_a_folder_kept_with_enter_stays_as_it_was_typed(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The revision names the folder through a link. Sending its target would look like a
+        # move to Data Hub, which cancels requested uploads.
+        link = tmp_path / "link"
+        link.symlink_to(watch_dir, target_is_directory=True)
+        typed = {**_settings(watch_dir), "watch_directory": str(link)}
+        hub = _Hub([_revision(3, typed)])
+        _use(monkeypatch, hub)
+
+        result = _edit("", "", "*.txt")
+
+        assert result.exit_code == ConfigEditExit.APPLIED, result.output
+        assert hub.created == [(3, {**typed, "file_patterns": ["*.txt"]})]
 
     def test_a_rejected_latest_revision_is_the_base_and_the_applied_one_the_start(
         self, config_path: Path, watch_dir: Path, monkeypatch: pytest.MonkeyPatch
@@ -511,6 +782,30 @@ class TestConfigValidate:
 
         assert result.exit_code == 0, result.output
         assert "Config is valid" in result.output
+        assert "Settings checked: revision 3" in result.output
+        assert "still waiting in Data Hub isn't checked" in result.output
+
+    def test_says_when_the_settings_are_only_on_this_pc(
+        self, config_path: Path, watch_dir: Path, tmp_path: Path
+    ) -> None:
+        _store_record(tmp_path, AppliedConfig(WATCHER_ID, None, _settings(watch_dir)))
+
+        result = CliRunner().invoke(cli_module.cli, ["config", "validate"])
+
+        assert result.exit_code == 0, result.output
+        assert "the ones on this PC, which are not in Data Hub" in result.output
+
+    def test_says_when_the_settings_are_in_an_old_config_file(
+        self, config_path: Path, watch_dir: Path
+    ) -> None:
+        data = yaml.safe_load(config_path.read_text())
+        data["instrument"].update(_settings(watch_dir))
+        config_path.write_text(yaml.safe_dump(data))
+
+        result = CliRunner().invoke(cli_module.cli, ["config", "validate"])
+
+        assert result.exit_code == 0, result.output
+        assert "Settings checked: the ones in the config file" in result.output
 
     def test_no_settings_yet_fails(self, config_path: Path) -> None:
         result = CliRunner().invoke(cli_module.cli, ["config", "validate"])

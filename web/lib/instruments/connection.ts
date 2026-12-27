@@ -12,6 +12,7 @@ import type { EffectiveStatus } from "@/lib/api/watcher-status";
 import {
   isNoSettingsReason,
   isRestartStopReason,
+  isSettingsUnavailableReason,
 } from "@/lib/api/watcher-status";
 
 export type InstrumentLifecycleStatus = "pending" | "active" | "inactive";
@@ -32,6 +33,9 @@ export const CONNECTION_REASONS = [
   // `data-hub-watcher config edit` on the instrument PC (watcher 1.5.0 and
   // later).
   "no_settings",
+  // The watcher is running and has settings somewhere, but couldn't load them.
+  // It tries again at each heartbeat (watcher 1.5.0 and later).
+  "settings_unavailable",
   // No heartbeat for 5 minutes, or no return from a restart within 15.
   "unresponsive",
   // The watcher registered but sent no heartbeat within 15 minutes of its
@@ -122,9 +126,9 @@ export interface InstrumentWatcher {
   status: EffectiveStatus;
   /**
    * The stored `status_reason`: why a `waiting` watcher waits (the problem with
-   * its folder, or `no_settings`), or the restart or update reason of a
-   * `stopped` one. It stays while a restart's 15 minutes have passed and the
-   * status reads `stale`.
+   * its folder, `no_settings` or `settings_unavailable`), or the restart or
+   * update reason of a `stopped` one. It stays while a restart's 15 minutes
+   * have passed and the status reads `stale`.
    */
   statusReason: string | null;
   uploadMode: UploadMode;
@@ -137,6 +141,18 @@ export type ConnectionWatcher = Pick<
   InstrumentWatcher,
   "lastHeartbeatAt" | "status" | "statusReason"
 >;
+
+// Why a `waiting` watcher waits. Any reason that isn't one of the two settings
+// codes is the watcher's own words about its folder.
+function waitingReason(statusReason: string | null): ConnectionReason {
+  if (isNoSettingsReason(statusReason)) {
+    return "no_settings";
+  }
+  if (isSettingsUnavailableReason(statusReason)) {
+    return "settings_unavailable";
+  }
+  return "folder_missing";
+}
 
 /**
  * The connection of an instrument from its active watcher, or null when it has
@@ -165,9 +181,7 @@ export function computeConnection(
     case "waiting":
       return {
         state: "offline",
-        reason: isNoSettingsReason(watcher.statusReason)
-          ? "no_settings"
-          : "folder_missing",
+        reason: waitingReason(watcher.statusReason),
       };
     case "stale":
       // A watcher that never sent a heartbeat is a `registered` one past its

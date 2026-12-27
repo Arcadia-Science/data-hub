@@ -89,9 +89,9 @@ TRANSITIONS: tuple[Transition, ...] = (
         MACHINE,
         "startup.dry_run->validated",
         "`watch --dry-run` validates the config, checks the API and the instrument, lists "
-        "what it would scan with the settings on the PC (before the first start, the latest "
-        "ones in Data Hub), and exits 0 without changing anything: no loop, heartbeat, "
-        "event, run, push or revision.",
+        "what it would scan with the settings `watch` would start with (a revision that is "
+        "still pending first), says which those are, and exits 0 without changing anything: "
+        "no loop, heartbeat, event, run, push or revision.",
     ),
     covered(
         MACHINE,

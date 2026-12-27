@@ -44,6 +44,7 @@ from data_hub_watcher.constants import (
     MONITOR_RESTART_WINDOW_SECONDS,
     NO_SETTINGS_STATUS_REASON,
     PRUNE_DAYS,
+    SETTINGS_UNAVAILABLE_STATUS_REASON,
     STOP_BUDGET_SECONDS,
     STOP_FINAL_HEARTBEAT_SECONDS,
     STOP_FLUSH_WAIT_SECONDS,
@@ -70,13 +71,13 @@ from data_hub_watcher.models import (
 from data_hub_watcher.monitor import FileMonitor
 from data_hub_watcher.remote_config import (
     RevisionRejected,
+    applied_replaces_record,
     config_with_revision,
     folder_changed,
     instrument_from_settings,
     report_only_predicate,
     runs_same_settings,
-    settings_dict,
-    settings_match,
+    same_folder_text,
     widens_scope,
 )
 from data_hub_watcher.run_detector import RunDetector
@@ -780,8 +781,8 @@ def sync_config_to_api(
     Watcher 1.5.0 calls this once per environment, when it moves the settings
     out of a `config.yaml` written by an older version (see
     `WatcherSupervisor._migrate`). The push goes through the server's handling
-    for older watchers, so an edit made on the PC while the watcher was stopped
-    is settled against a pending change from the web app as it was before.
+    for older watchers, which settles an edit made to the file while the watcher
+    was stopped against a change that is still pending.
 
     On a successful push it queues ``EventType.CONFIG_SYNCED``. On any API
     failure -- the checksum probe or the push itself -- it queues a structured
@@ -790,7 +791,7 @@ def sync_config_to_api(
 
     The push carries *based_on_revision* (the highest config revision this
     watcher had applied) and the file's modification time. The server uses
-    them to settle an edit made on the PC while a web change was pending.
+    them to settle an edit of the file made while another change was pending.
     """
     # Lazy import so monkey-patching ``config_io.config_checksum`` in
     # tests is observed inside this function (a top-level
@@ -1160,6 +1161,20 @@ def _any_rule(
 # `no_settings` error event say this; the heartbeat sends the code
 # `NO_SETTINGS_STATUS_REASON`, so the web app can tell this wait from a missing folder.
 NO_SETTINGS_REASON = "No settings yet. Run `data-hub-watcher config edit` on this PC."
+# Why a watcher waits that has settings somewhere, or may have, but could not load them: a
+# request to Data Hub failed, or the PC's record or config.yaml could not be read. The watcher
+# tries again at each heartbeat, so nobody has to do anything. Its heartbeat and its error
+# event say `SETTINGS_UNAVAILABLE_STATUS_REASON`.
+SETTINGS_UNAVAILABLE_REASON = (
+    "Could not load the settings from this PC or from Data Hub. "
+    "The watcher tries again at each heartbeat."
+)
+# The code of each wait for settings, for the heartbeat's `status_reason` and for the kind of
+# the error event. Every other wait is for the folder, and says the problem in words.
+_SETTINGS_WAIT_CODES = {
+    NO_SETTINGS_REASON: NO_SETTINGS_STATUS_REASON,
+    SETTINGS_UNAVAILABLE_REASON: SETTINGS_UNAVAILABLE_STATUS_REASON,
+}
 
 
 class StartupRow(Enum):
@@ -1184,7 +1199,7 @@ class StartupRow(Enum):
     NORMAL = "normal"
     # Block gone, record without a revision or a reason: the settings never reached Data
     # Hub (the last try failed in transit, or `init` or a switch of environment couldn't
-    # send them), so send them again.
+    # send them), so send them again, unless Data Hub has newer applied ones.
     RESEND = "resend"
     # Block gone, record without a revision but with Data Hub's reason for refusing
     # them: run on the record. The error event was sent; `config edit` resolves it.
@@ -1192,6 +1207,15 @@ class StartupRow(Enum):
     # Block gone, no record (a new registration, or a state database that is gone):
     # use the latest revision, or wait for settings if there is none.
     FETCH = "fetch"
+
+
+class _SwitchFailed(Exception):
+    """The watcher could not switch to a revision's settings and is back on its old ones."""
+
+
+def _newest(revisions: list[ConfigRevisionResponse], status: str) -> ConfigRevisionResponse | None:
+    """The newest of *revisions* (newest first, as Data Hub lists them) with *status*."""
+    return next((r for r in revisions if r.status == status), None)
 
 
 def startup_row(
@@ -1245,7 +1269,8 @@ class WatcherSupervisor:
       the settings from ``config.yaml`` and the record (`startup_row`, table D): it
       moves the settings out of an old ``config.yaml`` once, applies a pending
       revision, and waits with `NO_SETTINGS_REASON` when there are no settings
-      anywhere.
+      anywhere. When it could not load them, it waits with
+      `SETTINGS_UNAVAILABLE_REASON` and works them out again at each heartbeat.
 
     Applying a revision and moving between watching and waiting happen on the
     thread that calls :meth:`poll`, never on the heartbeat thread, because the
@@ -1271,8 +1296,11 @@ class WatcherSupervisor:
         # switch of environment asks for a restart.
         self.connection = cfg
         # The settings the watcher runs, joined with the connection. `None` until `start`
-        # has found some, and while the watcher waits with `NO_SETTINGS_REASON`.
+        # has found some, and while the watcher waits for settings.
         self.cfg: RunningConfig | None = None
+        # What a watcher with no `cfg` waits for: `NO_SETTINGS_REASON`, or
+        # `SETTINGS_UNAVAILABLE_REASON` when the last try to load the settings failed.
+        self._no_cfg_reason = NO_SETTINGS_REASON
         self.config_path = config_path
         self.db_path = db_path
         self.config_dir = config_dir if config_dir is not None else DEFAULT_CONFIG_DIR
@@ -1309,6 +1337,9 @@ class WatcherSupervisor:
         # (same file) because it has to outlive rebuilds and the waiting state.
         self._state: StateDB | None = None
         self._seen: int | None = None
+        # The highest revision this process has dealt with. `_seen` also counts the ones an
+        # earlier process saw, which may have kept older settings.
+        self._handled = 0
         # The revision of the applied settings (`AppliedConfig.revision`), sent in every
         # heartbeat as `config_revision`.
         self._applied: int | None = None
@@ -1431,17 +1462,50 @@ class WatcherSupervisor:
         if self._unsent_result is not None:
             self._send_unsent_result()
 
-        try:
-            self._settle_settings_at_start()
-        except Exception:
-            # A bad reply or a file that can't be written must not keep the watcher from
-            # starting. It runs on what it has, or waits for settings.
-            logger.exception("Settling the settings at start failed")
-
+        self._settle_settings()
         self._start_watching_or_wait(started_message=f"{self.role} started on {self.host}")
 
+    def _settle_settings(self) -> None:
+        """Work out the settings, and what to wait for (`_no_cfg_reason`) if there are none."""
+        self._no_cfg_reason = NO_SETTINGS_REASON
+        try:
+            self._settle_settings_at_start()
+        except Exception as exc:
+            # A bad reply, or a database or file that can't be read or written, must not keep
+            # the watcher from starting. It runs on what it has. With nothing to run, it waits
+            # and tries again at each heartbeat.
+            self._no_cfg_reason = SETTINGS_UNAVAILABLE_REASON
+            if self._waiting is None:
+                logger.exception("Settling the settings at start failed")
+            else:
+                logger.warning("Settling the settings failed: %s: %s", type(exc).__name__, exc)
+
+    def _settle_settings_again(self) -> None:
+        """Try to load the settings again, while waiting with `SETTINGS_UNAVAILABLE_REASON`.
+
+        The waiting state's heartbeat keeps running until there are settings to start with.
+        """
+        waiting = self._waiting
+        self._settle_settings()
+        if self._stopping():
+            return
+        if self.cfg is None:
+            self._change_waiting_reason(self._no_cfg_reason)
+        elif self._waiting is waiting:
+            # Settling only starts the watcher itself when it applied or adopted a revision.
+            logger.info("The settings are loaded")
+            self._teardown_for_rebuild()
+            self._start_or_wait_on_error(
+                started_message=f"{self.role} resumed on {self.host}", retry=True
+            )
+
     def _settle_settings_at_start(self) -> None:
-        """Carry out the row of table D that `startup_row` picks (see `StartupRow`)."""
+        """Carry out the row of table D that `startup_row` picks (see `StartupRow`).
+
+        Runs again while the watcher waits with `SETTINGS_UNAVAILABLE_REASON`, so every row
+        can be repeated: each reads the file and the record again, and a row that was cut
+        short leaves a state that the same or another row finishes.
+        """
         assert self._state is not None
         record = self._read_record()
         if record is not None:
@@ -1456,6 +1520,10 @@ class WatcherSupervisor:
         except Exception as exc:
             # The file loaded a moment ago, in the CLI or the service.
             logger.warning("Could not read %s again: %s", self.config_path, exc)
+            if record is None:
+                # It may hold the only copy of the settings, so don't take others for them.
+                self._no_cfg_reason = SETTINGS_UNAVAILABLE_REASON
+                return
             has_block = False
         row = startup_row(has_block, record, older_watcher_ran=self._state.has_legacy_config_keys())
         logger.info("Settings at start: %s", row.value)
@@ -1477,12 +1545,13 @@ class WatcherSupervisor:
         if row is StartupRow.MIGRATE:
             self._migrate()
         elif row is StartupRow.RESEND:
-            self._record_on_server()
+            assert record is not None
+            self._record_on_server(record.settings)
         elif row is StartupRow.FETCH:
             self._fetch_settings()
         else:
             # NORMAL and RUN_UNRECORDED: run on the record, after applying a revision
-            # saved while the watcher was stopped.
+            # saved while the watcher was stopped, or switching to a newer applied one.
             self.apply_config_revision()
 
     def _migrate(self) -> None:
@@ -1495,6 +1564,9 @@ class WatcherSupervisor:
         assert self._state is not None
         try:
             legacy = config_io.legacy_settings(self.config_path)
+            # What is sent and stored has the folder as typed in the file (see
+            # `legacy_settings_dict`). The watcher runs the folder it resolves to.
+            settings = config_io.legacy_settings_dict(self.config_path)
         except click.ClickException as exc:
             # An older watcher would have refused to start with these settings too. They
             # stay in the file, and with nothing else to run the watcher waits for settings.
@@ -1505,9 +1577,8 @@ class WatcherSupervisor:
                 problem,
             )
             return
-        assert legacy is not None
-        running = self.connection.running(legacy)
-        self.cfg = running
+        assert legacy is not None and settings is not None
+        self.cfg = self.connection.running(legacy)
         # What a watcher before 1.5.0 recorded as applied: the push is based on it, and a
         # pending revision no newer than it is already running.
         self._applied = self._state.legacy_config_revision_applied()
@@ -1522,60 +1593,94 @@ class WatcherSupervisor:
         )
         if sync.config_revision is not None and sync.config_revision > self._known_revision():
             self._latest_hint = sync.config_revision
-        self._record_on_server()
+        self._record_on_server(settings)
         if self._read_record() is None:
             # `_record_on_server` stores a record on every path; this is a safety net, so
             # the block is never removed before the settings are stored.
-            self._store_record(None, settings_dict(running.instrument), None)
+            self._store_record(None, settings, None)
         self._strip_legacy_settings()
 
     def _strip_legacy_settings(self) -> None:
-        """Rewrite `config.yaml` with only the connection fields (rows MIGRATE, STRIP_ONLY)."""
+        """Rewrite `config.yaml` with only the connection fields (rows MIGRATE, STRIP_ONLY).
+
+        The file is read again first: `config set-environment` may have changed it since it
+        was loaded, and saving what was loaded then would undo the switch.
+        """
         try:
-            config_io.save_config(self.connection, self.config_path)
+            current = config_io.load_config(self.config_path)
+        except Exception as exc:
+            logger.warning(
+                "Could not read %s again, so the settings stay in it: %s", self.config_path, exc
+            )
+            return
+        if (
+            current.environment != self.connection.environment
+            or current.watcher_id != self.watcher_id
+        ):
+            logger.info(
+                "Left %s as it is: it was switched to another environment or watcher while "
+                "this one was starting",
+                self.config_path,
+            )
+            return
+        try:
+            config_io.save_config(current, self.config_path)
         except OSError as exc:
             # The record has the settings, so the watcher runs. The next start tries again.
             logger.warning("Could not remove the settings from %s: %s", self.config_path, exc)
             return
         logger.info("Removed the settings from %s: they live in Data Hub now", self.config_path)
 
-    def _record_on_server(self) -> None:
-        """Make sure Data Hub has a revision of the settings the watcher runs.
+    def _record_on_server(self, settings: dict[str, Any]) -> None:
+        """Make sure Data Hub has a revision of *settings*, which the watcher runs.
 
         Used when the record has no revision (rows MIGRATE and RESEND). In order:
 
         1. Apply a pending revision, as any start does. Its settings then win, and the
            record gets its number.
         2. Otherwise, if the newest `applied` revision has the running settings
-           (`runs_same_settings`), record its number.
-        3. Otherwise send the running settings through `from-pc` (revision 1 when there
-           is none), and apply that revision, which needs no rebuild.
+           (`_already_runs`), record its number.
+        3. Otherwise, if that revision was saved after *settings* were first stored as
+           unsent (`_is_behind`), switch to it: this copy is out of date.
+        4. Otherwise send *settings* through `from-pc` (revision 1 when there is none), and
+           apply that revision, which needs no rebuild.
+
+        Nothing is sent while a revision is pending, or when it isn't known whether one is,
+        because the server would supersede it.
 
         A record is stored on every path. Without a revision when the settings couldn't be
         sent (the next start sends them again), and with Data Hub's reason when it refused
         them (an error event says so, and `config edit` resolves it).
         """
-        self.apply_config_revision()
-        record = self._read_record()
-        if record is not None and record.revision is not None:
+        self.apply_config_revision(keep_settings=True)
+        if self._has_recorded_revision():
             return
         cfg = self.cfg
         if cfg is None:
             return
-        settings = record.settings if record is not None else settings_dict(cfg.instrument)
-        try:
-            revisions = self.client.list_config_revisions(self.watcher_id)
-        except ApiError as exc:
-            logger.warning("Could not read this watcher's revisions from Data Hub: %s", exc.message)
+        revisions = self._list_revisions_with_none_pending()
+        if self._has_recorded_revision():
+            return
+        if revisions is None:
             self._store_record(None, settings, None)
             return
-        newest_applied = next((r for r in revisions if r.status == "applied"), None)
-        if newest_applied is not None and runs_same_settings(
-            cfg.instrument, newest_applied.settings
-        ):
-            self._record_applied(newest_applied.revision, newest_applied.settings)
-            return
+        newest_applied = _newest(revisions, "applied")
+        if newest_applied is not None:
+            if self._already_runs(newest_applied.settings):
+                self._record_applied(newest_applied.revision, newest_applied.settings)
+                return
+            if self._is_behind(newest_applied):
+                logger.info(
+                    "Revision %d is newer than this PC's unsent settings, so they are not sent",
+                    newest_applied.revision,
+                )
+                self._catch_up(newest_applied)
+                return
         base = revisions[0].revision if revisions else None
+        if base is not None:
+            # These settings win over all the listed revisions, so a heartbeat that announces
+            # one of them must not replace the settings if Data Hub refuses them below.
+            self._record_seen(base)
         try:
             created = self.client.create_pc_config_revision(self.watcher_id, base, settings)
         except ApiError as exc:
@@ -1584,7 +1689,7 @@ class WatcherSupervisor:
                 # gives the watcher settings that Data Hub has.
                 logger.info("Data Hub has newer settings than this PC; applying them")
                 self._store_record(None, settings, None)
-                self.apply_config_revision()
+                self.apply_config_revision(keep_settings=True)
             elif exc.status_code == 400:
                 logger.warning("Data Hub refused this PC's settings: %s", exc.message)
                 self._store_record(None, settings, exc.message)
@@ -1600,24 +1705,60 @@ class WatcherSupervisor:
         logger.info("Sent this PC's settings to Data Hub as revision %d", created.revision)
         self._store_record(None, settings, None)
         self._latest_hint = created.revision
-        self.apply_config_revision()
+        self.apply_config_revision(keep_settings=True)
+
+    def _list_revisions(self) -> list[ConfigRevisionResponse] | None:
+        """The watcher's revisions, newest first, or `None` when they can't be read now."""
+        if self._stopping_while_running():
+            return None
+        try:
+            revisions = self.client.list_config_revisions(self.watcher_id)
+        except ApiError as exc:
+            logger.warning("Could not read this watcher's revisions from Data Hub: %s", exc.message)
+            return None
+        return None if self._stopping_while_running() else revisions
+
+    def _list_revisions_with_none_pending(self) -> list[ConfigRevisionResponse] | None:
+        """The watcher's revisions, once none is pending.
+
+        A start has already asked for the pending revision, but that request may have failed.
+        So a pending one in the list is applied. If that gives the record no revision (it was
+        rejected, or it was already running), the list is read once more.
+
+        Returns `None` when the list couldn't be read, when a revision is still pending, and
+        when the pending one was applied, which leaves nothing to decide.
+        """
+        revisions = self._list_revisions()
+        pending = _newest(revisions or [], "pending")
+        if pending is None:
+            return revisions
+        self._apply(pending)
+        if self._has_recorded_revision():
+            return None
+        revisions = self._list_revisions()
+        if revisions is not None and _newest(revisions, "pending") is not None:
+            logger.warning("A revision is still pending in Data Hub; leaving it for later")
+            return None
+        return revisions
 
     def _fetch_settings(self) -> None:
         """Take the settings from Data Hub when the PC has none (row FETCH).
 
         A pending revision is applied. Otherwise the newest `applied` one is used as it is,
         even with a folder that is missing now (the watcher then waits for it). With no
-        revision at all, the watcher waits with `NO_SETTINGS_REASON`.
+        revision it can use, the watcher waits with `NO_SETTINGS_REASON`, and when the
+        revisions can't be read, with `SETTINGS_UNAVAILABLE_REASON`.
         """
         self.apply_config_revision()
         if self.cfg is not None:
             return
-        try:
-            revisions = self.client.list_config_revisions(self.watcher_id)
-        except ApiError as exc:
-            logger.warning("Could not read this watcher's revisions from Data Hub: %s", exc.message)
+        revisions = self._list_revisions_with_none_pending()
+        if self.cfg is not None:
             return
-        newest_applied = next((r for r in revisions if r.status == "applied"), None)
+        if revisions is None:
+            self._no_cfg_reason = SETTINGS_UNAVAILABLE_REASON
+            return
+        newest_applied = _newest(revisions, "applied")
         if newest_applied is not None:
             self._adopt(newest_applied)
 
@@ -1645,6 +1786,11 @@ class WatcherSupervisor:
                 self._send_unsent_result()
             except Exception:
                 logger.exception("Sending a config revision result failed")
+        if self._revision_due.is_set() and self.waiting_reason == SETTINGS_UNAVAILABLE_REASON:
+            # The settings on this PC come first (table D), so they are all worked out again,
+            # in the check below.
+            self._revision_due.clear()
+            self._folder_check_due.set()
         if self._revision_due.is_set():
             self._revision_due.clear()
             try:
@@ -1776,24 +1922,39 @@ class WatcherSupervisor:
     # config revisions
     # ------------------------------------------------------------------
 
-    def apply_config_revision(self) -> bool:
+    def _stopping_while_running(self) -> bool:
+        """The watcher is watching or waiting, and about to stop.
+
+        The caller of :meth:`poll` stops it next, so a request or a rebuild now would only
+        hold the stop up. A start that is still settling its settings goes on.
+        """
+        return (self.rt is not None or self._waiting is not None) and self._stopping()
+
+    def apply_config_revision(self, *, keep_settings: bool = False) -> bool:
         """Fetch the latest config revision and apply it if it is pending.
 
         Returns whether a revision was applied. A revision that fails
         validation is reported as ``rejected`` and the current config keeps
         running. Either way the revision is recorded as seen, so it is never
-        fetched again.
+        applied again.
+
+        When none is pending, the watcher may still be behind the newest applied
+        revision (see `_note_resolved_revision`, which *keep_settings* is for).
         """
+        if self._stopping_while_running():
+            return False
         try:
             latest, pending = self._fetch_pending_revision()
         except ApiError as exc:
             # Not recorded as seen: the next heartbeat tries again.
             logger.warning("Could not fetch the latest config revision: %s", exc.message)
             return False
+        if self._stopping_while_running():
+            return False
 
         if pending is None:
             if latest is not None:
-                self._note_resolved_revision(latest)
+                self._note_resolved_revision(latest, keep_settings=keep_settings)
             elif self._latest_hint is not None:
                 self._record_seen(self._latest_hint)
             return False
@@ -1805,10 +1966,10 @@ class WatcherSupervisor:
         """Return ``(latest, pending)``, where *pending* is the revision to apply.
 
         The server returns its pending revision if there is one, else its
-        highest. So after an offline conflict that the web change won, this
-        gets the pending web revision even though the PC's edit is stored
+        highest. So after an offline conflict that the pending change won, this
+        gets the pending revision even though the PC's edit is stored
         after it, as a higher ``superseded`` revision. The heartbeat keeps
-        announcing that higher number; once the web revision is applied, the
+        announcing that higher number; once the pending one is applied, the
         next fetch returns the superseded one, which is only recorded as seen.
         """
         latest = self.client.get_latest_config_revision(self.watcher_id)
@@ -1816,19 +1977,76 @@ class WatcherSupervisor:
             return latest, latest
         return latest, None
 
-    def _note_resolved_revision(self, revision: ConfigRevisionResponse) -> None:
-        """Record a revision that needs no action as seen.
+    def _note_resolved_revision(
+        self, revision: ConfigRevisionResponse, *, keep_settings: bool
+    ) -> None:
+        """Deal with the latest revision when it is not pending, and record it as seen.
 
-        If it is ``applied`` and its settings are the ones running here, it is
-        recorded as applied too. A watcher with no settings yet uses it.
+        The newest ``applied`` revision is what the watcher should run. A watcher with no
+        settings uses it, and one that runs its settings already records its number. One
+        whose record is older switches to it (`_catch_up`): another state database of this
+        PC can have applied it (the service and ``watch --config`` can keep separate ones),
+        or the PC was restored from an older image. With *keep_settings*, a start is deciding
+        what to do with settings that Data Hub doesn't have (`_record_on_server`), so this
+        neither switches nor records the number as seen.
+
+        A latest revision that was rejected or superseded can hide a newer applied one below
+        it, so the revisions are listed. If the list can't be read, the number is not recorded
+        as seen, and the next heartbeat tries again.
         """
-        self._record_seen(revision.revision)
-        if revision.status != "applied":
-            return
-        if self.cfg is None:
-            self._adopt(revision)
-        elif settings_match(self.cfg.instrument, revision.settings):
-            self._record_applied(revision.revision, revision.settings)
+        number = revision.revision
+        applied = revision if revision.status == "applied" else None
+        if (
+            applied is None
+            and self.cfg is not None
+            and not keep_settings
+            and number > (self._applied or 0)
+        ):
+            revisions = self._list_revisions()
+            if revisions is None:
+                return
+            applied = _newest(revisions, "applied")
+        if applied is not None:
+            if self.cfg is None:
+                self._adopt(applied)
+            elif self._already_runs(applied.settings):
+                self._record_applied(applied.revision, applied.settings)
+            elif not keep_settings and self._is_behind(applied):
+                self._catch_up(applied)
+        if not keep_settings:
+            self._record_seen(number)
+
+    def _is_behind(self, applied: ConfigRevisionResponse) -> bool:
+        """Whether the *applied* revision, with other settings, is newer than the ones running.
+
+        Not when there is no record. The watcher then runs the settings of an old config.yaml,
+        because an error cut their move to Data Hub short, and the next start moves them.
+        """
+        record = self._read_record()
+        return record is not None and applied_replaces_record(applied, record, self._seen or 0)
+
+    def _as_running(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """*settings*, with the folder the watcher runs if the text of the folder is the same.
+
+        A mapped drive or a link resolves to its target only while the target is there. A
+        folder whose text hasn't changed must not count as another one while it is away.
+        """
+        record = self._read_record()
+        if (
+            self.cfg is None
+            or record is None
+            or not same_folder_text(
+                record.settings.get("watch_directory"), settings.get("watch_directory")
+            )
+        ):
+            return settings
+        return {**settings, "watch_directory": str(self.cfg.instrument.watch_directory)}
+
+    def _already_runs(self, settings: dict[str, Any]) -> bool:
+        """Whether the watcher runs *settings* (from a revision), so nothing needs a rebuild."""
+        return self.cfg is not None and runs_same_settings(
+            self.cfg.instrument, self._as_running(settings)
+        )
 
     def _adopt(self, revision: ConfigRevisionResponse) -> bool:
         """Use an ``applied`` revision as the settings of a watcher that has none.
@@ -1836,19 +2054,25 @@ class WatcherSupervisor:
         Not checked like a pending revision: it was applied once, and a folder that is
         missing now makes the watcher wait for it, not refuse the settings. No result is
         reported. Returns whether the settings could be read.
+
+        The record is stored first, while the waiting state still runs. If that fails, the
+        watcher keeps waiting, and tries again at the next heartbeat.
         """
         try:
             instrument = instrument_from_settings(self.connection.instrument.id, revision.settings)
         except ValidationError as exc:
             logger.warning("Can't use config revision %d: %s", revision.revision, exc)
             return False
-        running = self.rt is not None or self._waiting is not None
-        if running:
-            self._teardown_for_rebuild()
+        try:
+            self._record_applied(revision.revision, revision.settings)
+        except Exception:
+            self._no_cfg_reason = SETTINGS_UNAVAILABLE_REASON
+            self._change_waiting_reason(self._no_cfg_reason)
+            raise
         self.cfg = self.connection.running(instrument)
-        self._record_applied(revision.revision, revision.settings)
         logger.info("Using config revision %d from Data Hub", revision.revision)
-        if running:
+        if self._waiting is not None and not self._stopping():
+            self._teardown_for_rebuild()
             self._start_or_wait_on_error(
                 started_message=(
                     f"{self.role} restarted on {self.host} with config revision {revision.revision}"
@@ -1866,21 +2090,70 @@ class WatcherSupervisor:
             return False
 
         old_cfg = self.cfg
-        if old_cfg is not None and settings_match(old_cfg.instrument, revision.settings):
+        if self._already_runs(revision.settings):
             # Nothing to rebuild.
             return self._apply_without_rebuild(revision)
         try:
-            # A missing folder rejects a change, so the settings that run keep running. A
-            # watcher with no settings has nothing to keep: it takes the settings, and
-            # waits for the folder as at any start (the folder `init` checked may be on a
-            # share that isn't mounted yet).
-            new_cfg = config_with_revision(
-                self.connection, revision.settings, check_folder=old_cfg is not None
-            )
+            settings = self._as_running(revision.settings)
+            new_cfg = config_with_revision(self.connection, settings, check_folder=False)
+            if old_cfg is not None and folder_changed(old_cfg.instrument, new_cfg.instrument):
+                # A missing folder rejects a change of folder, so the settings that run keep
+                # running. With the same folder there is nothing to protect: the watcher
+                # waits for it either way. A watcher with no settings takes them, and waits
+                # for the folder as at any start (the folder `init` checked may be on a share
+                # that isn't mounted yet).
+                config_with_revision(self.connection, settings)
         except RevisionRejected as exc:
             self._reject(number, str(exc))
             return False
 
+        logger.info("Applying config revision %d from Data Hub", number)
+        try:
+            if not self._switch_to(revision, new_cfg):
+                return False
+        except _SwitchFailed as exc:
+            self._reject(number, f"Could not start with the new config: {exc}")
+            return False
+        logger.info("Config revision %d applied", number)
+        self._report_result(number, "applied")
+        return True
+
+    def _catch_up(self, revision: ConfigRevisionResponse) -> None:
+        """Switch to an ``applied`` revision that is newer than the settings that run.
+
+        It was applied once, so it is not checked, rejected or reported: a folder that is
+        missing now makes the watcher wait for it. If the switch fails, the old settings
+        run on. The next start tries again, unless they are settings that Data Hub refused.
+        """
+        number = revision.revision
+        try:
+            instrument = instrument_from_settings(
+                self.connection.instrument.id, self._as_running(revision.settings)
+            )
+        except ValidationError as exc:
+            logger.warning("Can't use config revision %d: %s", number, exc)
+            return
+        logger.info(
+            "Data Hub's applied settings are newer than the ones on this PC; switching to "
+            "config revision %d",
+            number,
+        )
+        try:
+            if self._switch_to(revision, self.connection.running(instrument)):
+                logger.info("Switched to config revision %d", number)
+        except _SwitchFailed:
+            logger.warning("Keeping the previous settings instead of config revision %d", number)
+
+    def _switch_to(self, revision: ConfigRevisionResponse, new_cfg: RunningConfig) -> bool:
+        """Run *new_cfg*, the settings of *revision*, in place of the current ones.
+
+        Rebuilds the runtime, or the waiting state, when one is running. A start calls this
+        before anything runs, and starts the settings itself afterwards. Then stores the
+        record. Raises `_SwitchFailed` once the old settings run again, and returns whether
+        the new ones are in place.
+        """
+        number = revision.revision
+        old_cfg = self.cfg
         new_inst = new_cfg.instrument
         old_inst = old_cfg.instrument if old_cfg is not None else None
         rules = list(self._report_only_rules)
@@ -1890,7 +2163,6 @@ class WatcherSupervisor:
             rules.append(report_only_predicate(old_inst, new_inst, cutoff=time.time()))
         moved = old_inst is not None and folder_changed(old_inst, new_inst)
 
-        logger.info("Applying config revision %d from Data Hub", number)
         running = self.rt is not None or self._waiting is not None
         # Everything from the teardown on is rolled back on failure. Otherwise
         # an error after the old loops stopped would leave nothing running,
@@ -1918,8 +2190,7 @@ class WatcherSupervisor:
         except Exception as exc:
             logger.exception("Could not switch to config revision %d", number)
             self._roll_back(old_cfg, restart=running)
-            self._reject(number, f"Could not start with the new config: {exc}")
-            return False
+            raise _SwitchFailed(str(exc)) from exc
         if self.deregistered_event.is_set():
             # The registration was deleted while the old loops were stopping, so
             # `_start_watching_or_wait` started nothing, and the watcher is stopping for
@@ -1929,10 +2200,7 @@ class WatcherSupervisor:
         # Kept only once the new config runs. When called from `start`, before
         # anything runs, `start` builds the first runtime with them next.
         self._report_only_rules = rules
-
         self._record_applied(number, revision.settings)
-        logger.info("Config revision %d applied", number)
-        self._report_result(number, "applied")
         return True
 
     def _apply_without_rebuild(self, revision: ConfigRevisionResponse) -> bool:
@@ -2043,6 +2311,11 @@ class WatcherSupervisor:
             self._state.record_config_revision_seen(number)
         if self._seen is None or number > self._seen:
             self._seen = number
+        self._handled = max(self._handled, number)
+
+    def _has_recorded_revision(self) -> bool:
+        record = self._read_record()
+        return record is not None and record.revision is not None
 
     def _read_record(self) -> AppliedConfig | None:
         """The record of the applied settings, if it belongs to this watcher."""
@@ -2066,13 +2339,26 @@ class WatcherSupervisor:
     def _store_record(
         self, revision: int | None, settings: dict[str, Any], unrecorded_reason: str | None
     ) -> None:
-        """Store the record of the applied settings (machine C), in one transaction."""
-        record = AppliedConfig(self.watcher_id, revision, dict(settings), unrecorded_reason)
+        """Store the record of the applied settings (machine C), in one transaction.
+
+        Settings that aren't in Data Hub and weren't refused get the time they were first
+        stored as unsent, which an earlier record of them keeps.
+        """
+        unsent_since = None
+        if revision is None and unrecorded_reason is None:
+            before = self._read_record()
+            unsent_since = before.unsent_since if before is not None else None
+            unsent_since = unsent_since or datetime.now(timezone.utc)
+        record = AppliedConfig(
+            self.watcher_id, revision, dict(settings), unrecorded_reason, unsent_since
+        )
         if self._state is not None:
             self._state.record_applied_config(record)
         self._applied = revision
-        if revision is not None and (self._seen is None or revision > self._seen):
-            self._seen = revision
+        if revision is not None:
+            if self._seen is None or revision > self._seen:
+                self._seen = revision
+            self._handled = max(self._handled, revision)
 
     def _record_applied(self, number: int, settings: dict[str, Any]) -> None:
         """Record revision *number*, with *settings*, as the one the watcher runs."""
@@ -2083,7 +2369,9 @@ class WatcherSupervisor:
         if self._unsent_result is not None:
             self._result_retry_due.set()
             self._wake.set()
-        if latest is not None and latest > self._known_revision():
+        # A number that only an earlier process saw is looked at once more: that process may
+        # have kept older settings.
+        if latest is not None and latest > max(self._applied or 0, self._handled):
             self._latest_hint = latest
             self._revision_due.set()
             self._wake.set()
@@ -2201,10 +2489,12 @@ class WatcherSupervisor:
             return
         cfg = self.cfg
         if cfg is None:
-            # No settings anywhere yet (machine E). A revision from `config edit` or `init`
-            # takes the watcher out of the waiting state, as one that fixes a folder does.
+            # No settings (machine E). With none anywhere, a revision from `config edit` or
+            # `init` takes the watcher out of the waiting state, as one that fixes a folder
+            # does. With some that couldn't be loaded, `_check_waiting_folder` tries again.
             self._enter_waiting(
-                NO_SETTINGS_REASON, started_message=None if already_started else started_message
+                self._no_cfg_reason,
+                started_message=None if already_started else started_message,
             )
             return
         rules = self._report_only_rules if report_only_rules is None else report_only_rules
@@ -2279,9 +2569,10 @@ class WatcherSupervisor:
     def _enter_waiting(self, reason: str, *, started_message: str | None) -> None:
         """Run only the heartbeat and the updater until the folder can be watched.
 
-        Also the state of a watcher with no settings (`NO_SETTINGS_REASON`): its heartbeat
-        carries no folder and no upload mode, its `status_reason` is the code
-        `NO_SETTINGS_STATUS_REASON`, and only a revision ends the wait.
+        Also the state of a watcher with no settings: its heartbeat carries no folder and no
+        upload mode, and its `status_reason` is a code. With `NO_SETTINGS_REASON` only a
+        revision ends the wait. With `SETTINGS_UNAVAILABLE_REASON` the settings are worked out
+        again at each heartbeat.
 
         Events are queued when waiting starts (`watcher_started` and a
         `watch_directory_unavailable` error) and when the reason changes (the
@@ -2302,12 +2593,14 @@ class WatcherSupervisor:
         new_stretch = self._waiting_event_reason is None
         reason_changed = reason != self._waiting_event_reason
         if reason_changed:
-            if self.cfg is None:
+            if reason == NO_SETTINGS_REASON:
                 logger.warning(
                     "%s Waiting: heartbeats continue, and watching starts once Data Hub "
                     "has settings for this watcher.",
                     reason,
                 )
+            elif reason == SETTINGS_UNAVAILABLE_REASON:
+                logger.warning("%s Watching starts once they are loaded.", reason)
             else:
                 logger.warning(
                     "%s. Waiting: heartbeats continue, and watching starts once the folder "
@@ -2348,7 +2641,7 @@ class WatcherSupervisor:
             counters=self.counters,
             on_tick=on_tick,
             status="waiting",
-            status_reason=NO_SETTINGS_STATUS_REASON if self.cfg is None else reason,
+            status_reason=_SETTINGS_WAIT_CODES.get(reason, reason),
             config_revision=lambda: self._applied,
             on_config_revision=self._on_heartbeat_revision,
             on_deregistered=_deregistered_requester(self.shutdown_event, self.deregistered_event),
@@ -2370,7 +2663,9 @@ class WatcherSupervisor:
 
     def _report_waiting_reason(self, reason: str) -> None:
         if self.cfg is None:
-            self.reporter.report_error("no_settings", f"Waiting: {reason}", reason=reason)
+            self.reporter.report_error(
+                _SETTINGS_WAIT_CODES[reason], f"Waiting: {reason}", reason=reason
+            )
         else:
             self.reporter.report_error(
                 "watch_directory_unavailable",
@@ -2571,11 +2866,16 @@ class WatcherSupervisor:
         of a start that keeps failing, or of a runtime that keeps going blind, is reset
         only once the folder is known to have been away: a "not found", or a problem in two
         looks in a row. A share that is slow once doesn't make the next start immediate.
+
+        A watcher with no settings has no folder to look at. If it could not load them, it
+        tries again here, and otherwise only a revision ends its wait.
         """
         waiting = self._waiting
-        if waiting is None or self.cfg is None or self._stopping():
-            # A watcher with no settings has no folder to look at: only a revision ends
-            # its wait.
+        if waiting is None or self._stopping():
+            return
+        if self.cfg is None:
+            if waiting.reason == SETTINGS_UNAVAILABLE_REASON:
+                self._settle_settings_again()
             return
         look = self._look_at_folder()
         if look is None:
@@ -2610,9 +2910,9 @@ class WatcherSupervisor:
         waiting = self._waiting
         if waiting is None or reason == waiting.reason:
             return
-        logger.warning("%s. Still waiting.", reason)
+        logger.warning("%s. Still waiting.", reason.rstrip("."))
         waiting.reason = reason
-        waiting.heartbeat.set_status_reason(reason)
+        waiting.heartbeat.set_status_reason(_SETTINGS_WAIT_CODES.get(reason, reason))
         if reason != self._waiting_event_reason:
             self._report_waiting_reason(reason)
 

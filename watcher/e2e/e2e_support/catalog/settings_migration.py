@@ -39,6 +39,14 @@ TRANSITIONS: tuple[Transition, ...] = (
         "edit of the file: the push keeps the edit as a `superseded` revision, and the "
         "watcher applies and records the web change before it starts watching.",
     ),
+    excluded(
+        MACHINE,
+        "migration.pending_change->never_sent_over",
+        "When only the request for the pending revision fails, the watcher finds that revision "
+        "in the list and applies it. It sends nothing while one is pending.",
+        "It needs one request of a start to fail and the next to work; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
+    ),
     covered(
         MACHINE,
         "migration.no_server_revision->revision_1_created",
@@ -59,12 +67,28 @@ TRANSITIONS: tuple[Transition, ...] = (
         "records them without a revision, and strips the file. The next start sends them "
         "and records the revision.",
     ),
+    excluded(
+        MACHINE,
+        "migration.out_of_date_copy->dropped",
+        "A copy of unsent settings that is older than Data Hub's newest applied revision is "
+        "not sent: the watcher switches to that revision.",
+        "Needs a second state database with an old copy; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
+    ),
     covered(
         MACHINE,
         "migration.crash_after_store->strip_only",
         "A file that still has the settings next to a record of them (the watcher stopped "
         "after it stored the record and before it saved the file) is only stripped: "
         "nothing is pushed or sent again.",
+    ),
+    excluded(
+        MACHINE,
+        "migration.file_switched_meanwhile->left_alone",
+        "A config.yaml whose environment or active watcher changed while the watcher started "
+        "is not written, so the switch is kept.",
+        "It needs a switch in the middle of a start; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
     ),
     excluded(
         MACHINE,

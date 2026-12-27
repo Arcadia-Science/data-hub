@@ -98,6 +98,10 @@ a database migration. Known ``kind`` values, with their per-kind
 * ``no_settings`` -- the watcher has no settings, on the PC or in Data Hub, so
   it entered its waiting state until a config revision arrives (watcher
   1.5.0). ``details = {"kind", "reason"}``.
+* ``settings_unavailable`` -- the watcher could not load its settings, from the
+  PC or from Data Hub, so it entered its waiting state and tries again at each
+  heartbeat (watcher 1.5.0). Sent once per wait, not at every try.
+  ``details = {"kind", "reason"}``.
 
 Results of config revisions from the web app are not reported here: the
 server writes those events itself when the watcher posts the result.

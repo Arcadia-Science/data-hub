@@ -1,5 +1,6 @@
 import {
   Clock,
+  FileWarning,
   FolderX,
   type LucideIcon,
   Power,
@@ -11,6 +12,7 @@ import {
 import {
   type EffectiveStatus,
   isNoSettingsReason,
+  isSettingsUnavailableReason,
 } from "@/lib/api/watcher-status";
 import { GREEN_BADGE_COLORS, RED_BADGE_COLORS } from "@/lib/ui-classes";
 
@@ -65,8 +67,9 @@ const STATUS_LOOKS: Record<WatcherBadgeStatus, WatcherBadgeLook> = {
   stopped: { label: "Stopped", Icon: Power, className: MUTED_FILLED_CLASSNAME },
   // Running and heartbeating, but the watch folder is missing, so nothing is
   // being watched. The watcher keeps checking for the folder and for config
-  // changes from Data Hub. A watcher that waits for settings reads
-  // `NO_SETTINGS_LOOK` instead.
+  // changes from Data Hub. A watcher that waits because it has no settings, or
+  // couldn't load them, reads `NO_SETTINGS_LOOK` or `SETTINGS_UNAVAILABLE_LOOK`
+  // instead.
   waiting: {
     label: "Waiting: folder not found",
     Icon: FolderX,
@@ -90,6 +93,14 @@ const NO_SETTINGS_LOOK: WatcherBadgeLook = {
   className: WARNING_CLASSNAME,
 };
 
+// Running and heartbeating, but it couldn't load the settings it has on the PC
+// or in Data Hub (watcher 1.5.0 and later). It tries again at each heartbeat.
+const SETTINGS_UNAVAILABLE_LOOK: WatcherBadgeLook = {
+  label: "Waiting: settings not loaded",
+  Icon: FileWarning,
+  className: WARNING_CLASSNAME,
+};
+
 /** The badge for *status*, and for a `waiting` watcher its *reason*. */
 export function watcherBadgeLook(
   status: WatcherBadgeStatus,
@@ -97,6 +108,9 @@ export function watcherBadgeLook(
 ): WatcherBadgeLook {
   if (status === "waiting" && isNoSettingsReason(reason)) {
     return NO_SETTINGS_LOOK;
+  }
+  if (status === "waiting" && isSettingsUnavailableReason(reason)) {
+    return SETTINGS_UNAVAILABLE_LOOK;
   }
   return STATUS_LOOKS[status];
 }
@@ -112,8 +126,9 @@ export interface WaitingTooltip {
 
 /**
  * The tooltip of a `waiting` badge. A watcher with no settings sends the code
- * `no_settings`, which the tooltip turns into what to do. Any other reason is
- * the watcher's own words about its folder, shown above the sentence.
+ * `no_settings`, and one that couldn't load them `settings_unavailable`, which
+ * the tooltip turns into what to do. Any other reason is the watcher's own
+ * words about its folder, shown above the sentence.
  */
 export function waitingTooltip(
   reason: string | null | undefined
@@ -125,6 +140,14 @@ export function waitingTooltip(
         "The watcher is running but has no settings yet. Run ",
         { code: "data-hub-watcher config edit" },
         " on the instrument PC to set them.",
+      ],
+    };
+  }
+  if (isSettingsUnavailableReason(reason)) {
+    return {
+      detail: null,
+      sentence: [
+        "The watcher is running but couldn't load its settings. It tries again at each check-in. If this lasts, see the watcher's log on the instrument PC.",
       ],
     };
   }

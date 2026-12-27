@@ -7,6 +7,7 @@ tests never touch the real `~/.data-hub`. The watcher's state database is under 
 """
 
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -166,7 +167,9 @@ def test_init_that_cannot_send_the_settings_keeps_them_for_the_first_start(
     # them again (row RESEND) instead of waiting for settings.
     [sent] = [c.args[2] for c in client.create_pc_config_revision.call_args_list]
     record = _record(tmp_path)
-    assert record == AppliedConfig("watcher-1", None, sent, None)
+    assert record is not None and record.unsent_since is not None
+    assert datetime.now(timezone.utc) - record.unsent_since < timedelta(minutes=5)
+    assert record == AppliedConfig("watcher-1", None, sent, None, record.unsent_since)
     assert startup_row(False, record) is StartupRow.RESEND
 
 

@@ -5,7 +5,7 @@
       {
         "commands": [
           {
-            "help": "Change the watcher's settings and send them to Data Hub. Asks for each setting, starting from the latest settings in Data Hub, and sends the change as a new config revision. A running watcher applies it within about a minute, without a restart; the command waits up to two minutes to say how it went. A change of environment switches first, as `config set-environment` does. Exit codes: 0 the watcher applied the change, or nothing changed; 4 saved, and the watcher applies it when it next starts; 5 still waiting for the watcher; 6 a newer change replaced it; 7 the watcher rejected it; 8 someone changed the settings first, so nothing was saved; 9 Data Hub refused the settings; 10 the watch folder can't be watched, so nothing was sent; 1 any other error.",
+            "help": "Change the watcher's settings and send them to Data Hub. Asks for each setting, starting from the latest settings in Data Hub, or from the ones on this PC when Data Hub doesn't have them, and sends the change as a new config revision. A running watcher applies it within about a minute, without a restart; the command waits up to two minutes to say how it went. A change of environment switches first, as `config set-environment` does. Exit codes: 0 the watcher applied the change, or nothing changed; 4 saved, and the watcher applies it when it next starts; 5 still waiting for the watcher; 6 a newer change replaced it; 7 the watcher rejected it; 8 someone changed the settings first, so nothing was saved; 9 Data Hub refused the settings; 10 the watch folder can't be watched, so nothing was sent; 1 any other error.",
             "name": "edit",
             "params": [],
             "path": [
@@ -106,7 +106,7 @@
             ]
           },
           {
-            "help": "Check the config file and the watch folder (offline, no network calls).",
+            "help": "Check the config file and the watch folder (offline, no network calls). Checks the settings on this PC, so not a change that is still waiting in Data Hub.",
             "name": "validate",
             "params": [],
             "path": [

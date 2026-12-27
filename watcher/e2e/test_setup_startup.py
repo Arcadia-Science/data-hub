@@ -407,9 +407,9 @@ def test_dry_run_checks_everything_and_starts_nothing(
     assert not pc.state_db_path().exists()
     assert not pc.is_running()
 
-    # Nor does it change the config on the server. Before the first start the PC has no
-    # settings of its own, so it scanned with the latest ones in Data Hub, which stay pending.
-    assert "Using the latest settings in Data Hub." in result.stdout
+    # Nor does it change the config on the server. It scanned with the settings `watch` would
+    # start with: revision 1, which `init` sent and which stays pending.
+    assert "Settings used: revision 1, which is waiting in Data Hub." in result.stdout
     assert config_writes(proxy, pc.watcher_id) == []
     assert row.config_yaml is None
     [revision] = admin.config_revisions(pc.watcher_id)

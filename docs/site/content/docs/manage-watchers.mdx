@@ -54,7 +54,7 @@ Each watcher sends a [heartbeat](/docs/concepts#heartbeat) to Data Hub every 60 
 
 ### Status [#watcher-status-badge]
 
-The badge beside the page heading, and in the **Status** column of **Settings → Watchers**, shows the watcher’s state: **Online**, **Waiting: folder not found**, **Waiting: no settings**, **Unresponsive**, **Stopped**, **Registered**, or **Deregistered**. [Watcher status](/docs/concepts#watcher-status) explains when each one shows. Hover over the badge for details, such as which folder a watcher in **Waiting: folder not found** is looking for.
+The badge beside the page heading, and in the **Status** column of **Settings → Watchers**, shows the watcher’s state: **Online**, **Waiting: folder not found**, **Waiting: no settings**, **Waiting: settings not loaded**, **Unresponsive**, **Stopped**, **Registered**, or **Deregistered**. [Watcher status](/docs/concepts#watcher-status) explains when each one shows. Hover over the badge for details, such as which folder a watcher in **Waiting: folder not found** is looking for.
 
 The instrument’s own badge (**Online**, **Restarting**, **Connecting**, or **Offline**) is a simpler summary of the same state, for the people who use the instrument; see [Instrument status](/docs/concepts#instrument-status).
 
@@ -143,7 +143,7 @@ After you save:
 
 1. A **Change pending** notice appears at the top of the tab.
 2. Within about a minute, the watcher learns from its next heartbeat that a change is waiting, and fetches it.
-3. The watcher checks the change, including that the new folder exists and can be read. If a check fails, it keeps its current settings and a **Change rejected** notice gives the reason, both on the **Settings** tab and as an `error` event.
+3. The watcher checks the change. If the change names a new folder, it also checks that the folder exists and can be read. If a check fails, it keeps its current settings and a **Change rejected** notice gives the reason, both on the **Settings** tab and as an `error` event. A change that keeps the folder isn’t rejected when the folder is missing, for example because a network drive is disconnected: the watcher applies it and waits for the folder. Watchers before 1.5.0 reject it.
 4. Otherwise it waits up to two minutes for the uploads it’s sending, and starts watching again with the new settings. It keeps a copy of them on the PC, so it starts with them next time. The change shows as **Applied**, and **Current settings** updates. A file that hadn’t finished uploading, such as a large file partway through, uploads again from the start after the change, unless the change moved the watch folder or switched to manual uploads.
 
 If the new settings match more files, the watcher reports files that are already on the PC as detected, but doesn’t upload them. To upload them, use **Upload** on the run page; see [Request uploads](#request-uploads). New files after the change follow the upload mode.
@@ -154,22 +154,23 @@ The same form also opens from the notice on an instrument page that says Data Hu
 
 ### Edits made on the PC [#edits-on-the-pc]
 
-On the PC, run `data-hub-watcher config edit`. It asks for each setting, starting from the latest settings in Data Hub, and sends the change to Data Hub as a new revision. The revision waits for the watcher like a change saved in the web app, and the **History** card shows it as **From the instrument PC**.
+On the PC, run `data-hub-watcher config edit`. It asks for each setting, starting from the latest settings in Data Hub, and sends the change to Data Hub as a new revision. If the watcher runs settings that Data Hub refused or never got, and no change is waiting for it, `config edit` starts from those settings instead, and says why Data Hub refused them. The revision waits for the watcher like a change saved in the web app, and the **History** card shows it as **From the instrument PC**.
 
 A running watcher applies it within about a minute, without a restart. `config edit` waits up to two minutes and says how it went. Each outcome has its own exit code, so a script can tell them apart:
 
 | Exit code | Outcome |
 | --- | --- |
-| 0 | The watcher applied the change, or nothing changed, so nothing was sent |
+| 0 | The watcher applied the change, or nothing changed |
+| 1 | Another error, such as Data Hub being unreachable. If Data Hub didn’t confirm that it saved the change, the message says whether it may have been saved. In that case, check `config show` or the **Settings** tab before you try again |
 | 4 | Saved. The watcher isn’t running, so it applies the change when it next starts |
 | 5 | Saved, but the watcher hasn’t applied it after two minutes. Check later with `config show` or on the **Settings** tab |
 | 6 | Another change, saved after this one, replaced it before the watcher picked it up |
-| 7 | The watcher rejected it, for example because the folder is gone, and keeps its previous settings |
+| 7 | The watcher rejected it, for example because the change names a new folder that is gone by then, and keeps its previous settings |
 | 8 | Someone changed the settings while you were editing them. Nothing was saved. Run `config edit` again |
 | 9 | Data Hub refused the settings. Nothing was saved |
 | 10 | The watch folder can’t be watched, so nothing was sent |
 
-`config edit` checks the folder before it sends anything, and it sends nothing when you change nothing. Settings that only the PC has, such as ones `init` couldn’t send, are sent even when you change nothing.
+`config edit` checks the folder before it sends anything, and it sends nothing when you change nothing. Settings that only the PC has, such as ones `init` couldn’t send, are sent even when you change nothing. If the connection drops while it saves, `config edit` checks whether Data Hub saved the change, and waits for the watcher if it did.
 
 Watchers before 1.5.0 read their settings from `config.yaml`, and only when they start. An edit of that file, or `config edit` on those versions, is recorded in the history at once as **Applied**, but the watcher keeps running its previous settings until it restarts. Until then the **Settings** tab shows **Edited on PC — restart pending**, and **Settings → Watchers** shows **Edited on PC, restart pending**. **Current settings** shows what the watcher is running, from the settings revision it reports in its heartbeat.
 

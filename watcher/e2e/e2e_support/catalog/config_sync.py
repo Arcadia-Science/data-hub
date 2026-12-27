@@ -49,9 +49,19 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "config.revision->rejected_missing_folder",
-        "A revision whose folder is missing on the PC is rejected with a reason, the "
+        "A revision that changes the folder to one that is missing on the PC is rejected with "
+        "a reason, the "
         "server stores `config_revision_rejected`, and the watcher keeps running with its "
         "old settings and does not fetch that revision again.",
+    ),
+    excluded(
+        MACHINE,
+        "config.revision->applied_with_folder_away",
+        "A revision that leaves the watch folder alone is applied while that folder is "
+        "missing, and the watcher waits for the folder with the new settings. A folder typed "
+        "as a mapped drive or a link of the one that runs is the same folder.",
+        "The folder check itself is shown by `config.revision->rejected_missing_folder`; "
+        "TestSameFolderAway in test_config_revisions.py covers the folder that is away.",
     ),
     covered(
         MACHINE,
@@ -101,6 +111,33 @@ TRANSITIONS: tuple[Transition, ...] = (
         "the old settings again, keeps its record of them, and rejects the revision.",
         "It needs a fault inside the process after the teardown; test_config_revisions.py "
         "in watcher/tests covers it with a stubbed start.",
+    ),
+    # --- a record older than Data Hub's newest applied revision -------------------------------
+    excluded(
+        MACHINE,
+        "config.newer_applied->switched_at_start",
+        "A start whose record is older than Data Hub's newest applied revision, which another "
+        "state database of the PC applied, switches to that revision and reports nothing. It "
+        "finds the revision below a newer rejected or superseded one too.",
+        "Needs a second state database or a restored one; TestCatchingUp in "
+        "test_config_revisions.py covers it.",
+    ),
+    excluded(
+        MACHINE,
+        "config.newer_applied->switched_while_running",
+        "A heartbeat reply that announces such a revision makes a running watcher switch to "
+        "it, with the rebuild, the roll-back and the report-only scan of a pending revision. A "
+        "folder that is missing is waited for.",
+        "Needs a second state database or a restored one; TestCatchingUp in "
+        "test_config_revisions.py covers it.",
+    ),
+    excluded(
+        MACHINE,
+        "config.newer_applied->kept_unrecorded_settings",
+        "Settings that Data Hub refused or never got are kept when the applied revision was "
+        "there before them.",
+        "Needs a second state database or a restored one; TestCatchingUp in "
+        "test_config_revisions.py covers it.",
     ),
     # --- changes made on the PC with `config edit` -------------------------------------------
     covered(
@@ -158,6 +195,38 @@ TRANSITIONS: tuple[Transition, ...] = (
         "config.no_settings->watching_after_revision",
         "The first revision, sent with `config edit` on the PC, takes the waiting watcher to "
         "`watching` without a restart.",
+    ),
+    # --- a watcher that could not load its settings ----------------------------------------------
+    excluded(
+        MACHINE,
+        "config.settings_unavailable->waiting",
+        "A watcher that could not load its settings, because a request to Data Hub or a read "
+        "of the record or of config.yaml failed, waits with the reason `settings_unavailable`.",
+        "It needs a failure in the middle of a start; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
+    ),
+    excluded(
+        MACHINE,
+        "config.settings_unavailable->watching_after_retry",
+        "It works the settings out again at each heartbeat, and starts once it has them.",
+        "It needs a failure in the middle of a start; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
+    ),
+    excluded(
+        MACHINE,
+        "config.settings_unavailable->no_settings",
+        "When a later try finds that there are no settings anywhere, the reason changes to "
+        "`no_settings` and the tries end.",
+        "It needs a failure in the middle of a start; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
+    ),
+    excluded(
+        MACHINE,
+        "config.no_settings->settings_unavailable",
+        "When the first revision a waiting watcher adopts can't be stored, it goes on waiting "
+        "with the reason `settings_unavailable`, and tries again at the next heartbeat.",
+        "It needs a state database that fails; TestSettingsAtStart in "
+        "test_config_revisions.py covers it.",
     ),
     # --- switching environments ----------------------------------------------------------------
     excluded(

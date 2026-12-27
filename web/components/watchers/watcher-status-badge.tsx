@@ -45,8 +45,8 @@ export function WatcherStatusBadge({
   status: WatcherBadgeStatus;
   /**
    * Why a `waiting` watcher is waiting, or why a `stopped` watcher stopped
-   * for a restart. It picks the badge of a watcher waiting for settings, and
-   * the tooltip.
+   * for a restart. It picks the badge of a watcher that waits because it has
+   * no settings or couldn't load them, and the tooltip.
    */
   reason?: string | null;
   /**

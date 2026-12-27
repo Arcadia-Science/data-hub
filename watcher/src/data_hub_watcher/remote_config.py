@@ -10,12 +10,14 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Callable
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
 from data_hub_watcher.models import (
+    ConfigRevisionResponse,
     InstrumentConfig,
     RunDetectionConfig,
     RunDetectionSettings,
@@ -25,6 +27,7 @@ from data_hub_watcher.models import (
     watch_directory_problem,
 )
 from data_hub_watcher.monitor import _compile_pattern_matcher
+from data_hub_watcher.state import AppliedConfig
 
 
 class RevisionRejected(Exception):
@@ -113,6 +116,11 @@ def runs_same_settings(inst: InstrumentConfig, raw_settings: dict[str, Any]) -> 
     return _comparable(settings_from_config(other)) == _comparable(settings_from_config(inst))
 
 
+def same_folder_text(a: Any, b: Any) -> bool:
+    """Whether two folders are spelled alike, without looking at what they resolve to."""
+    return isinstance(a, str) and isinstance(b, str) and _normalized_dir(a) == _normalized_dir(b)
+
+
 def same_settings(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Whether two settings dicts are the same change, treating folder spellings alike."""
 
@@ -121,6 +129,28 @@ def same_settings(a: dict[str, Any], b: dict[str, Any]) -> bool:
         return {**settings, "watch_directory": _normalized_dir(folder) if folder else folder}
 
     return comparable(a) == comparable(b)
+
+
+def applied_replaces_record(
+    applied: ConfigRevisionResponse, record: AppliedConfig, seen: int
+) -> bool:
+    """Whether the watcher switches from *record* to *applied*, a revision with other settings.
+
+    It runs the newer of the two. A record with a revision gives way to a higher one. Unsent
+    settings give way to a revision saved after they were first stored (`unsent_since`).
+    Settings that Data Hub refused give way to a revision above *seen*, the highest number
+    this PC has seen, because it was saved after them.
+    """
+    if record.revision is not None:
+        return applied.revision > record.revision
+    if record.unrecorded_reason is not None:
+        return applied.revision > seen
+    created_at = applied.created_at
+    if record.unsent_since is None or created_at is None:
+        return False
+    if created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    return created_at > record.unsent_since
 
 
 def config_with_revision(

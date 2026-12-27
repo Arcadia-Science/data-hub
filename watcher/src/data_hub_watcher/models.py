@@ -355,6 +355,11 @@ WATCH_DIRECTORY_MAX_LENGTH = 1024
 _ABSOLUTE_PATH_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/)")
 
 
+def is_absolute_watch_path(path: str) -> bool:
+    """Whether Data Hub accepts *path* as a watch folder: a drive, UNC or `/` path."""
+    return _ABSOLUTE_PATH_RE.match(path) is not None
+
+
 class RunDetectionSettings(BaseModel):
     model_config = _API_MODEL_CONFIG
 
@@ -388,7 +393,7 @@ class WatcherConfigSettings(BaseModel):
     @field_validator("watch_directory")
     @classmethod
     def _absolute_path(cls, v: str) -> str:
-        if not _ABSOLUTE_PATH_RE.match(v):
+        if not is_absolute_watch_path(v):
             raise ValueError(f"watch_directory must be an absolute path: {v!r}")
         return v
 

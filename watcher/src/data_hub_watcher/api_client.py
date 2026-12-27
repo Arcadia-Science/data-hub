@@ -55,6 +55,7 @@ class ApiError(Exception):
         detail: ApiErrorDetail | None = None,
         *,
         read_timed_out: bool = False,
+        reply_cut_off: bool = False,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -63,10 +64,13 @@ class ApiError(Exception):
         # True when the request was sent and no answer came back in time. The server may
         # have acted on it, so replaying a request that isn't safe to repeat can do it twice.
         self.read_timed_out = read_timed_out
+        # True when the server had started to answer and the rest of the reply was lost or
+        # garbled, so the server has most likely acted on the request.
+        self.reply_cut_off = reply_cut_off
 
     @property
     def is_transient(self) -> bool:
-        """True when no response came back (status 0) or the server returned a 5xx.
+        """True when no usable response came back (status 0) or the server returned a 5xx.
 
         A 4xx needs someone to fix the cause, and replaying it would fail the same way.
         """
@@ -297,6 +301,14 @@ class DataHubClient:
         except requests.Timeout as exc:
             # Only a read timeout is left: the request was sent.
             raise ApiError(f"Request timed out: {exc}", read_timed_out=True) from exc
+        except (
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError,
+        ) as exc:
+            # `requests` reads the body before it returns, so this is a reply that broke off.
+            raise ApiError(f"The reply was cut off: {exc}", reply_cut_off=True) from exc
+        except requests.RequestException as exc:
+            raise ApiError(f"Request failed: {type(exc).__name__}: {exc}") from exc
 
         if not resp.ok:
             self._handle_error(resp)
@@ -349,6 +361,16 @@ class DataHubClient:
         """
         resp = self._request("GET", f"/watchers/{watcher_id}")
         return WatcherResponse.model_validate(resp.json())
+
+    def get_watcher_status(self, watcher_id: str) -> str | None:
+        """The watcher's status as the watcher list shows it (`GET /watchers/{id}`).
+
+        `watching`, `waiting`, `stopped`, `stale` or `registered`, or `None` when the reply
+        has none.
+        """
+        body = self._request("GET", f"/watchers/{watcher_id}").json()
+        status = body.get("status") if isinstance(body, dict) else None
+        return status if isinstance(status, str) else None
 
     def push_config(
         self,
@@ -481,10 +503,21 @@ class DataHubClient:
         *,
         timeout: tuple[float, float] | None = None,
     ) -> EventsResponse:
-        """Send events. *timeout* replaces the client's, for a last batch sent in a hurry."""
-        resp = self._request(
-            "POST", f"/watchers/{watcher_id}/events", json={"events": events}, timeout=timeout
-        )
+        """Send events. *timeout* replaces the client's, for a last batch sent in a hurry.
+
+        A reply that was cut off raises the `requests` error, not an `ApiError`. The events
+        route answers once it has stored the batch and can't recognise a repeat, so
+        `EventReporter` must not send the batch again, as it does after an `ApiError` with no
+        response.
+        """
+        try:
+            resp = self._request(
+                "POST", f"/watchers/{watcher_id}/events", json={"events": events}, timeout=timeout
+            )
+        except ApiError as exc:
+            if exc.reply_cut_off and exc.__cause__ is not None:
+                raise exc.__cause__ from None
+            raise
         return EventsResponse.model_validate(resp.json())
 
     def get_update_info(self, watcher_id: str) -> WatcherUpdateInfoResponse:

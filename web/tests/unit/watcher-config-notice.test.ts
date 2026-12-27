@@ -54,17 +54,26 @@ describe("runsRefusedSettings", () => {
   };
 
   it("is true for a 1.5.0 watcher with no applied revision and YAML that can't be read", () => {
-    expect(runsRefusedSettings(refused)).toBe(true);
+    expect(runsRefusedSettings(refused, null)).toBe(true);
+    // One that waits for its folder has the refused settings too.
+    expect(runsRefusedSettings(refused, "watch_directory not found")).toBe(
+      true
+    );
+  });
+
+  it("is false for a watcher that has no settings or couldn't load them", () => {
+    expect(runsRefusedSettings(refused, "no_settings")).toBe(false);
+    expect(runsRefusedSettings(refused, "settings_unavailable")).toBe(false);
   });
 
   it("is false before 1.5.0, with running settings, or with no problem", () => {
-    expect(runsRefusedSettings({ ...refused, settingsOnServer: false })).toBe(
-      false
-    );
-    expect(runsRefusedSettings({ ...refused, running })).toBe(false);
-    expect(runsRefusedSettings({ ...refused, reportedProblem: null })).toBe(
-      false
-    );
+    expect(
+      runsRefusedSettings({ ...refused, settingsOnServer: false }, null)
+    ).toBe(false);
+    expect(runsRefusedSettings({ ...refused, running }, null)).toBe(false);
+    expect(
+      runsRefusedSettings({ ...refused, reportedProblem: null }, null)
+    ).toBe(false);
   });
 });
 

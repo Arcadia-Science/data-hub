@@ -79,12 +79,18 @@ class AppliedConfig:
     aren't on Data Hub yet: during the move from `config.yaml`, or after Data Hub
     refused them. *unrecorded_reason* is Data Hub's reason for a refusal, so the
     watcher doesn't send the same settings again at every start.
+
+    *unsent_since* is when settings that couldn't be sent were first stored, on this PC's
+    clock. `init` can store the same unsent settings in two state databases, and only the
+    one the watcher opens is updated later, so a revision newer than this means the copy is
+    out of date and must not be sent.
     """
 
     watcher_id: str
     revision: int | None
     settings: dict[str, Any]
     unrecorded_reason: str | None = None
+    unsent_since: datetime | None = None
 
     def to_json(self) -> str:
         return json.dumps(
@@ -93,6 +99,7 @@ class AppliedConfig:
                 "revision": self.revision,
                 "settings": self.settings,
                 "unrecorded_reason": self.unrecorded_reason,
+                "unsent_since": self.unsent_since.isoformat() if self.unsent_since else None,
             }
         )
 
@@ -116,7 +123,18 @@ class AppliedConfig:
             or not (reason is None or isinstance(reason, str))
         ):
             return None
-        return cls(watcher_id, revision, settings, reason)
+        return cls(watcher_id, revision, settings, reason, _parse_time(data.get("unsent_since")))
+
+
+def _parse_time(raw: object) -> datetime | None:
+    """*raw* as a time with a zone, or `None`. An unreadable time doesn't spoil the record."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 class _PerThreadHandle:

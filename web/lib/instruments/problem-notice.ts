@@ -97,9 +97,10 @@ const SEE_DETAILS: ProblemNoticeAction = "see_details";
 // Who gets which actions, by reason. Admins can fix a missing folder or set up
 // a watcher, and everyone can look at the watcher page. A watcher with no
 // settings gets no Change folder: the Settings tab needs settings to start
-// from, so only the command on the instrument PC sets them. An instrument with
-// no active watcher has nothing current to look at, so members get no link
-// there.
+// from, so only the command on the instrument PC sets them. One that couldn't
+// load its settings gets none either, because changing the folder isn't the
+// fix. An instrument with no active watcher has nothing current to look at, so
+// members get no link there.
 const ACTIONS: Record<
   ConnectionReason,
   { admin: ProblemNoticeAction[]; member: ProblemNoticeAction[] }
@@ -109,6 +110,7 @@ const ACTIONS: Record<
     member: [SEE_DETAILS],
   },
   no_settings: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
+  settings_unavailable: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
   unresponsive: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
   never_checked_in: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
   stopped: { admin: [SEE_DETAILS], member: [SEE_DETAILS] },
@@ -133,6 +135,16 @@ function noSettingsBody(hostname: string | null): ProblemNoticeBodyPart[] {
     " has no settings yet, so it isn't picking up new files. Run ",
     { code: "data-hub-watcher config edit" },
     " on the instrument PC to set them.",
+  ];
+}
+
+function settingsUnavailableBody(
+  hostname: string | null
+): ProblemNoticeBodyPart[] {
+  return [
+    "The watcher",
+    ...(hostname ? [" on ", { code: hostname }] : []),
+    " couldn't load its settings, so it isn't picking up new files. It tries again at each check-in. If this lasts, see the watcher's log on the instrument PC.",
   ];
 }
 
@@ -183,15 +195,16 @@ function deregisteredBody(
  * The notice for an instrument that can't receive new files, or null when it
  * shouldn't show one. The connection's reason picks it:
  *
- * | Reason           | Title                                        | Admin actions              | Members     |
- * | ---------------- | -------------------------------------------- | -------------------------- | ----------- |
- * | folder_missing   | New files aren't being picked up             | Change folder, See details | See details |
- * | no_settings      | The watcher has no settings                  | See details                | See details |
- * | unresponsive     | The watcher isn't checking in                | See details                | See details |
- * | never_checked_in | The watcher never checked in                 | See details                | See details |
- * | stopped          | Uploads from this instrument are paused      | See details                | See details |
- * | no_watcher       | This instrument isn't connected to a watcher | Connect a watcher          | none        |
- * | deregistered     | This instrument isn't connected to a watcher | Connect a watcher          | none        |
+ * | Reason               | Title                                        | Admin actions              | Members     |
+ * | -------------------- | -------------------------------------------- | -------------------------- | ----------- |
+ * | folder_missing       | New files aren't being picked up             | Change folder, See details | See details |
+ * | no_settings          | The watcher has no settings                  | See details                | See details |
+ * | settings_unavailable | The watcher can't load its settings          | See details                | See details |
+ * | unresponsive         | The watcher isn't checking in                | See details                | See details |
+ * | never_checked_in     | The watcher never checked in                 | See details                | See details |
+ * | stopped              | Uploads from this instrument are paused      | See details                | See details |
+ * | no_watcher           | This instrument isn't connected to a watcher | Connect a watcher          | none        |
+ * | deregistered         | This instrument isn't connected to a watcher | Connect a watcher          | none        |
  *
  * It needs the instrument's own status because Pending and Retired win over
  * the connection: a retired instrument has no watcher and isn't in trouble.
@@ -221,6 +234,12 @@ export function instrumentProblemNotice(
       return {
         title: "The watcher has no settings",
         body: noSettingsBody(watcher?.hostname ?? null),
+        actions,
+      };
+    case "settings_unavailable":
+      return {
+        title: "The watcher can't load its settings",
+        body: settingsUnavailableBody(watcher?.hostname ?? null),
         actions,
       };
     case "unresponsive":

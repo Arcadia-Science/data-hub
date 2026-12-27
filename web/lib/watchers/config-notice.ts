@@ -4,7 +4,11 @@
 
 import { type Actor, actorDisplayName } from "@/lib/api/actor";
 import type { WatcherConfigState } from "@/lib/api/watcher-config/revisions";
-import type { EffectiveStatus } from "@/lib/api/watcher-status";
+import {
+  type EffectiveStatus,
+  isNoSettingsReason,
+  isSettingsUnavailableReason,
+} from "@/lib/api/watcher-status";
 import {
   deriveConfigState,
   type InstrumentWatcherConfigState,
@@ -35,18 +39,22 @@ export function configNoticeKind(
  * Whether the watcher runs settings that Data Hub refused. Such a watcher
  * (1.5.0 and later) reports no applied revision, and the `config.yaml` it
  * pushed before it moved its settings out of the file can't be read, so Data
- * Hub can't show what it runs.
+ * Hub can't show what it runs. A watcher that waits because it has no settings,
+ * or couldn't load them, reports no revision either, but it runs nothing.
  */
 export function runsRefusedSettings(
   state: Pick<
     WatcherConfigState,
     "reportedProblem" | "running" | "settingsOnServer"
-  >
+  >,
+  statusReason: string | null
 ): boolean {
   return (
     state.settingsOnServer &&
     state.running === null &&
-    state.reportedProblem !== null
+    state.reportedProblem !== null &&
+    !isNoSettingsReason(statusReason) &&
+    !isSettingsUnavailableReason(statusReason)
   );
 }
 
