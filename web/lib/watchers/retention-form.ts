@@ -73,7 +73,10 @@ export function parseRetentionDays(raw: string): number | null {
     : null;
 }
 
-/** Whether saving the form would change nothing. The days don't matter in Off. */
+/**
+ * Whether the form holds the setting the page loaded. The days don't matter in
+ * Off.
+ */
 export function isSameRetention(
   form: RetentionForm,
   saved: SavedRetention
@@ -85,16 +88,21 @@ export function isSameRetention(
 }
 
 /**
- * What pressing the dialog's main button does: close it because nothing
- * changed, point at the days, ask for the second step that Delete needs, or
+ * What pressing the dialog's main button does: close it because Delete didn't
+ * change, point at the days, ask for the second step that Delete needs, or
  * save.
+ *
+ * `saved` is what the page loaded, and someone else can have changed the setting
+ * since. So Off and Dry run are saved even when they look unchanged: Delete may
+ * be on by now. An unchanged Delete isn't, because that could turn it back on
+ * without the second step.
  */
 export function submitStep(
   form: RetentionForm,
   saved: SavedRetention,
   isConfirming: boolean
 ): "close" | "confirm" | "fix_days" | "save" {
-  if (isSameRetention(form, saved)) {
+  if (form.mode === "delete" && isSameRetention(form, saved)) {
     return "close";
   }
   if (form.mode !== "off" && parseRetentionDays(form.days) === null) {

@@ -41,7 +41,7 @@ Your client stores the access token it receives and renews it without asking aga
 MCP uses two scopes of its own, instead of the REST API’s token scopes such as `runs:read`:
 
 - **`read`**: needed to connect at all, and covers every read-only tool, resource, and prompt
-- **`write`**: also needed by tools that change something, including claiming runs, commenting, managing lab notebooks, requesting uploads, reprocessing, and deleting and restoring runs and files
+- **`write`**: also needed by tools that change something, including claiming runs, commenting, managing lab notebooks, requesting uploads, reprocessing, deleting and restoring runs and files, and, for admins, having a watcher delete uploaded files from its instrument PC
 
 Most clients ask for both, because the server offers both. A client granted only `read` still connects and still reads. The first tool that changes something fails with a message naming the missing scope.
 

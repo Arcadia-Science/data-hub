@@ -205,7 +205,7 @@ One of these can appear beside the times the run started, was reported, and was 
 | **Kept on the PC: N files** | The run is due, and the watcher kept every file in it. Each file shows the reason under its status. |
 | **Kept on the PC: watch folder changed** | The files were uploaded from an earlier watch folder, so the watcher leaves them alone. |
 
-**Deleted from the PC** and **Not found on the PC** can end with **, except N files**. That many are still there, because the watcher kept them or they aren’t uploaded. The line is about the files that the files table shows, so files that were deleted in Data Hub don’t count.
+**Deleted from the PC** and **Not found on the PC** can end with **, except N files**. That many are still there, because the watcher kept them or they aren’t uploaded. The line is about the files that the files table shows, so files that were deleted in Data Hub don’t count. Neither do files whose upload failed because they weren’t on the PC. Those never reached Data Hub, and read **Upload failed** in the table.
 
 These two stay on the run page whatever the instrument’s mode is. The others appear only while the instrument is set to **Delete**. A date has its year when that isn’t the current year.
 

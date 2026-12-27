@@ -103,8 +103,18 @@ describe("the dialog's main button", () => {
     expect(submitStep({ days: "0", mode: "off" }, saved, false)).toBe("save");
   });
 
-  it("closes the dialog when nothing changed", () => {
+  it("saves Off and a dry run that look unchanged, because the page can be out of date", () => {
     expect(submitStep({ days: "30", mode: "dry_run" }, saved, false)).toBe(
+      "save"
+    );
+    expect(submitStep({ days: "30", mode: "off" }, NEVER_ON, false)).toBe(
+      "save"
+    );
+  });
+
+  it("closes the dialog when Delete didn't change", () => {
+    const deleting = { days: 30, mode: "delete" } as const;
+    expect(submitStep({ days: "30", mode: "delete" }, deleting, false)).toBe(
       "close"
     );
   });

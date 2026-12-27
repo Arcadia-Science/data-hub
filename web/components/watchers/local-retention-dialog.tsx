@@ -431,6 +431,8 @@ function RetentionDialogForm({
     const step = submitStep(form, saved, isConfirming);
     if (step === "close") {
       onClose();
+      // The page may be out of date, and nothing was sent that would tell.
+      router.refresh();
     } else if (step === "fix_days") {
       daysInput.current?.focus();
     } else if (step === "confirm") {

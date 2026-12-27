@@ -21,5 +21,5 @@ export const RUN_LOCAL_COPY = {
     "Files the watcher looked for on the PC and didn't find. It didn't delete these.",
   filesKept: "Files that were due and were left on the PC.",
   filesNotUploaded:
-    "Files that stay on the PC because they aren't uploaded. The watcher never deletes these.",
+    "Files that stay on the PC because they aren't uploaded. The watcher never deletes these. Files whose upload failed because they weren't on the PC (`folder_missing`, `file_missing`) don't count.",
 } as const;

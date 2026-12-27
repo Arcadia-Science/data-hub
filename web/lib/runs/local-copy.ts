@@ -44,7 +44,10 @@ export interface LocalCopyCounts {
   filesKept: number;
   /** The watcher looked for them and there was no file. Gone, like deleted. */
   filesNotFound: number;
-  /** On the PC because they aren't uploaded. These are never deleted. */
+  /**
+   * On the PC because they aren't uploaded. These are never deleted. Leaves out
+   * a file whose upload failed because it wasn't on the PC.
+   */
   filesNotUploaded: number;
 }
 

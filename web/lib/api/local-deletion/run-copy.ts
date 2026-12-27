@@ -2,7 +2,17 @@
 // instrument PC. The due date and the folder come from the same code the
 // watcher's list uses, so a page can't promise a date the list doesn't keep.
 
-import { and, eq, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNull,
+  ne,
+  notInArray,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import {
   dueDate,
   foundByWatcherSql,
@@ -20,6 +30,14 @@ import {
   PRE_UPLOAD_FILE_STATUSES,
 } from "@/lib/runs/file-buckets";
 import { deriveLocalCopy, type LocalCopy } from "@/lib/runs/local-copy";
+import type { UploadFailureReason } from "@/lib/runs/upload-failure";
+
+// An upload fails for one of these reasons when the watcher finds nothing at the
+// file's path, so the file isn't one that stays on the PC.
+const MISSING_ON_PC_REASONS = [
+  "folder_missing",
+  "file_missing",
+] as const satisfies readonly UploadFailureReason[];
 
 // Counts files that aren't deleted in Data Hub, the ones the run page shows.
 function countWhere(condition: SQL | undefined): SQL<number> {
@@ -65,7 +83,11 @@ export async function getRunLocalCopy(
       filesNotUploaded: countWhere(
         and(
           inArray(files.status, [...PRE_UPLOAD_FILE_STATUSES]),
-          isNull(files.localState)
+          isNull(files.localState),
+          or(
+            isNull(files.uploadFailureReason),
+            notInArray(files.uploadFailureReason, [...MISSING_ON_PC_REASONS])
+          )
         )
       ),
       lastActivityAt: runLastActivitySql,

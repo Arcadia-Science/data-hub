@@ -101,7 +101,7 @@ export const SCOPE_METADATA: Record<Scope, ScopeMeta> = {
   "watchers:admin": {
     label: "Administer watchers",
     description:
-      "Delete watchers and change their config, including which folder on the instrument PC they upload from. Changing config needs this scope listed explicitly; legacy * and watchers:write tokens can't.",
+      "Delete watchers and change their config, including which folder on the instrument PC they upload from. Set whether a watcher deletes uploaded files from its PC. Changing either needs this scope listed explicitly; legacy * and watchers:write tokens can't.",
     destructive: true,
   },
   "archive-jobs:read": {

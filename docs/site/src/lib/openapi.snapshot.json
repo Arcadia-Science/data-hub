@@ -933,7 +933,7 @@
           },
           "files_not_uploaded": {
             "type": "integer",
-            "description": "Files that stay on the PC because they aren't uploaded. The watcher never deletes these."
+            "description": "Files that stay on the PC because they aren't uploaded. The watcher never deletes these. Files whose upload failed because they weren't on the PC (`folder_missing`, `file_missing`) don't count."
           }
         },
         "required": [

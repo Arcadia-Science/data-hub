@@ -1,6 +1,7 @@
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { ConsentForm } from "@/components/auth/consent-form";
 import { Dialog } from "@/components/ui/dialog";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LocalRetentionCard } from "@/components/watchers/local-retention-card";
@@ -14,13 +15,15 @@ import type {
   RetentionOverview,
   RetentionTotals,
 } from "@/lib/api/local-deletion/overview";
+import { SCOPE_METADATA } from "@/lib/api/scope-catalog";
 import type { RetentionForm } from "@/lib/watchers/retention-form";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({}) }));
 
-// The "Delete from the instrument PC" card in each state it can be in, and the
-// parts of its dialog. A dialog's content renders only in a browser, so its
-// parts are rendered here on their own.
+// The "Delete from the instrument PC" card in each state it can be in, the parts
+// of its dialog, and the screens that let a client or a token change the
+// setting. A dialog's content renders only in a browser, so its parts are
+// rendered here on their own.
 
 function htmlOf(element: ReactElement): string {
   return renderToStaticMarkup(createElement(TooltipProvider, null, element));
@@ -336,5 +339,30 @@ describe("the dialog's preview and warning", () => {
     );
     expect(text).toContain(DUE);
     expect(warning(1, { status: "loading" })).toContain("PC 1 day after");
+  });
+});
+
+describe("the screens that give out the right to turn it on", () => {
+  it("say so when someone connects an AI client", () => {
+    const consent = (scopes: string[]) =>
+      textOf(
+        createElement(ConsentForm, {
+          clientId: "client-1",
+          clientName: "An assistant",
+          oauthQuery: "",
+          redirectHosts: [],
+          scopes,
+        })
+      );
+    expect(consent(["read", "write"])).toContain(
+      "if you're an admin, have uploaded files deleted from instrument PCs"
+    );
+    expect(consent(["read"])).not.toContain("instrument PCs");
+  });
+
+  it("say so when an admin creates an API token", () => {
+    expect(SCOPE_METADATA["watchers:admin"].description).toContain(
+      "deletes uploaded files from its PC"
+    );
   });
 });

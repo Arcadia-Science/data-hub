@@ -2,7 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getRunLocalCopy } from "@/lib/api/local-deletion/run-copy";
 import { fileDetail, instrumentDetail, runDetail } from "@/lib/api/openapi";
-import { instruments, watchers } from "@/lib/db/schema";
+import { type files, instruments, watchers } from "@/lib/db/schema";
 import {
   api,
   closeTestDb,
@@ -173,6 +173,32 @@ describe("a run's PC copy", () => {
     expect(await getRunLocalCopy(run)).toMatchObject({
       filesNotUploaded: 0,
       state: "deleted",
+    });
+  });
+
+  it("doesn't count a file as left on the PC when its upload failed because it was gone", async () => {
+    const run = await seedRun(await seedDeletingInstrument());
+    await seedFile(run, "a.nd2", goneAt(3));
+    const failed = (
+      uploadFailureReason: typeof files.$inferInsert.uploadFailureReason
+    ) => ({
+      status: "upload_failed" as const,
+      uploadFailedAt: daysAgo(5),
+      uploadFailureReason,
+    });
+    await seedWaitingFile(run, "b.nd2", failed("folder_missing"));
+    await seedWaitingFile(run, "c.nd2", failed("file_missing"));
+    expect(await getRunLocalCopy(run)).toMatchObject({
+      filesNotUploaded: 0,
+      state: "deleted",
+    });
+
+    // The watcher found these, and couldn't send them.
+    await seedWaitingFile(run, "d.nd2", failed("upload_error"));
+    await seedWaitingFile(run, "e.nd2", failed("unsafe_path"));
+    expect(await getRunLocalCopy(run)).toMatchObject({
+      filesNotUploaded: 2,
+      state: "partly_deleted",
     });
   });
 
