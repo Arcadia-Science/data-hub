@@ -84,23 +84,27 @@ export async function getRunLocalCopy(
     .from(files)
     .where(and(eq(files.instrumentRunId, run.id), foundByWatcherSql));
 
-  const { lastActivityAt, otherFolder, runningFolder, ...rest } = counts;
-  const isDeleteMode = instrument?.mode === "delete";
+  const {
+    lastActivityAt,
+    otherFolder,
+    runningFolder,
+    untouched: allUntouched,
+    ...rest
+  } = counts;
   return deriveLocalCopy({
     ...rest,
     dueAt:
       instrument?.days && lastActivityAt
         ? dueDate(instrument.days, lastActivityAt)
         : null,
-    isDeleteMode,
     now,
     untouched: {
       otherFolder,
       runningFolder,
-      unknownFolder: rest.untouched - otherFolder - runningFolder,
+      unknownFolder: allUntouched - otherFolder - runningFolder,
     },
     watcherDeletes:
-      isDeleteMode &&
+      instrument?.mode === "delete" &&
       isAtLeast(instrument.watcherVersion, WATCHER_FEATURES.localDeletion) &&
       instrument.dryRunReason === null,
   });
