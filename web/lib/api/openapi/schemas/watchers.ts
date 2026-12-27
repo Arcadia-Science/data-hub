@@ -110,6 +110,13 @@ export const heartbeatBody = z.object({
   timestamp: z.string().optional(),
   watcher_version: z.string().optional(),
   upload_mode: uploadModeSchema.optional(),
+  // Accepts anything, because a bad value must never fail a heartbeat. The
+  // route reads it with `watchDirectoryFrom`.
+  watch_directory: z.unknown().optional().openapi({
+    type: "string",
+    description:
+      "The watch folder the watcher is running, as configured on the instrument PC. A value that is missing or can't be a folder leaves the one Data Hub has.",
+  }),
   files_uploaded_since_last_heartbeat: z
     .number()
     .int()

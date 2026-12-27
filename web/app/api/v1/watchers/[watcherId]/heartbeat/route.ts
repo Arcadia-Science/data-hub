@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { authorizeToken } from "@/lib/api/auth";
 import { apiError, UPGRADE_REQUIRED, VALIDATION_ERROR } from "@/lib/api/errors";
+import { watchDirectoryFrom } from "@/lib/api/local-deletion/local-folder";
 import { heartbeatBody, readJsonBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import { isValidUUID } from "@/lib/api/validators";
@@ -115,6 +116,8 @@ export const POST = withApiRoute(
     const statusReason =
       status === "waiting" || stoppedForRestart ? reportedReason : null;
 
+    const runningWatchDirectory = watchDirectoryFrom(body.watch_directory);
+
     // Two parallel writes: (1) append to the heartbeat history log, and
     // (2) update the watcher's denormalized last_heartbeat_at + status so
     // staleness checks don't need to scan the heartbeats table.
@@ -147,6 +150,8 @@ export const POST = withApiRoute(
           // fall back to the existing value rather than nulling it out so the
           // dashboard keeps the last-known version visible.
           ...(reportedVersion ? { watcherVersion: reportedVersion } : {}),
+          // A heartbeat without a folder leaves the last one it named.
+          ...(runningWatchDirectory ? { runningWatchDirectory } : {}),
         })
         .where(eq(watchers.id, watcherId)),
     ]);

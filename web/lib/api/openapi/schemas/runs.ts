@@ -363,6 +363,13 @@ export const requestUploadUrlBody = z.object({
   content_type: z.string().optional(),
   size_bytes: z.number().optional(),
   file_created_at: isoDateTime.optional(),
+  // Accepts anything, because a bad value must never fail an upload. The route
+  // reads it with `localFolderFrom`.
+  watch_directory: z.unknown().optional().openapi({
+    type: "string",
+    description:
+      "The watch folder the watcher reads the file from, as configured on the instrument PC. Data Hub stores it on the file, and each request replaces it until the file is uploaded. A value that is missing, empty or not an absolute path counts as unknown and never fails the request.",
+  }),
 });
 export const commentBody = z.object({ body: z.string().min(1).max(10_000) });
 

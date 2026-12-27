@@ -5,6 +5,7 @@ import {
   type IncomingRunFile,
   isSameAsDismissed,
   recordDetectedFiles,
+  reusedPathFilename,
   type StoredRunFile,
   taggedFilename,
 } from "@/lib/api/run-file-identity";
@@ -451,5 +452,150 @@ describe("recordDetectedFiles for a watcher older than 1.1.0", () => {
     ]);
     await recordDetectedFiles(executor, "run", [reportedFile], false);
     expect(calls).toEqual({ selects: 2, inserted: 1 });
+  });
+});
+
+describe("reusedPathFilename", () => {
+  const path = "alice/day-1/capture-a/sample.tif";
+
+  it("depends on the folder, the creation time and the size", () => {
+    const name = reusedPathFilename(incoming(path));
+    expect(name).toMatch(/^sample~[0-9a-f]{8}\.tif$/);
+    expect(reusedPathFilename(incoming(path))).toBe(name);
+    const others = [
+      reusedPathFilename(incoming("bob/sample.tif")),
+      reusedPathFilename(incoming(path, { sizeBytes: 101 })),
+      reusedPathFilename(incoming(path, { sizeBytes: null })),
+      reusedPathFilename(
+        incoming(path, { fileCreatedAt: new Date("2026-09-22T09:00:00.000Z") })
+      ),
+      reusedPathFilename(incoming(path, { fileCreatedAt: null })),
+      taggedFilename("sample.tif", path),
+    ];
+    expect(new Set([name, ...others]).size).toBe(others.length + 1);
+  });
+
+  it("keeps a run.json recognizable, with the short and the long tag", () => {
+    const sidecar = incoming("capture/run.json");
+    expect(reusedPathFilename(sidecar)).toMatch(/^run~[0-9a-f]{8}\.json$/);
+    expect(reusedPathFilename(sidecar, 16)).toMatch(/^run~[0-9a-f]{16}\.json$/);
+  });
+});
+
+describe("decideStoredNames with files that are gone from the instrument PC", () => {
+  const path = "alice/day-1/capture-a/sample.tif";
+
+  // An active row whose file is gone from the PC. It is in S3 under its name.
+  function gone(
+    id: number,
+    overrides: Partial<StoredRunFile> = {}
+  ): StoredRunFile {
+    return stored(id, path, "sample.tif", {
+      sizeBytes: 100,
+      fileCreatedAt: new Date("2026-09-21T17:00:00.000Z"),
+      localState: "deleted",
+      ...overrides,
+    });
+  }
+
+  it.each(["deleted", "not_found"] as const)(
+    "maps the same file back to a %s row",
+    (localState) => {
+      expect(
+        decideStoredNames([incoming(path)], [gone(5, { localState })])
+      ).toEqual([{ action: "returned", fileId: 5, filename: "sample.tif" }]);
+    }
+  );
+
+  it("gives a different file a name tagged for that file", () => {
+    const file = incoming(path, { sizeBytes: 250 });
+    expect(decideStoredNames([file], [gone(5)])).toEqual([
+      { action: "insert", filename: reusedPathFilename(file) },
+    ]);
+  });
+
+  it("keeps a row whose file was kept, or never checked, on its path", () => {
+    for (const localState of ["kept", null, undefined] as const) {
+      expect(
+        decideStoredNames(
+          [incoming(path, { sizeBytes: 250 })],
+          [gone(5, { localState })]
+        )
+      ).toEqual([{ action: "existing", fileId: 5, filename: "sample.tif" }]);
+    }
+  });
+
+  it("uses the row on the PC at the path before a gone one", () => {
+    expect(
+      decideStoredNames(
+        [incoming(path)],
+        [gone(5), stored(9, path, "sample~0a1b2c3d.tif")]
+      )
+    ).toEqual([
+      { action: "existing", fileId: 9, filename: "sample~0a1b2c3d.tif" },
+    ]);
+  });
+
+  it("checks several gone rows newest first", () => {
+    // Neither row has a size, so a report with only a size matches both.
+    const rows = [
+      gone(5, { sizeBytes: null, fileCreatedAt: null }),
+      gone(8, {
+        filename: "sample~0a1b2c3d.tif",
+        sizeBytes: null,
+        fileCreatedAt: null,
+      }),
+      gone(7, { filename: "sample~1a1b2c3d.tif", sizeBytes: 3 }),
+    ];
+    for (const order of [rows, [...rows].reverse()]) {
+      expect(decideStoredNames([incoming(path)], order)).toEqual([
+        { action: "returned", fileId: 8, filename: "sample~0a1b2c3d.tif" },
+      ]);
+    }
+  });
+
+  it("widens the tag when a gone row already has the short one", () => {
+    const file = incoming(path, { sizeBytes: 250 });
+    expect(
+      decideStoredNames(
+        [file],
+        [gone(5), gone(6, { filename: reusedPathFilename(file), sizeBytes: 3 })]
+      )
+    ).toEqual([{ action: "insert", filename: reusedPathFilename(file, 16) }]);
+  });
+
+  it("keeps the name from a file in another folder", () => {
+    const other = "alice/day-2/capture-b/sample.tif";
+    expect(decideStoredNames([incoming(other)], [gone(5)])).toEqual([
+      { action: "insert", filename: taggedFilename("sample.tif", other) },
+    ]);
+  });
+
+  it("gives a returned row its path for the rest of the batch", () => {
+    expect(
+      decideStoredNames(
+        [incoming(path), incoming(path, { sizeBytes: 250 })],
+        [gone(5)]
+      )
+    ).toEqual([
+      { action: "returned", fileId: 5, filename: "sample.tif" },
+      { action: "existing", fileId: 5, filename: "sample.tif" },
+    ]);
+  });
+
+  it("skips the file of a row that is dismissed and gone, and names the row", () => {
+    const row = dismissed(path, {
+      id: 4,
+      localState: "deleted",
+      s3Key: "inst/RUN001/sample.tif",
+    });
+    expect(decideStoredNames([incoming(path)], [], [row])).toEqual([
+      { action: "dismissed", returnedFileId: 4 },
+    ]);
+    // Its name stays taken, and a different file gets a tag of its own.
+    const file = incoming(path, { sizeBytes: 250 });
+    expect(decideStoredNames([file], [], [row])).toEqual([
+      { action: "insert", filename: reusedPathFilename(file) },
+    ]);
   });
 });

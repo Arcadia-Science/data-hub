@@ -1,7 +1,8 @@
 // Decides the stored name for a file a watcher reports into a run.
-// A run holds one active row per filename and one per path. Watchers at 1.1.0
-// or newer store a later copy from another folder as `<stem>~<hash>.<ext>`.
-// Older watchers still upload by the bare name, so callers keep the old insert.
+// A run holds one active row per filename, and one per path among the rows
+// whose file is on the instrument PC. Watchers at 1.1.0 or newer store a later
+// copy from another folder as `<stem>~<hash>.<ext>`. Older watchers still upload
+// by the bare name, so callers keep the old insert.
 //
 // A dismissed row (`deleted_at` set) holds no path. A file reported at a
 // dismissed row's path is stored as a new row when its size or creation time
@@ -9,15 +10,32 @@
 // forgot the file reports the same one again. A dismissed row holds its name
 // only once it has an S3 key: a dismiss can lose a race with an upload, and
 // the key is built from the name and is unique, so a new file takes another name.
+//
+// A row whose file is gone from the instrument PC (`local_state` is `deleted` or
+// `not_found`) is still an active file in Data Hub, so it always holds its name.
+// It holds its path only against the same file, by the rule a dismissed row
+// follows: the same size and creation time. The same file maps back to the row,
+// which is on the PC again (`local_state` null). A different one gets a new row,
+// under a name tagged for that file alone, because one path can be reused many
+// times.
 
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
+import {
+  markFilesBackOnPc,
+  onPcSql,
+} from "@/lib/api/local-deletion/local-state";
+import {
+  GONE_LOCAL_STATES,
+  isGoneFromPc,
+  type LocalState,
+} from "@/lib/api/local-deletion/transitions";
 import { touchRuns } from "@/lib/api/touch-runs";
 import type { DbExecutor } from "@/lib/db";
 import { files } from "@/lib/db/schema";
 
 const TAG_HEX_LENGTH = 8;
-// The tag when the short one is already another folder's name.
+// The tag when the short one is already another file's name.
 const LONG_TAG_HEX_LENGTH = 16;
 
 export interface IncomingRunFile {
@@ -30,16 +48,23 @@ export interface IncomingRunFile {
   willUpload?: boolean;
 }
 
+// An active row. The size and creation time matter only for one whose file is
+// gone from the instrument PC, to tell whether a report is of the same file.
 export interface StoredRunFile {
+  fileCreatedAt?: Date | null;
   filename: string;
   id: number;
+  localState?: LocalState | null;
   relativePath: string | null;
+  sizeBytes?: number | null;
 }
 
 // What a dismissed row records about the file that was dismissed.
 export interface DismissedRunFile {
   fileCreatedAt: Date | null;
   filename: string;
+  id?: number;
+  localState?: LocalState | null;
   relativePath: string | null;
   // Set when the file reached S3 before or after it was dismissed.
   s3Key: string | null;
@@ -64,13 +89,32 @@ function autoUploadMark(willUpload: boolean, now: Date): Date | null {
 export type RunFileResolution =
   | { action: "existing"; fileId: number | null; filename: string }
   | { action: "insert"; filename: string }
+  // The same file as a row whose file was gone from the instrument PC. The row
+  // is used again, once `markFilesBackOnPc` says its file is back.
+  | { action: "returned"; fileId: number; filename: string }
   // The same file as a dismissed row at this path. Nothing to store.
-  | { action: "dismissed" };
+  // `returnedFileId` is that row, when its file was also gone from the PC and
+  // is now back.
+  | { action: "dismissed"; returnedFileId?: number }
+  // Another row holds the name, and the watcher can't upload under a different
+  // one (older than 1.1.0). Nothing to store.
+  | { action: "name_taken" };
 
 interface NameClaim {
   fileId: number | null;
   filename: string;
+  // False for a row whose file is gone from the PC: it holds the name only.
+  holdsPath: boolean;
   relativePath: string;
+}
+
+function holdsPathOf(
+  claim: NameClaim | undefined,
+  incoming: IncomingRunFile
+): boolean {
+  return (
+    claim?.holdsPath === true && claim.relativePath === incoming.relativePath
+  );
 }
 
 export function folderOf(relativePath: string): string {
@@ -82,18 +126,10 @@ export function folderOf(relativePath: string): string {
  * Inserts `~<hash>` before the last extension. Dotfiles and names with no
  * extension get the suffix appended, so the extension the processors match
  * on stays put (`run.json` → `run~3f9a1c2b.json`).
- *
- * `hexLength` widens the hash when the short form is already a different
- * file's name. Same folder always hashes the same, so a re-report finds
- * the row it created.
  */
-export function taggedFilename(
-  filename: string,
-  relativePath: string,
-  hexLength = TAG_HEX_LENGTH
-): string {
+function withTag(filename: string, hashed: string, hexLength: number): string {
   const hash = createHash("sha256")
-    .update(folderOf(relativePath))
+    .update(hashed)
     .digest("hex")
     .slice(0, hexLength);
   const dot = filename.lastIndexOf(".");
@@ -104,8 +140,43 @@ export function taggedFilename(
 }
 
 /**
- * Whether `incoming` is the file a dismissed row stands for. They are the same
- * file unless the size or the creation time differs. A value that one side
+ * The name of a copy from another folder, tagged with a hash of its folder.
+ *
+ * `hexLength` widens the hash when the short form is already a different
+ * file's name. Same folder always hashes the same, so a re-report finds
+ * the row it created.
+ */
+export function taggedFilename(
+  filename: string,
+  relativePath: string,
+  hexLength = TAG_HEX_LENGTH
+): string {
+  return withTag(filename, folderOf(relativePath), hexLength);
+}
+
+/**
+ * The name of a different file at the path of one that is gone from the
+ * instrument PC, tagged with a hash of its folder, creation time and size. The
+ * folder alone would give every file that reuses the path the same tag. Two
+ * files at one path always differ in one of the other two, or the later one
+ * would have mapped back to the row of the first.
+ */
+export function reusedPathFilename(
+  incoming: IncomingRunFile,
+  hexLength = TAG_HEX_LENGTH
+): string {
+  const identity = [
+    folderOf(incoming.relativePath),
+    incoming.fileCreatedAt?.toISOString() ?? "",
+    incoming.sizeBytes ?? "",
+  ].join("\u0000");
+  return withTag(incoming.filename, identity, hexLength);
+}
+
+/**
+ * Whether `incoming` is the file of a row that no longer holds its path: a
+ * dismissed row, or one whose file is gone from the instrument PC. They are the
+ * same file unless the size or the creation time differs. A value that one side
  * doesn't have (a row from before the watcher reported creation times, or a
  * report without a size) can't show a difference, so only the values both sides
  * have are compared. Creation times compare as milliseconds, the way a stored
@@ -116,7 +187,7 @@ export function taggedFilename(
  */
 export function isSameAsDismissed(
   incoming: Pick<IncomingRunFile, "fileCreatedAt" | "sizeBytes">,
-  dismissed: Pick<DismissedRunFile, "fileCreatedAt" | "sizeBytes">
+  dismissed: Partial<Pick<DismissedRunFile, "fileCreatedAt" | "sizeBytes">>
 ): boolean {
   if (
     incoming.sizeBytes !== null &&
@@ -137,11 +208,12 @@ export function isSameAsDismissed(
   return true;
 }
 
-function groupDismissedByPath(
-  dismissed: DismissedRunFile[]
-): Map<string, DismissedRunFile[]> {
-  const byPath = new Map<string, DismissedRunFile[]>();
-  for (const row of dismissed) {
+// Rows by path, the newest of each path first.
+function groupByPath<T extends { id?: number; relativePath: string | null }>(
+  rows: T[]
+): Map<string, T[]> {
+  const byPath = new Map<string, T[]>();
+  for (const row of [...rows].sort((a, b) => (b.id ?? 0) - (a.id ?? 0))) {
     if (row.relativePath === null || row.relativePath === undefined) {
       continue;
     }
@@ -153,6 +225,59 @@ function groupDismissedByPath(
     }
   }
   return byPath;
+}
+
+// The rows that no longer hold their path, by path: active rows whose file is
+// gone from the instrument PC, and dismissed rows.
+interface FreedPaths {
+  dismissed: Map<string, DismissedRunFile[]>;
+  gone: Map<string, StoredRunFile[]>;
+}
+
+function freedPaths(
+  existing: StoredRunFile[],
+  dismissed: DismissedRunFile[]
+): FreedPaths {
+  return {
+    dismissed: groupByPath(dismissed),
+    gone: groupByPath(existing.filter((row) => isGoneFromPc(row.localState))),
+  };
+}
+
+// The decision for a file that is the same as a row at its path that no longer
+// holds the path, or null when it is a different file. An active row is looked
+// at before a dismissed one, and newer rows before older ones.
+function matchFreedPath(
+  file: IncomingRunFile,
+  freed: FreedPaths
+): RunFileResolution | null {
+  const gone = freed.gone
+    .get(file.relativePath)
+    ?.find((row) => isSameAsDismissed(file, row));
+  if (gone) {
+    return { action: "returned", fileId: gone.id, filename: gone.filename };
+  }
+  const dismissed = freed.dismissed
+    .get(file.relativePath)
+    ?.find((row) => isSameAsDismissed(file, row));
+  if (!dismissed) {
+    return null;
+  }
+  return dismissed.id !== undefined && isGoneFromPc(dismissed.localState)
+    ? { action: "dismissed", returnedFileId: dismissed.id }
+    : { action: "dismissed" };
+}
+
+// Whether a file at this path was ever gone from the instrument PC, dismissed
+// or not. The path can then be reused any number of times.
+function isReusedPath(relativePath: string, freed: FreedPaths): boolean {
+  return (
+    freed.gone.has(relativePath) ||
+    (freed.dismissed
+      .get(relativePath)
+      ?.some((row) => isGoneFromPc(row.localState)) ??
+      false)
+  );
 }
 
 // The names a dismissed row still holds because it has an S3 key. The key is
@@ -169,38 +294,41 @@ function namesHeldByDismissed(dismissed: DismissedRunFile[]): Set<string> {
 function chooseFilename(
   incoming: IncomingRunFile,
   byName: Map<string, NameClaim>,
-  heldNames: Set<string>
+  heldNames: Set<string>,
+  reusedPath: boolean
 ): string {
   const plain = byName.get(incoming.filename);
-  if (plain?.relativePath === incoming.relativePath) {
-    return plain.filename;
+  if (holdsPathOf(plain, incoming)) {
+    return incoming.filename;
   }
   if (!(plain || heldNames.has(incoming.filename))) {
     return incoming.filename;
   }
-  const tagged = taggedFilename(incoming.filename, incoming.relativePath);
+  const tag = (hexLength: number) =>
+    reusedPath
+      ? reusedPathFilename(incoming, hexLength)
+      : taggedFilename(incoming.filename, incoming.relativePath, hexLength);
+  const tagged = tag(TAG_HEX_LENGTH);
   const taggedOwner = byName.get(tagged);
-  if (taggedOwner?.relativePath === incoming.relativePath) {
+  if (holdsPathOf(taggedOwner, incoming)) {
     return tagged;
   }
   if (!(taggedOwner || heldNames.has(tagged))) {
     return tagged;
   }
-  // Eight hex digits collided with a file from another folder. A longer
-  // slice of the same hash still identifies this folder on the next report.
-  return taggedFilename(
-    incoming.filename,
-    incoming.relativePath,
-    LONG_TAG_HEX_LENGTH
-  );
+  // Eight hex digits collided with another file. A longer slice of the same
+  // hash still identifies this one on the next report.
+  return tag(LONG_TAG_HEX_LENGTH);
 }
 
 /**
  * Pure decision for one report batch. `existing` is the active rows that
- * already use one of these paths or names. `dismissed` is the dismissed rows at
- * these paths, and those with an S3 key that use one of these names: a file
- * that no active row has is skipped when it is the same as a dismissed row at
- * its path (see `isSameAsDismissed`). Results line up with `incoming`.
+ * already use one of these paths or names, with the ones whose file is gone
+ * from the instrument PC: a file at the path of such a row maps back to it when
+ * it is the same file (see `isSameAsDismissed`). `dismissed` is the dismissed
+ * rows at these paths, and those with an S3 key that use one of these names: a
+ * file that no active row has is skipped when it is the same as a dismissed row
+ * at its path. Results line up with `incoming`.
  * A name claimed by an earlier item in the batch counts, so two copies
  * reported together don't both try to take the plain name. A skipped file
  * claims nothing. A dismissed row claims its name only when it has an S3 key,
@@ -213,16 +341,17 @@ export function decideStoredNames(
 ): RunFileResolution[] {
   const byPath = new Map<string, NameClaim>();
   const byName = new Map<string, NameClaim>();
-  const dismissedByPath = groupDismissedByPath(dismissed);
+  const freed = freedPaths(existing, dismissed);
   const heldNames = namesHeldByDismissed(dismissed);
 
   for (const row of existing) {
     const claim: NameClaim = {
       fileId: row.id,
+      holdsPath: !isGoneFromPc(row.localState),
       relativePath: row.relativePath ?? row.filename,
       filename: row.filename,
     };
-    if (row.relativePath) {
+    if (row.relativePath && claim.holdsPath) {
       byPath.set(row.relativePath, claim);
     }
     if (!byName.has(row.filename)) {
@@ -240,9 +369,14 @@ export function decideStoredNames(
       };
     }
 
-    const filename = chooseFilename(file, byName, heldNames);
+    const filename = chooseFilename(
+      file,
+      byName,
+      heldNames,
+      isReusedPath(file.relativePath, freed)
+    );
     const owner = byName.get(filename);
-    if (owner && owner.relativePath === file.relativePath) {
+    if (owner && holdsPathOf(owner, file)) {
       byPath.set(file.relativePath, owner);
       return {
         action: "existing" as const,
@@ -251,16 +385,23 @@ export function decideStoredNames(
       };
     }
 
-    if (
-      dismissedByPath
-        .get(file.relativePath)
-        ?.some((row) => isSameAsDismissed(file, row))
-    ) {
-      return { action: "dismissed" as const };
+    const match = matchFreedPath(file, freed);
+    if (match) {
+      if (match.action === "returned") {
+        // The row holds its path again for the rest of the batch.
+        byPath.set(file.relativePath, {
+          fileId: match.fileId,
+          holdsPath: true,
+          relativePath: file.relativePath,
+          filename: match.filename,
+        });
+      }
+      return match;
     }
 
     const claim: NameClaim = {
       fileId: null,
+      holdsPath: true,
       relativePath: file.relativePath,
       filename,
     };
@@ -280,15 +421,18 @@ function toIncoming(file: ReportedFile): IncomingRunFile {
   };
 }
 
+// The active rows that hold one of the given paths, and those that hold one of
+// the given names. A row whose file is gone from the instrument PC holds only
+// its name, so it comes back only for that.
 async function loadMatchingFiles(
   executor: DbExecutor,
   instrumentRunId: string,
   paths: string[],
   names: string[]
 ): Promise<StoredRunFile[]> {
-  const matchers: SQL[] = [];
+  const matchers: (SQL | undefined)[] = [];
   if (paths.length > 0) {
-    matchers.push(inArray(files.relativePath, paths));
+    matchers.push(and(inArray(files.relativePath, paths), onPcSql));
   }
   if (names.length > 0) {
     matchers.push(inArray(files.filename, names));
@@ -301,6 +445,9 @@ async function loadMatchingFiles(
       id: files.id,
       relativePath: files.relativePath,
       filename: files.filename,
+      sizeBytes: files.sizeBytes,
+      fileCreatedAt: files.fileCreatedAt,
+      localState: files.localState,
     })
     .from(files)
     .where(
@@ -312,40 +459,61 @@ async function loadMatchingFiles(
     );
 }
 
-// Dismissed rows at the given paths, plus the dismissed rows with an S3 key
-// under the given names, for a whole batch in one query.
-async function loadDismissedFiles(
+interface FreedFiles {
+  // Dismissed rows at the given paths, plus those with an S3 key under the
+  // given names.
+  dismissed: DismissedRunFile[];
+  // Active rows at the given paths, or under the given names, whose file is
+  // gone from the instrument PC.
+  gone: StoredRunFile[];
+}
+
+// The rows that no longer hold their path, for a whole batch in one query.
+async function loadFreedFiles(
   executor: DbExecutor,
   instrumentRunId: string,
   paths: string[],
   names: string[]
-): Promise<DismissedRunFile[]> {
-  const matchers: (SQL | undefined)[] = [];
-  if (paths.length > 0) {
-    matchers.push(inArray(files.relativePath, paths));
+): Promise<FreedFiles> {
+  const atPath =
+    paths.length > 0 ? inArray(files.relativePath, paths) : undefined;
+  const underName =
+    names.length > 0 ? inArray(files.filename, names) : undefined;
+  if (!(atPath || underName)) {
+    return { dismissed: [], gone: [] };
   }
-  if (names.length > 0) {
-    matchers.push(and(isNotNull(files.s3Key), inArray(files.filename, names)));
-  }
-  if (matchers.length === 0) {
-    return [];
-  }
-  return await executor
+  const rows = await executor
     .select({
+      id: files.id,
       filename: files.filename,
       relativePath: files.relativePath,
       s3Key: files.s3Key,
       sizeBytes: files.sizeBytes,
       fileCreatedAt: files.fileCreatedAt,
+      localState: files.localState,
+      deletedAt: files.deletedAt,
     })
     .from(files)
     .where(
       and(
         eq(files.instrumentRunId, instrumentRunId),
-        isNotNull(files.deletedAt),
-        or(...matchers)
+        or(
+          and(
+            isNotNull(files.deletedAt),
+            or(atPath, underName && and(isNotNull(files.s3Key), underName))
+          ),
+          and(
+            isNull(files.deletedAt),
+            inArray(files.localState, [...GONE_LOCAL_STATES]),
+            or(atPath, underName)
+          )
+        )
       )
     );
+  return {
+    dismissed: rows.filter((row) => row.deletedAt !== null),
+    gone: rows.filter((row) => row.deletedAt === null),
+  };
 }
 
 export async function resolveRunFiles(
@@ -358,22 +526,23 @@ export async function resolveRunFiles(
   }
   const paths = [...new Set(incoming.map((file) => file.relativePath))];
   const names = [...new Set(incoming.map((file) => file.filename))];
-  const existing = await loadMatchingFiles(
+  const matching = await loadMatchingFiles(
     executor,
     instrumentRunId,
     paths,
     names
   );
-  let decisions = decideStoredNames(incoming, existing);
+  let decisions = decideStoredNames(incoming, matching);
 
-  // A file that no active row has may be one that was dismissed, and the name
-  // it would get may belong to a dismissed row. Only then look at the
-  // dismissed rows, so a re-report of known files costs nothing. The names
-  // are every one the file can be given: plain, tagged, and the longer tag.
+  // A file whose path no row holds may be one that was dismissed or that was
+  // gone from the instrument PC, and the name it would get may belong to such
+  // a row. Only then look at those rows, so a re-report of known files costs
+  // nothing. The names are every one the file can be given: plain, tagged for
+  // its folder or for itself, and the longer form of both tags.
   const newFiles = incoming.filter(
-    (_, index) => decisions[index]?.action === "insert"
+    (_, index) => decisions[index]?.action !== "existing"
   );
-  const dismissed = await loadDismissedFiles(
+  const { dismissed, gone } = await loadFreedFiles(
     executor,
     instrumentRunId,
     [...new Set(newFiles.map((file) => file.relativePath))],
@@ -383,11 +552,19 @@ export async function resolveRunFiles(
           file.filename,
           taggedFilename(file.filename, file.relativePath),
           taggedFilename(file.filename, file.relativePath, LONG_TAG_HEX_LENGTH),
+          reusedPathFilename(file),
+          reusedPathFilename(file, LONG_TAG_HEX_LENGTH),
         ])
       ),
     ]
   );
-  if (dismissed.length > 0) {
+  // A gone row can have come back for its name above.
+  const matchingIds = new Set(matching.map((row) => row.id));
+  const existing = [
+    ...matching,
+    ...gone.filter((row) => !matchingIds.has(row.id)),
+  ];
+  if (dismissed.length > 0 || gone.length > 0) {
     decisions = decideStoredNames(incoming, existing, dismissed);
   }
 
@@ -420,33 +597,59 @@ export async function resolveRunFiles(
 }
 
 /**
- * For a watcher older than 1.1.0, which can only upload under the name it
- * reports: whether each file may not get a row of its own because of a
- * dismissed row. That is so when the file is the one a dismissed row at its path
- * stands for, or when a dismissed row with an S3 key holds its name. Results
+ * `resolveRunFiles` for files of a watcher older than 1.1.0, which can only
+ * upload under the name it reports. Pass files that no row on the instrument
+ * PC has. A file is inserted under its own name, unless it is the same as a
+ * dismissed row at its path or one whose file was gone from the PC, or such a
+ * row holds its name: a dismissed row with an S3 key, or any gone row. Results
  * line up with `incoming`.
  */
-export async function blockedByDismissed(
+export async function resolveWithoutRenaming(
   executor: DbExecutor,
   instrumentRunId: string,
   incoming: IncomingRunFile[]
-): Promise<boolean[]> {
-  const dismissed = await loadDismissedFiles(
+): Promise<RunFileResolution[]> {
+  const { dismissed, gone } = await loadFreedFiles(
     executor,
     instrumentRunId,
     incoming.map((file) => file.relativePath),
     incoming.map((file) => file.filename)
   );
-  const dismissedByPath = groupDismissedByPath(dismissed);
+  const freed = freedPaths(gone, dismissed);
   const heldNames = namesHeldByDismissed(dismissed);
-  return incoming.map(
-    (file) =>
-      heldNames.has(file.filename) ||
-      (dismissedByPath
-        .get(file.relativePath)
-        ?.some((row) => isSameAsDismissed(file, row)) ??
-        false)
-  );
+  for (const row of gone) {
+    heldNames.add(row.filename);
+  }
+  return incoming.map((file) => {
+    const match = matchFreedPath(file, freed);
+    if (match) {
+      return match;
+    }
+    return heldNames.has(file.filename)
+      ? { action: "name_taken" }
+      : { action: "insert", filename: file.filename };
+  });
+}
+
+/**
+ * The row whose file a decision found on the instrument PC again, or null when
+ * it found none. Pass it to `markFilesBackOnPc`.
+ */
+export function returnedFileId(
+  decision: RunFileResolution | undefined
+): number | null {
+  if (decision?.action === "returned") {
+    return decision.fileId;
+  }
+  return decision?.action === "dismissed"
+    ? (decision.returnedFileId ?? null)
+    : null;
+}
+
+function returnedFileIds(decisions: RunFileResolution[]): number[] {
+  return decisions
+    .map(returnedFileId)
+    .filter((id): id is number => id !== null);
 }
 
 async function insertResolved(
@@ -496,9 +699,12 @@ async function insertResolved(
  * `renameDuplicates` is true only for watchers that can upload the renamed
  * file. For older watchers the insert is unchanged: a second file with a
  * name already in the run is skipped, and the filename unique index backs that
- * up. Both kinds leave out a file that a dismissed row at its path stands for.
- * Older watchers can't take another name, so they also leave out a file whose
- * name a dismissed row with an S3 key holds.
+ * up. Both kinds leave out a file that a dismissed row at its path stands for,
+ * and use the row of a file that was gone from the instrument PC when the same
+ * file is reported at its path again. Older watchers can't take another name, so
+ * they also leave out a file whose name a row like that still holds.
+ *
+ * Pass `db`, not a transaction (see `markFilesBackOnPc`).
  */
 export async function recordDetectedFiles(
   executor: DbExecutor,
@@ -526,14 +732,20 @@ export async function recordDetectedFiles(
       decisions
     );
     insertedAny = insertedPaths.size > 0;
-    const missing = incoming.filter(
-      (file, index) =>
-        decisions[index]?.action === "insert" &&
-        !insertedPaths.has(file.relativePath)
+    const backOnPc = await markFilesBackOnPc(
+      executor,
+      returnedFileIds(decisions)
     );
+    const missing = incoming.filter((file, index) => {
+      const returned = returnedFileId(decisions[index]);
+      return returned === null
+        ? decisions[index]?.action === "insert" &&
+            !insertedPaths.has(file.relativePath)
+        : !backOnPc.has(returned);
+    });
     if (missing.length > 0) {
-      // One retry. The first insert lost a race; deciding again sees the
-      // winner and either reuses it or picks the folder-hash name.
+      // One retry. The first write lost a race; deciding again sees the
+      // winner and either reuses it or picks another name.
       const retryDecisions = await resolveRunFiles(
         executor,
         instrumentRunId,
@@ -546,30 +758,37 @@ export async function recordDetectedFiles(
         retryDecisions
       );
       insertedAny = insertedAny || retried.size > 0;
+      await markFilesBackOnPc(executor, returnedFileIds(retryDecisions));
     }
   } else {
-    // Only a file no active row has gets a row. The dismissed rows matter
-    // only then, so a re-report of known files looks at nothing more.
-    const known = await loadMatchingFiles(
+    // Only a file no row on the instrument PC has gets a row. The dismissed and
+    // gone rows matter only then, so a re-report of known files looks at nothing
+    // more.
+    const matching = await loadMatchingFiles(
       executor,
       instrumentRunId,
       reported.map((file) => file.relative_path),
       reported.map((file) => file.filename)
     );
+    const known = matching.filter((row) => !isGoneFromPc(row.localState));
     const knownPaths = new Set(known.map((row) => row.relativePath));
     const knownNames = new Set(known.map((row) => row.filename));
     const unknown = reported.filter(
       (file) =>
         !(knownPaths.has(file.relative_path) || knownNames.has(file.filename))
     );
-    // The path index no longer holds a dismissed file's path, so leave out
-    // the files a dismissed row stands for, as the resolver does.
-    const blocked = await blockedByDismissed(
+    // The path index no longer holds the path of a dismissed file or of one
+    // gone from the PC, so leave out the files such a row stands for, as the
+    // resolver does.
+    const decisions = await resolveWithoutRenaming(
       executor,
       instrumentRunId,
       unknown.map(toIncoming)
     );
-    const fresh = unknown.filter((_, index) => !blocked[index]);
+    await markFilesBackOnPc(executor, returnedFileIds(decisions));
+    const fresh = unknown.filter(
+      (_, index) => decisions[index]?.action === "insert"
+    );
     if (fresh.length === 0) {
       return;
     }
