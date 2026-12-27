@@ -382,7 +382,13 @@ def test_waiting_watcher_stores_its_reason_and_clears_it_when_it_resumes(
     row = server.wait_for_watcher_status(pc.watcher_id, "watching")
     assert row.status_reason is None
     assert server.effective_status(pc.watcher_id) == "watching"
-    assert server.heartbeats(pc.watcher_id)[-1].status == "watching"
+    # The server writes the row and the heartbeat separately, so the row can be first.
+    server.wait_until(
+        lambda: server.heartbeats(pc.watcher_id)[-1].status == "watching",
+        30,
+        what="the newest heartbeat to say watching",
+        watcher_id=pc.watcher_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -471,15 +477,15 @@ def test_counts_added_while_a_heartbeat_is_being_sent_are_reported_in_the_next_o
     server.wait_for_watcher_status(pc.watcher_id, "watching")
 
     def held_heartbeat() -> RecordedRequest:
-        """The delayed heartbeat as the proxy logs it now. (A request the proxy returned
+        """The held heartbeat as the proxy logs it now. (A request the proxy returned
         earlier is a snapshot: the proxy fills in the upstream status on a new record.)"""
-        return next(r for r in heartbeat_requests(proxy) if r.fault_mode == "delay")
+        return next(r for r in heartbeat_requests(proxy) if r.fault_mode == "hold")
 
-    # Hold one heartbeat for a while. Its payload was built before the hold, so it says
+    # Hold one heartbeat. Its payload was built before the hold, so it says
     # nothing happened. What is counted while it is held goes out with a later heartbeat.
-    with proxy.fault("delay", path=r"/heartbeat$", delay_seconds=6, count=1):
+    with proxy.fault("hold", path=r"/heartbeat$", count=1) as held:
         proxy.wait_for_request(
-            lambda r: r.fault_mode == "delay" and r.path.endswith("/heartbeat"), 15
+            lambda r: r.fault_mode == "hold" and r.path.endswith("/heartbeat"), 15
         )
         stored_before = server.last_heartbeat_id(pc.watcher_id)
         content = write_run(watch_dir, "RUN001", {"small.csv": SMALL})["small.csv"]
@@ -489,6 +495,7 @@ def test_counts_added_while_a_heartbeat_is_being_sent_are_reported_in_the_next_o
         assert held_heartbeat().upstream_status is None
         assert server.last_heartbeat_id(pc.watcher_id) == stored_before
         # The held heartbeat gets through, and two more follow it.
+        held.release()
         server.wait_for_heartbeats(pc.watcher_id, count=3, after_id=stored_before)
 
     beats = server.heartbeats(pc.watcher_id)
@@ -516,10 +523,21 @@ def test_watcher_survives_a_server_outage_and_reports_the_gap_when_it_ends(
     pc = watcher(overrides={testing_overrides.UPLOAD_POLL_INTERVAL_ENV_VAR: "600"})
     pc.start()
     server.wait_for_watcher_status(pc.watcher_id, "watching")
-    last_before = server.last_heartbeat_id(pc.watcher_id)
 
     mark = pc.mark_logs()
     proxy.go_down()
+    # A heartbeat can arrive, or be on its way to the server, as the proxy goes down. Once one
+    # has failed, and the server has answered every one the proxy passed on, none is left.
+    wait_until(
+        lambda: (
+            "Heartbeat failed" in pc.log_text(mark)
+            and all(r.upstream_status is not None for r in heartbeat_requests(proxy))
+        ),
+        60,
+        pc.log_tail,
+        what="the outage to have reached the watcher",
+    )
+    last_before = server.last_heartbeat_id(pc.watcher_id)
     # The outage lasts until two heartbeats have been refused, however long a refused connection
     # takes (about two seconds on Windows, and no time on Linux). A fixed time would leave fewer
     # failures on Windows. The watcher keeps running and nothing is stored.
@@ -582,7 +600,8 @@ def test_server_refuses_every_heartbeat_of_a_watcher_below_the_minimum_version(
     admin.set_release(current_version).raise_for_status()
     row = server.wait_for_watcher_status(pc.watcher_id, "watching")
     assert row.watcher_version == current_version
-    assert server.heartbeats(pc.watcher_id)
+    # The server writes the row and the heartbeat separately, so the row can be first.
+    server.wait_for_heartbeats(pc.watcher_id)
 
 
 @pytest.mark.covers("watcher.below_minimum_version->stale")

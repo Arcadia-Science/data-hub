@@ -16,6 +16,7 @@ if one of them has no scenario.
 """
 
 from __future__ import annotations
+import json
 from pathlib import Path
 
 import pytest
@@ -55,15 +56,18 @@ def test_events_queued_between_ticks_are_sent_together_on_the_next_one_in_order(
     instrument_id: str,
     watch_dir: Path,
 ) -> None:
-    # A 15-second tick leaves time to see events wait in the queue. The startup beat is
-    # sent at once, and flushes what start-up queued.
-    pc = watcher(overrides={testing_overrides.HEARTBEAT_INTERVAL_ENV_VAR: "15"})
+    # The startup beat is sent at once, and flushes what start-up queued.
+    pc = watcher()
     pc.start()
     started = server.wait_for_event(pc.watcher_id, event_type="watcher_started")
     assert started.message.startswith(pc.started_prefix)
     # The server stored this one when the start reported revision 1 (the settings `init`
     # sent) as applied.
     server.wait_for_revision_applied(pc.watcher_id, 1)
+    # Hold the next tick's heartbeat. A tick sends the events after its heartbeat, so they
+    # wait in the queue until the test releases it.
+    tick = proxy.add_fault("hold", method="POST", path=r"/heartbeat$")
+    proxy.wait_for_request(lambda r: r.fault_mode == "hold", timeout=30)
     seen = server.last_event_id(pc.watcher_id)
     posts = len(event_posts(proxy))
 
@@ -76,8 +80,9 @@ def test_events_queued_between_ticks_are_sent_together_on_the_next_one_in_order(
     assert server.events(pc.watcher_id, after_id=seen) == []
     assert len(event_posts(proxy)) == posts
 
-    # The next tick sends all three in one request, which the server stores in one go and
-    # in the order they happened.
+    # The tick goes on and sends all three in one request, which the server stores in one go
+    # and in the order they happened.
+    proxy.remove_fault(tick)
     batch = server.wait_for_events(pc.watcher_id, count=3, after_id=seen, timeout=45)
     assert [e.event_type for e in batch] == ["run_reported", "file_uploaded", "file_uploaded"]
     assert len({e.created_at for e in batch}) == 1
@@ -216,6 +221,19 @@ def test_events_queued_before_a_kill_are_sent_after_the_restart(
     server.wait_for_event(pc.watcher_id, event_type="watcher_started")
     content = write_run(watch_dir, "RUN001", {"small.csv": SMALL})["small.csv"]
     server.wait_for_uploaded(instrument_id, "RUN001", "RUN001/small.csv", content=content)
+
+    # The server has the file before the watcher has queued the event about it, so wait until
+    # both events are saved on the PC.
+    def saved_types() -> set[str]:
+        rows = pc.state_query("SELECT event_json FROM pending_events")
+        return {json.loads(str(row[0]))["event_type"] for row in rows}
+
+    wait_until(
+        lambda: {"run_reported", "file_uploaded"} <= saved_types(),
+        30,
+        lambda: f"saved events: {saved_types()}",
+        what="both events to be saved",
+    )
     assert server.events(pc.watcher_id, event_type="run_reported") == []
     pc.kill()
 

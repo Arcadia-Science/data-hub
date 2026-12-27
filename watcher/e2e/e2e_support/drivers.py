@@ -260,7 +260,8 @@ _NO_PROXY = "127.0.0.1,localhost"
 
 _INSTALL_TIMEOUT_SECONDS = 900
 
-# What `watch` prints right before it installs its signal handlers.
+# What `watch` prints once it has started. Its signal handlers are installed earlier, before
+# the start-up scan.
 READY_LINE = "Press Ctrl+C to stop."
 
 # How long a graceful stop may take at the end of a test before the process is killed.
@@ -739,11 +740,10 @@ class WatcherDriver(ABC):
         """Start the watcher. ``args`` are extra arguments of the ``watch`` command and
         ``global_args`` are options of the group before it (``global_args=("--verbose",)``).
 
-        With ``wait_ready`` (the default) this returns once the watcher is ready for a stop
-        request, or has already exited, which is what a refused start does. A watcher that
-        has not finished starting can't be stopped cleanly: on POSIX the signal handlers are
-        installed only after the start-up scan, so a signal before then kills the process.
-        Pass ``wait_ready=False`` for a scenario about that window, or about a start that
+        With ``wait_ready`` (the default) this returns once the watcher has finished starting,
+        or has already exited, which is what a refused start does. A signal that arrives
+        before ``watch`` has installed its handlers kills the process.
+        Pass ``wait_ready=False`` for a scenario about a stop during start-up, or about a start that
         takes a long time, and call :meth:`wait_until_ready` when it is over. Either way, wait
         for the server to show the watcher (``ServerView.wait_for_*``) before asserting on it.
         """
@@ -1391,8 +1391,8 @@ class CliDriver(WatcherDriver):
     ) -> None:
         """Start ``data-hub-watcher watch``.
 
-        Ready means the command has printed ``Press Ctrl+C to stop.``, which it does right
-        before it installs its SIGINT and SIGTERM handlers, after the start-up scan.
+        Ready means the command has printed ``Press Ctrl+C to stop.``, which it does after
+        the start-up scan.
         """
         if self.is_running():
             raise RuntimeError("The watcher is already running")

@@ -577,7 +577,7 @@ def test_a_later_file_of_a_reported_run_goes_out_as_an_update(
     # The update carried the one new file, not the whole manifest (only the log says so).
     pc.wait_for_log(r"Updated run RUN001 \(sent 1 new file\(s\), 2 total\)")
     assert len(run_names(server, instrument_id)) == 1
-    assert len(server.events(pc.watcher_id, event_type="run_reported")) == 1
+    assert len(server.settled_events(pc, count=1, event_type="run_reported")) == 1
 
 
 @pytest.mark.covers(
@@ -711,16 +711,19 @@ def test_a_deleted_run_refuses_updates_and_catches_up_after_it_is_restored(
     write_file(watch_dir / "RUN001" / "c.csv")
     assert pc.stop() == 0
     pc.start()
+    # The initial scan can find the two files in either order.
+    server.wait_for_file(instrument_id, "RUN001", "RUN001/b.csv", status="detected")
     server.wait_for_file(instrument_id, "RUN001", "RUN001/c.csv", status="detected")
     assert relative_paths(server, instrument_id, "RUN001") == [
         "RUN001/a.csv",
         "RUN001/b.csv",
         "RUN001/c.csv",
     ]
-    # The server stores the file before it answers, so wait until the proxy has the answer.
-    answered = wait_for_answer(proxy, patches, what="the server's answer to the update of c.csv")
+    # The server stores a file before it answers, so wait until the proxy has the answer.
+    answered = wait_for_answer(proxy, patches, what="the server's answer to the second update")
     assert [r.upstream_status for r in answered] == [409, 200, 200]
-    assert len(error_events(server, pc.watcher_id, "run_report_failed")) == 1
+    failures = server.settled_events(pc, count=1, event_type="error", kind="run_report_failed")
+    assert len(failures) == 1
 
 
 @pytest.mark.covers("run.deleted->rereport_conflict", "event.run_report_failed->emitted")
@@ -881,13 +884,9 @@ def test_a_run_with_url_characters_in_its_id_gets_its_files(
             if upload_mode == "auto":
                 # Done means the row says so and the stand-in holds the bytes under the
                 # run's own folder, `<instrument>/<run>/<name>`.
-                server.wait_for_uploaded(
-                    instrument_id, run_id, f"{run_id}/{name}", content=data, timeout=10
-                )
+                server.wait_for_uploaded(instrument_id, run_id, f"{run_id}/{name}", content=data)
             else:
-                server.wait_for_file(
-                    instrument_id, run_id, f"{run_id}/{name}", status="detected", timeout=5
-                )
+                server.wait_for_file(instrument_id, run_id, f"{run_id}/{name}", status="detected")
     # Nothing of these runs landed in `QA`, the run that `Q%41` reads as without the encoding.
     assert relative_paths(server, instrument_id, "QA") == ["QA/own.csv"]
     assert not server.object_exists(instrument_id, "QA", "first.csv")
@@ -934,7 +933,7 @@ def test_a_run_with_a_space_at_the_end_of_its_id_gets_its_files(
         "RUN1 _b.csv",
         "RUN1 _c.csv",
     ]
-    assert error_events(server, pc.watcher_id) == []
+    assert server.settled_events(pc, event_type="error") == []
 
 
 @pytest.mark.covers("file.dismissed_path->redetected")

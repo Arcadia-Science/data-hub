@@ -27,7 +27,7 @@ from typing import Literal
 
 import pytest
 
-from data_hub_shared.testing_proxy import FaultProxy, RecordedRequest
+from data_hub_shared.testing_proxy import FaultProxy, FaultRule, RecordedRequest
 from data_hub_watcher import testing_overrides
 from e2e_support.admin import Admin
 from e2e_support.drivers import WatcherDriver
@@ -663,16 +663,25 @@ def test_a_part_that_fails_for_good_aborts_the_upload_on_the_server(
 
 
 def change_file_during(
-    proxy: FaultProxy, path_on_disk: Path, replacement: bytes, *, restore: bytes | None = None
+    proxy: FaultProxy,
+    path_on_disk: Path,
+    replacement: bytes,
+    part_urls: FaultRule,
+    *,
+    restore: tuple[bytes, FaultRule] | None = None,
 ) -> None:
-    """Rewrite a file the watcher has hashed but not yet read for its parts."""
+    """Rewrite a file the watcher has hashed but not yet read for its parts, while the
+    ``part_urls`` fault holds the part URL request."""
     wait_for_request(proxy, "POST", "/multipart-upload/part-urls")
     write_file(path_on_disk, replacement)
+    part_urls.release()
     if restore is not None:
         # The abort that follows the first rejected checksum is held by the proxy. Put the
         # original bytes back while it waits, so the second upload reads them.
+        original, abort = restore
         wait_for_request(proxy, "DELETE", "/multipart-upload")
-        write_file(path_on_disk, restore)
+        write_file(path_on_disk, original)
+        abort.release()
 
 
 def wait_for_calls(proxy: FaultProxy, method: str, suffix: str, count: int) -> None:
@@ -696,13 +705,17 @@ def test_file_that_changed_after_hashing_restarts_the_upload_once(
     pc = watcher()
     # The part URL request is held so the file can change after it was hashed. The abort after
     # the checksum is rejected is held so the file can change back before the second upload.
-    proxy.add_fault("delay", path=PART_URLS, method="POST", delay_seconds=4, count=1)
-    proxy.add_fault("delay", path=ABORT, method="DELETE", delay_seconds=4, count=1)
+    part_urls = proxy.add_fault("hold", path=PART_URLS, method="POST", count=1)
+    abort = proxy.add_fault("hold", path=ABORT, method="DELETE", count=1)
     start_watching(pc, server)
 
     original = write_file(watch_dir / RUN / "large.csv", LARGE)
     change_file_during(
-        proxy, watch_dir / RUN / "large.csv", payload(LARGE, seed=99), restore=original
+        proxy,
+        watch_dir / RUN / "large.csv",
+        payload(LARGE, seed=99),
+        part_urls,
+        restore=(original, abort),
     )
 
     # The file got its original bytes back while the abort was held, which is before the restart
@@ -738,14 +751,16 @@ def test_second_checksum_rejection_aborts_the_upload_and_reports_the_failure(
     # Both part URL requests, the upload's and the restart's, are held, and the file changes
     # during each of them: whatever the watcher hashed before, the bytes it reads afterwards
     # are different, so the second rejection does not depend on what the restart hashes.
-    proxy.add_fault("delay", path=PART_URLS, method="POST", delay_seconds=4, count=2)
+    part_urls = proxy.add_fault("hold", path=PART_URLS, method="POST", count=2)
     start_watching(pc, server)
 
     write_file(watch_dir / RUN / "large.csv", LARGE)
     wait_for_calls(proxy, "POST", "/multipart-upload/part-urls", 1)
     write_file(watch_dir / RUN / "large.csv", payload(LARGE, seed=99))
+    part_urls.release()
     wait_for_calls(proxy, "POST", "/multipart-upload/part-urls", 2)
     write_file(watch_dir / RUN / "large.csv", payload(LARGE, seed=100))
+    part_urls.release()
 
     failed = server.wait_for_event(pc.watcher_id, event_type="upload_failed", timeout=60)
     assert failed.details["s3_key"] == f"{instrument_id}/{RUN}/large.csv"
@@ -773,13 +788,13 @@ def test_file_that_changed_after_hashing_is_hashed_again_and_uploaded_as_it_is_n
     watch_dir: Path,
 ) -> None:
     pc = watcher()
-    proxy.add_fault("delay", path=PART_URLS, method="POST", delay_seconds=4, count=1)
+    part_urls = proxy.add_fault("hold", path=PART_URLS, method="POST", count=1)
     start_watching(pc, server)
 
     write_file(watch_dir / RUN / "large.csv", LARGE)
     # The file changes once, after it was hashed, and stays as it is: the same size, other bytes.
     changed = payload(LARGE, seed=99)
-    change_file_during(proxy, watch_dir / RUN / "large.csv", changed)
+    change_file_during(proxy, watch_dir / RUN / "large.csv", changed, part_urls)
 
     # The precondition: the upload is over, one way or the other, and the server rejected the
     # checksum of the first attempt (which was made of the bytes the file had before it changed).
