@@ -45,6 +45,8 @@ describe("trackEvent", () => {
 
   it("does nothing outside production", () => {
     vi.stubEnv("VERCEL_ENV", "");
+    // The shell's NODE_ENV could be "development", which prints the event.
+    vi.stubEnv("NODE_ENV", "test");
     trackEvent("web_visit", { user_id: "user-1", is_admin: false });
     expect(track).not.toHaveBeenCalled();
     expect(scheduled).toHaveLength(0);

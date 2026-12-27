@@ -19,6 +19,12 @@ function presetPattern(key: PresetKey): string {
   return preset.pattern;
 }
 
+// The default limit is 50 ms of wall time, which a busy machine can overrun.
+// Tests that expect a match allow far longer.
+function matchRunId(pattern: string, path: string): string | null {
+  return runIdForPathGuarded(pattern, path, 5000);
+}
+
 // Each preset's plain name, and the sample path and run ID the review shows
 // when the instrument has no recent file that matches.
 const PRESET_CASES: [PresetKey, string, string, string][] = [
@@ -84,12 +90,12 @@ describe("presetRunDetectionName", () => {
 
 describe("runIdForPathGuarded", () => {
   it("returns the pattern's first capture group", () => {
-    expect(runIdForPathGuarded("^([^_]+)", "RUN001_quant.csv")).toBe("RUN001");
+    expect(matchRunId("^([^_]+)", "RUN001_quant.csv")).toBe("RUN001");
   });
 
   it("searches the path, so a folder in front of the run folder still matches", () => {
     expect(
-      runIdForPathGuarded(
+      matchRunId(
         presetPattern("timestamp_subdirectory"),
         "Archive/20260314_101500_250/quant.csv"
       )
@@ -98,10 +104,7 @@ describe("runIdForPathGuarded", () => {
 
   it("reads a Windows path with backslashes the way the watcher does", () => {
     expect(
-      runIdForPathGuarded(
-        presetPattern("top_subdirectory"),
-        "RUN001\\quant.csv"
-      )
+      matchRunId(presetPattern("top_subdirectory"), "RUN001\\quant.csv")
     ).toBe("RUN001");
   });
 
@@ -128,9 +131,10 @@ describe("workedRunExample", () => {
   it.each(PRESET_CASES)(
     "uses the %s preset's sample when there is no recent file",
     (key, _name, sample, runId) => {
-      expect(
-        workedRunExample(presetPattern(key), null, runIdForPathGuarded)
-      ).toEqual({ path: sample, runId });
+      expect(workedRunExample(presetPattern(key), null, matchRunId)).toEqual({
+        path: sample,
+        runId,
+      });
     }
   );
 
@@ -139,7 +143,7 @@ describe("workedRunExample", () => {
       workedRunExample(
         presetPattern("filename_prefix"),
         "RUN777_fast.csv",
-        runIdForPathGuarded
+        matchRunId
       )
     ).toEqual({ path: "RUN777_fast.csv", runId: "RUN777" });
   });
@@ -149,7 +153,7 @@ describe("workedRunExample", () => {
       workedRunExample(
         presetPattern("timestamp_subdirectory"),
         "quant.csv",
-        runIdForPathGuarded
+        matchRunId
       )
     ).toEqual({
       path: "20260314_101500_250/quant.csv",
@@ -158,9 +162,10 @@ describe("workedRunExample", () => {
   });
 
   it("uses the generic sample for a custom pattern", () => {
-    expect(
-      workedRunExample("^([A-Z]+\\d+)", null, runIdForPathGuarded)
-    ).toEqual({ path: "RUN001_quant.csv", runId: "RUN001" });
+    expect(workedRunExample("^([A-Z]+\\d+)", null, matchRunId)).toEqual({
+      path: "RUN001_quant.csv",
+      runId: "RUN001",
+    });
   });
 
   it("gives no example when neither the recent file nor the sample matches", () => {

@@ -67,14 +67,24 @@ afterAll(async () => {
 
 describe("the database time budget", () => {
   it("cuts off a slow read, drops its connection, and the next query works", async () => {
+    // Opens the connection the read will use, so the budget is spent while
+    // Postgres runs it and not on connecting.
+    (await pool.connect()).release();
     const ctx = createDbRequestContext({ budgetMs: 300 });
-    const started = Date.now();
     const { error } = await inContext(ctx, () =>
-      db.execute(sql`select pg_sleep(5)`)
+      db.execute(sql`select pg_sleep(10)`)
     );
 
-    expect(Date.now() - started).toBeLessThan(2000);
     expect(isDatabaseUnavailable(error)).toBe(true);
+    // The error came while Postgres was still running the read, so the guard
+    // cut it off and did not wait for it. Postgres runs on after the
+    // connection closes.
+    const running = await getTestDb().execute(
+      sql`select 1 from pg_stat_activity
+          where datname = current_database() and state = 'active'
+            and query = 'select pg_sleep(10)'`
+    );
+    expect(running.rows).toHaveLength(1);
     expect(ctx.wrote).toBe(false);
     expect(ctx.inFlight).toBe(0);
 
@@ -98,17 +108,17 @@ describe("the database time budget", () => {
   });
 
   it("spends one budget across statements run one after another", async () => {
-    const ctx = createDbRequestContext({ budgetMs: 1000 });
+    const ctx = createDbRequestContext({ budgetMs: 3000 });
     let finished = 0;
     const { error } = await inContext(ctx, async () => {
-      for (let i = 0; i < 3; i += 1) {
-        await db.execute(sql`select pg_sleep(0.35)`);
+      for (const seconds of [0.5, 0.5, 2.5]) {
+        await db.execute(sql`select pg_sleep(${sql.raw(String(seconds))})`);
         finished += 1;
       }
     });
 
     // Each one fits on its own; the third runs out of what is left. The first
-    // two leave 300 ms for connecting and round trips.
+    // two leave 2 s for connecting and round trips.
     expect(finished).toBe(2);
     expect(isDatabaseUnavailable(error)).toBe(true);
     expect(ctx.wrote).toBe(false);
@@ -123,6 +133,9 @@ describe("the database time budget", () => {
       await locker.query("select 1 from instruments where id = $1 for update", [
         INSTRUMENT_ID,
       ]);
+      // Opens the connection the write will use, so the budget below is spent
+      // on the blocked statement and not on connecting.
+      (await pool.connect()).release();
       const ctx = createDbRequestContext({ budgetMs: 300 });
       const { error } = await inContext(ctx, () =>
         db

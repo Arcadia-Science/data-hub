@@ -15,6 +15,7 @@ import {
   getTestDb,
   resetDb,
   seedTestUser,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // End-to-end coverage for `POST /api/v1/notifications/dispatch`, the
@@ -72,18 +73,6 @@ describe("Notification dispatch", () => {
       connectedAt: new Date(),
       revokedAt: null,
     });
-  }
-
-  /** Polls until the after()-deferred Slack DMs land in the capture buffer. */
-  async function waitForDms(count: number): Promise<void> {
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      if ((await getCapturedSlackDms()).length >= count) {
-        return;
-      }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    throw new Error(`Timed out waiting for ${count} Slack DM(s)`);
   }
 
   async function dispatch(token: string, body: Record<string, unknown>) {
@@ -415,7 +404,8 @@ describe("Notification dispatch", () => {
       expect(body.notified_user_ids).toEqual([recipient]);
       expect(await rowsFor(recipient)).toHaveLength(1);
 
-      await waitForDms(1);
+      // DMs are sent after the response.
+      await waitForServerIdle();
       const dms = await getCapturedSlackDms();
       expect(dms[0].channel).toBe("U_GENERIC");
       expect(dms[0].text).toContain("Claim Bot");
@@ -450,7 +440,8 @@ describe("Notification dispatch", () => {
         run: { instrument_id: oddInstrumentId, run_id: runId },
       });
 
-      await waitForDms(1);
+      // DMs are sent after the response.
+      await waitForServerIdle();
       const [dm] = await getCapturedSlackDms();
       const blockText = JSON.stringify(dm.blocks);
       for (const text of [dm.text, blockText]) {
@@ -486,7 +477,8 @@ describe("Notification dispatch", () => {
       expect(body.notified_user_ids).toEqual([recipient]);
       expect(await rowsFor(recipient)).toHaveLength(0);
 
-      await waitForDms(1);
+      // DMs are sent after the response.
+      await waitForServerIdle();
       const dms = await getCapturedSlackDms();
       expect(dms[0].channel).toBe("U_SLACK_ONLY_GENERIC");
     });
@@ -518,9 +510,8 @@ describe("Notification dispatch", () => {
         [toggleOff, revoked].sort()
       );
 
-      // Give the after() hook a beat to (not) fire, then assert the buffer
-      // stayed empty.
-      await new Promise((r) => setTimeout(r, 500));
+      // DMs are sent after the response.
+      await waitForServerIdle();
       expect(await getCapturedSlackDms()).toHaveLength(0);
     });
   });

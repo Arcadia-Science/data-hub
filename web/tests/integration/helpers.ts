@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { makeSignature } from "better-auth/crypto";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -53,7 +53,13 @@ export async function closeTestDb() {
 // on singleton `updated_by → user.id` FKs and wipes the rows regardless
 // of whether they're in the TRUNCATE list. Re-seeding after the clear
 // keeps every test's baseline identical to a fresh global setup.
+//
+// It waits until the servers are idle first. A request's `after()` work goes on
+// after its response, and a query of it that joins two tables can hold one that
+// TRUNCATE needs while it waits for the other, which Postgres ends as a
+// deadlock. Work that finished later would also write into the next test.
 export async function resetDb() {
+  await waitForServerIdle();
   const db = getTestDb();
   await clearAll(db);
   await seedWatcherReleaseConfig(db);
@@ -63,6 +69,26 @@ export async function resetDb() {
     captureBase ? `${captureBase}/webhook` : null
   );
   await seedMcpResource(db, getBaseUrl());
+}
+
+/**
+ * Wait until the test servers have finished the `after()` work of every request
+ * answered so far: notifications, Slack messages, Lambda calls and what the
+ * server does with their answers. Then whatever that work was going to do has
+ * happened, so a test can also use it to check that something did not happen.
+ */
+export async function waitForServerIdle(): Promise<void> {
+  const servers = [getBaseUrl(), process.env.__TEST_LAMBDA_BASE_URL];
+  await Promise.all(
+    servers.map((server) => fetchIdle(`${server}/__test/idle`))
+  );
+}
+
+async function fetchIdle(url: string): Promise<void> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`${url} returned ${res.status}`);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +253,7 @@ export async function clearLambdaInvocations(): Promise<void> {
  * Poll until the stub has recorded at least `count` invocations, then return
  * them. The server invokes the Lambda in `after()`, so a call lands shortly
  * after the response that caused it. To assert that no more arrive, follow
- * this with `waitForLambdaQuiet` and read the record again.
+ * this with `waitForServerIdle` and read the record again.
  */
 export async function waitForLambdaInvocations(
   count: number,
@@ -244,45 +270,6 @@ export async function waitForLambdaInvocations(
   }
   throw new Error(
     `Expected ${count} Lambda invocations, saw ${latest.length} after ${timeoutMs}ms`
-  );
-}
-
-/**
- * Wait `settleMs`, then return what the stub has recorded. For waiting out a
- * response that `setLambdaResponse` holds back, which the record does not
- * show, or for a short check that a request started nothing.
- */
-export async function settleLambdaInvocations(
-  settleMs: number
-): Promise<LambdaInvocation[]> {
-  await new Promise((r) => setTimeout(r, settleMs));
-  return await getLambdaInvocations();
-}
-
-/**
- * Wait until the stub has gone quiet: its count has not changed for `quietMs`.
- * Call it when a test ends. A dispatch that the test started but did not wait
- * for would otherwise reach the stub after the next test has cleared it.
- */
-export async function waitForLambdaQuiet(
-  quietMs = 500,
-  timeoutMs = 10_000
-): Promise<void> {
-  const start = Date.now();
-  let count = (await getLambdaInvocations()).length;
-  let changedAt = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    await new Promise((r) => setTimeout(r, 100));
-    const latest = (await getLambdaInvocations()).length;
-    if (latest !== count) {
-      count = latest;
-      changedAt = Date.now();
-    } else if (Date.now() - changedAt >= quietMs) {
-      return;
-    }
-  }
-  throw new Error(
-    `Lambda stub still receiving invocations after ${timeoutMs}ms`
   );
 }
 
@@ -304,28 +291,66 @@ export function serverLogSize(): number {
   return statSync(getServerLogPath()).size;
 }
 
-/**
- * The server's stderr written after `offset` (from `serverLogSize`). Waits a
- * moment first, because the server's output reaches the file a little after
- * the response is sent.
- */
-export async function readServerLogSince(
-  offset: number,
-  settleMs = 500
-): Promise<string> {
-  await new Promise((r) => setTimeout(r, settleMs));
-  return readFileSync(getServerLogPath()).subarray(offset).toString("utf8");
+function getLambdaServerLogPath(): string {
+  const logPath = process.env.__TEST_LAMBDA_SERVER_LOG;
+  if (!logPath) {
+    throw new Error("__TEST_LAMBDA_SERVER_LOG not set — global setup failed?");
+  }
+  return logPath;
+}
+
+export function lambdaServerLogSize(): number {
+  return statSync(getLambdaServerLogPath()).size;
+}
+
+/** The Lambda-configured server's stderr written after `offset`. */
+export function readLambdaServerLogSince(offset: number): Promise<string> {
+  return readLogSince(
+    process.env.__TEST_LAMBDA_BASE_URL ?? "",
+    getLambdaServerLogPath(),
+    offset
+  );
+}
+
+/** The main server's stderr written after `offset` (from `serverLogSize`). */
+export function readServerLogSince(offset: number): Promise<string> {
+  return readLogSince(getBaseUrl(), getServerLogPath(), offset);
 }
 
 /**
- * Make the stub answer the invocation for one S3 key with an HTTP status
- * (after `delayMs`, to keep the file processing for a while), or close the
- * connection without answering. The plan lasts until `clearLambdaInvocations`
- * or until another plan replaces it.
+ * What `server` has written to `logPath` after `offset`, including everything
+ * it logged for the requests answered so far. Its output reaches the file a
+ * little after it is written, so this has the server log a marker line and
+ * reads up to that.
+ */
+export async function readLogSince(
+  server: string,
+  logPath: string,
+  offset: number
+): Promise<string> {
+  const mark = randomUUID();
+  await fetchIdle(`${server}/__test/idle?mark=${mark}`);
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const log = readFileSync(logPath).subarray(offset).toString("utf8");
+    const end = log.indexOf(`[test-mark] ${mark}\n`);
+    if (end >= 0) {
+      return log.slice(0, end);
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`The marker line never reached ${logPath}`);
+}
+
+/**
+ * Make the stub answer the invocation for one S3 key with an HTTP status, or
+ * close the connection without answering. With `hold`, the answer waits for
+ * `releaseLambdaResponse`, so the file stays processing meanwhile. The plan
+ * lasts until `clearLambdaInvocations` or until another plan replaces it.
  */
 export async function setLambdaResponse(
   key: string,
-  plan: { status: number; delayMs?: number } | { reset: true }
+  plan: { status: number; hold?: boolean } | { reset: true }
 ): Promise<void> {
   const res = await fetch(`${getLambdaStubUrl()}/respond`, {
     method: "POST",
@@ -334,6 +359,54 @@ export async function setLambdaResponse(
   if (!res.ok) {
     throw new Error(`Lambda stub /respond returned ${res.status}`);
   }
+}
+
+/** Send the answer that a `hold` plan is keeping back for `key`. */
+export async function releaseLambdaResponse(key: string): Promise<void> {
+  const res = await fetch(`${getLambdaStubUrl()}/release`, {
+    method: "POST",
+    body: JSON.stringify({ key }),
+  });
+  if (!res.ok) {
+    throw new Error(`Lambda stub /release returned ${res.status}`);
+  }
+}
+
+// Removes the loading fallback of each Suspense boundary that was still pending
+// when the server streamed it. React marks one with `<!--$?-->` and sends the
+// content that replaces it further down the page.
+function withoutPendingFallbacks(html: string): string {
+  let out = "";
+  let kept = 0;
+  let depth = 0;
+  for (const match of html.matchAll(/<!--(\$[?!~]?|\/\$)-->/g)) {
+    const [marker, kind] = match;
+    if (depth === 0) {
+      if (kind === "$?") {
+        out += html.slice(kept, match.index);
+        depth = 1;
+      }
+      continue;
+    }
+    depth += kind === "/$" ? -1 : 1;
+    if (depth === 0) {
+      kept = match.index + marker.length;
+    }
+  }
+  return out + html.slice(kept);
+}
+
+/**
+ * The HTML a page response renders, for asserting on text. It leaves out the
+ * `<script>` blocks, which carry the React payload and on signed-in pages every
+ * changelog entry, and the loading skeletons, which repeat some of a card's
+ * labels.
+ */
+export async function renderedHtml(res: Response): Promise<string> {
+  const html = await res.text();
+  return withoutPendingFallbacks(
+    html.replace(/<script\b[\s\S]*?<\/script>/g, "")
+  );
 }
 
 /**
@@ -497,7 +570,7 @@ export async function getCapturedSlackMessages(): Promise<{ text: string }[]> {
 /** Poll until at least `minCount` webhook payloads arrive or timeout. */
 export async function waitForCapturedSlackMessages(
   minCount: number,
-  { timeoutMs = 3000, intervalMs = 50 } = {}
+  { timeoutMs = 10_000, intervalMs = 50 } = {}
 ): Promise<{ text: string }[]> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
