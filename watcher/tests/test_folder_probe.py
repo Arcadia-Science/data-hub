@@ -44,6 +44,10 @@ def hang(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Hang]:
         yield stub
     finally:
         stub.release.set()
+        # A look whose thread has not reached the stub yet would call the next test's.
+        for thread in threading.enumerate():
+            if thread.name == "folder-probe":
+                thread.join(10)
 
 
 def _problem(probe: FolderProbe, path: Path) -> str | None:
@@ -131,6 +135,7 @@ class TestFolderProbe:
         third = _problem(probe, tmp_path)
 
         assert first == second == third == f"watch_directory not responding: {tmp_path}"
+        _wait_for(lambda: hang.calls)
         # One blocked thread for three looks, not one each.
         assert len(hang.calls) == 1
 
@@ -142,11 +147,20 @@ class TestFolderProbe:
         first = threading.Thread(target=lambda: results.append(_problem(probe, tmp_path)))
         first.start()
         _wait_for(lambda: len(hang.calls) == 1)
-        threading.Timer(0.2, hang.release.set).start()
+        polls: list[None] = []
+
+        def release_once_waiting() -> bool:
+            # The second call comes from inside the wait, so this caller has joined the look.
+            polls.append(None)
+            if len(polls) == 2:
+                hang.release.set()
+            return False
 
         # The first look is still running when this one asks.
-        results.append(_problem(probe, tmp_path))
-        first.join(5)
+        look = probe.look(tmp_path, release_once_waiting)
+        assert look is not None
+        results.append(look.problem)
+        first.join(10)
 
         assert results == [None, None]
         assert len(hang.calls) == 1
@@ -233,14 +247,17 @@ class TestCancel:
     ) -> None:
         # A timeout far past the test, so the cancel is what ends the wait.
         probe = FolderProbe(30)
-        cancel = threading.Event()
-        threading.Timer(0.3, cancel.set).start()
+        polls: list[None] = []
 
-        started = time.monotonic()
-        look = probe.look(tmp_path, cancel.is_set)
+        def cancel_on_the_third_call() -> bool:
+            # The first call is before the look starts, the rest are during the wait.
+            polls.append(None)
+            return len(polls) >= 3
+
+        look = probe.look(tmp_path, cancel_on_the_third_call)
 
         assert look is None
-        assert 0.25 <= time.monotonic() - started < 2
+        assert len(polls) == 3
 
     def test_a_cancel_that_has_already_fired_starts_no_look(
         self, tmp_path: Path, hang: _Hang
@@ -264,6 +281,7 @@ class TestCancel:
 
         # Not started again: the look that is blocked is the one the next caller waits for.
         assert _problem(probe, tmp_path) is not None
+        _wait_for(lambda: hang.calls)
         assert len(hang.calls) == 1
 
 
@@ -285,7 +303,7 @@ class TestNotFound:
             assert not FolderLook(problem=problem).not_found
 
 
-def _wait_for(condition: Any, timeout: float = 5.0) -> None:
+def _wait_for(condition: Any, timeout: float = 10.0) -> None:
     deadline = time.monotonic() + timeout
     while not condition():
         assert time.monotonic() < deadline, "timed out waiting for the condition"

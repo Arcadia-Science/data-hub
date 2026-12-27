@@ -10,6 +10,7 @@ was never touched.
 from __future__ import annotations
 import logging
 import shutil
+import sys
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -27,12 +28,23 @@ from watchdog.events import (
 from data_hub_watcher.monitor import FileMonitor, _EventHandler
 from data_hub_watcher.state import StateDB
 
+# How long watchdog may take to report a change. A busy Mac has delivered file events more
+# than ten seconds late.
+EVENT_TIMEOUT_SECONDS = 60
+
 
 @pytest.fixture()
 def state_db(tmp_path: Path) -> Generator[StateDB, None, None]:
     db = StateDB(tmp_path / "state.db")
     yield db
     db.close()
+
+
+def _wait_until_not_watching(monitor: FileMonitor) -> None:
+    deadline = time.monotonic() + EVENT_TIMEOUT_SECONDS
+    while monitor.is_watching():
+        assert time.monotonic() < deadline, "watchdog still reports the folder as watched"
+        time.sleep(0.02)
 
 
 def _handler(root: Path, on_root_gone: Callable[[], None] | None) -> _EventHandler:
@@ -96,11 +108,13 @@ class TestRootEvents:
 
 
 class TestIsWatching:
-    def _monitor(self, watch_dir: Path, state_db: StateDB) -> FileMonitor:
+    def _monitor(
+        self, watch_dir: Path, state_db: StateDB, stability_period: int = 1
+    ) -> FileMonitor:
         return FileMonitor(
             watch_directory=watch_dir,
             file_patterns=["*.csv"],
-            stability_period=1,
+            stability_period=stability_period,
             on_stable_file=MagicMock(),
             state_db=state_db,
         )
@@ -113,18 +127,28 @@ class TestIsWatching:
     ) -> None:
         watch_dir = tmp_path.resolve() / "watch"
         watch_dir.mkdir()
-        monitor = self._monitor(watch_dir, state_db)
+        # A long stability period, so a file the watch reports stays pending.
+        monitor = self._monitor(watch_dir, state_db, stability_period=3600)
         monitor.start()
         try:
             assert monitor.is_watching()
 
-            # Created again at once: the folder is there, but the one watchdog watched is not.
-            shutil.rmtree(watch_dir)
-            watch_dir.mkdir()
-            deadline = time.monotonic() + 10
-            while monitor.is_watching():
-                assert time.monotonic() < deadline, "watchdog still reports the folder as watched"
+            # On macOS the watch can go live after `start` returns. Write until it reports
+            # the file, so the folder is not deleted before anything watches it.
+            probe = watch_dir / "probe.csv"
+            deadline = time.monotonic() + EVENT_TIMEOUT_SECONDS
+            while probe not in monitor._pending:
+                assert time.monotonic() < deadline, "watchdog never reported the new file"
+                probe.write_text("x")
                 time.sleep(0.02)
+
+            shutil.rmtree(watch_dir)
+            if sys.platform == "darwin":
+                # FSEvents can miss the deletion of a folder that is created again at once.
+                _wait_until_not_watching(monitor)
+            # The folder is there again, but the one watchdog watched is not.
+            watch_dir.mkdir()
+            _wait_until_not_watching(monitor)
         finally:
             monitor.stop()
         assert not monitor.is_watching()

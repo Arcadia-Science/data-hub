@@ -9,6 +9,7 @@ so the tests exercise the actual rebuild, not a stand-in.
 
 from __future__ import annotations
 import collections
+import functools
 import itertools
 import json
 import logging
@@ -29,8 +30,10 @@ import pytest
 import requests
 import yaml
 from watchdog.events import DirDeletedEvent, DirMovedEvent, FileDeletedEvent
+from watchdog.observers.polling import PollingObserver
 
 from data_hub_watcher import folder_probe, models, runtime
+from data_hub_watcher import monitor as monitor_module
 from data_hub_watcher.api_client import DEFAULT_TIMEOUT, ApiError, DataHubClient
 from data_hub_watcher.config_io import load_config, save_config
 from data_hub_watcher.constants import (
@@ -449,25 +452,33 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> None:
         time.sleep(0.01)
 
 
-def _write_until_reported(path: Path, monitor: FileMonitor, timeout: float = 30.0) -> None:
-    """Write *path* again every half second until *monitor* lists it as pending.
+def _signal_on_call(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str) -> threading.Event:
+    """An event that is set when `owner.name` is called, for a test that must act during a wait."""
+    called = threading.Event()
+    real = getattr(owner, name)
 
-    watchdog starts its watch on a thread of its own. On a busy machine a file written right
-    after the monitor starts can come before the watch is running, and that write is never
-    reported. A watch that is running reports the next one. On a busy Mac, file events have
-    also arrived more than ten seconds late, so the wait is long. A watch that reports nothing
-    still fails the test.
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        called.set()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, spy)
+    return called
+
+
+def _is_pending(monitor: FileMonitor, name: str) -> bool:
+    return any(p.name == name for p in list(monitor._pending))
+
+
+@pytest.fixture
+def polling_observer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each `FileMonitor` built from now on watchdog's polling observer.
+
+    It watches from the moment `start` returns, and waits for no operating system events,
+    which on macOS can come seconds late or miss a folder deleted right after the start.
     """
-    deadline = time.monotonic() + timeout
-    while True:
-        path.write_text("a,b\n1,2\n")
-        write_again_at = time.monotonic() + 0.5
-        while time.monotonic() < write_again_at:
-            if any(p.name == path.name for p in list(monitor._pending)):
-                return
-            time.sleep(0.01)
-        if time.monotonic() > deadline:
-            raise AssertionError(f"{path.name} was not reported within {timeout} seconds")
+    monkeypatch.setattr(
+        monitor_module, "Observer", functools.partial(PollingObserver, timeout=0.05)
+    )
 
 
 class TestRebuildDuringPartUploads:
@@ -521,8 +532,8 @@ class TestRebuildDuringPartUploads:
         env.client.request_upload_url.side_effect = presign
         env.client.get_part_urls.side_effect = part_urls
 
-        # Each part reads its body a byte at a time. While `slow` is set, a
-        # part takes about three seconds, far past the drain limit below.
+        # While `slow` is set, a part sends nothing and ends only when it is cut off. The
+        # limit lets a runtime that never cuts it off fail the test instead of hanging.
         slow = threading.Event()
         slow.set()
         lock = threading.Lock()
@@ -537,9 +548,12 @@ class TestRebuildDuringPartUploads:
                 if upload_id == "upload-1":
                     senders.add(threading.current_thread())
             try:
-                while data.read(1):
-                    if slow.is_set():
-                        time.sleep(0.05)
+                give_up_at = time.monotonic() + 30
+                while slow.is_set() and time.monotonic() < give_up_at:
+                    # Reads nothing, and raises once the upload is cut off.
+                    data.read(0)
+                    time.sleep(0.01)
+                data.read()
             finally:
                 with lock:
                     sending[upload_id] -= 1
@@ -1205,6 +1219,7 @@ class TestWatchFolderVanishesWhileWatching:
         assert sup.waiting_reason is None
         assert self._started_messages(self._events(env, sup)) == ["Watcher started on test-host"]
 
+    @pytest.mark.usefixtures("polling_observer")
     def test_it_resumes_when_the_folder_is_back_and_waits_again_when_it_goes_again(
         self, env: _Env
     ) -> None:
@@ -1229,7 +1244,8 @@ class TestWatchFolderVanishesWhileWatching:
         payload = env.client.send_heartbeat.call_args.args[1]
         assert payload["status"] == "watching"
         # The new runtime watches the new folder: a file written to it is picked up.
-        _write_until_reported(env.watch_dir / "RUN002_new.csv", new_rt.monitor)
+        (env.watch_dir / "RUN002_new.csv").write_text("a,b\n1,2\n")
+        _wait_until(lambda: _is_pending(new_rt.monitor, "RUN002_new.csv"))
         events = self._events(env, sup)
         assert self._started_messages(events) == [
             "Watcher started on test-host",
@@ -1320,6 +1336,7 @@ class TestWatchFolderVanishesWhileWatching:
         sup.poll(timeout=0)
         assert sup.rt is rt
 
+    @pytest.mark.usefixtures("polling_observer")
     def test_a_file_monitor_that_stopped_watching_is_rebuilt(self, env: _Env) -> None:
         sup = env.supervisor()
         sup.start()
@@ -1329,8 +1346,7 @@ class TestWatchFolderVanishesWhileWatching:
 
         # Deleted and created again before the watcher looked: the folder is there, but
         # watchdog stopped watching the one that was deleted. The folder comes back only after
-        # watchdog has stopped. Created at once, it sometimes leaves watchdog watching on a
-        # busy macOS machine, and the wait below then times out.
+        # watchdog has stopped, so that it can't miss the deletion.
         shutil.rmtree(env.watch_dir)
         _wait_until(lambda: not old_rt.monitor.is_watching())
         env.watch_dir.mkdir()
@@ -1391,8 +1407,8 @@ class TestWatchFolderVanishesWhileWatching:
         env.client.request_upload_url.side_effect = presign
         env.client.get_part_urls.side_effect = part_urls
 
-        # Each part reads its body a byte at a time. While `slow` is set, a part takes
-        # about three seconds, far past the wait below.
+        # While `slow` is set, a part sends nothing and ends only when it is cut off. The
+        # limit lets a runtime that never cuts it off fail the test instead of hanging.
         slow = threading.Event()
         slow.set()
         lock = threading.Lock()
@@ -1403,9 +1419,12 @@ class TestWatchFolderVanishesWhileWatching:
             with lock:
                 sending[upload_id] += 1
             try:
-                while data.read(1):
-                    if slow.is_set():
-                        time.sleep(0.05)
+                give_up_at = time.monotonic() + 30
+                while slow.is_set() and time.monotonic() < give_up_at:
+                    # Reads nothing, and raises once the upload is cut off.
+                    data.read(0)
+                    time.sleep(0.01)
+                data.read()
             finally:
                 with lock:
                     sending[upload_id] -= 1
@@ -1483,16 +1502,16 @@ class TestWatchFolderVanishesWhileWatching:
     def test_a_look_at_a_hung_share_does_not_hold_the_poll_thread(
         self, env: _Env, monkeypatch: pytest.MonkeyPatch, dead_share: _DeadShare
     ) -> None:
-        # Long enough for the look at start-up, which has to answer, on a slow machine.
-        monkeypatch.setattr(runtime, "FOLDER_PROBE_TIMEOUT_SECONDS", 2)
         sup = env.supervisor()
         sup.start()
         dead_share.install(monkeypatch)
+        # Shortened only now: the look at start-up has to answer, on a slow machine too.
+        sup._probe._timeout = 0.2
 
         started = time.monotonic()
         self._tick(sup)
 
-        # The check gave up on the stat after 2 s, twice (the confirmation too), where an
+        # The check gave up on the stat after 0.2 s, twice (the confirmation too), where an
         # unbounded one would still be waiting for the 30 s the share hangs for.
         assert time.monotonic() - started < 20
         assert sup.rt is None
@@ -1500,7 +1519,7 @@ class TestWatchFolderVanishesWhileWatching:
         assert sup.waiting_reason == reason
         # Both looks waited for the same blocked thread: a share that stays hung costs one
         # thread, not one for each look.
-        assert len(dead_share.calls) == 1
+        _wait_until(lambda: len(dead_share.calls) == 1)
         events = self._events(env, sup)
         assert self._unavailable_reasons(events) == [reason]
         assert self._started_messages(events) == ["Watcher started on test-host"]
@@ -1508,13 +1527,14 @@ class TestWatchFolderVanishesWhileWatching:
     def test_the_waiting_states_look_is_bounded_too(
         self, env: _Env, monkeypatch: pytest.MonkeyPatch, dead_share: _DeadShare
     ) -> None:
-        monkeypatch.setattr(runtime, "FOLDER_PROBE_TIMEOUT_SECONDS", 2)
         sup = env.supervisor()
         sup.start()
         shutil.rmtree(env.watch_dir)
         self._tick(sup)
         assert sup.waiting_reason is not None and "not found" in sup.waiting_reason
         dead_share.install(monkeypatch)
+        # Shortened only now: the looks above have to answer.
+        sup._probe._timeout = 0.2
 
         started = time.monotonic()
         self._waiting_tick(sup)
@@ -1538,16 +1558,15 @@ class TestWatchFolderVanishesWhileWatching:
         shutil.rmtree(env.watch_dir)
         sup._request_folder_check()
         polling = threading.Thread(target=lambda: sup.poll(timeout=0), daemon=True)
+        confirming = _signal_on_call(monkeypatch, sup._stop_requested, "wait")
 
-        started = time.monotonic()
         polling.start()
-        time.sleep(0.3)
+        assert confirming.wait(10), "the check never waited to look again"
         assert polling.is_alive(), "the check should be waiting to look again"
         sup.request_stop()
-        polling.join(5)
+        polling.join(10)
 
         assert not polling.is_alive()
-        assert time.monotonic() - started < 5
         # The stop is the caller's to carry out: nothing was moved or torn down.
         assert sup.rt is rt and sup.waiting_reason is None
 
@@ -1565,12 +1584,10 @@ class TestWatchFolderVanishesWhileWatching:
         polling.start()
         _wait_until(lambda: len(dead_share.calls) == 1)
 
-        started = time.monotonic()
         sup.request_stop()
         polling.join(10)
 
         assert not polling.is_alive()
-        assert time.monotonic() - started < 2
         # The stop is the caller's to carry out: nothing was moved or torn down.
         assert sup.rt is rt and sup.waiting_reason is None
 
@@ -1599,12 +1616,10 @@ class TestWatchFolderVanishesWhileWatching:
             polling.start()
             _wait_until(lambda: len(looks) == 2)
 
-            started = time.monotonic()
             sup.request_stop()
             polling.join(10)
 
             assert not polling.is_alive()
-            assert time.monotonic() - started < 2
             assert sup.rt is rt and sup.waiting_reason is None
         finally:
             release.set()
@@ -1654,16 +1669,15 @@ class TestWatchFolderVanishesWhileWatching:
             shutil.rmtree(env.watch_dir)
             sup._request_folder_check()
             moving = threading.Thread(target=lambda: sup.poll(timeout=0), daemon=True)
+            draining = _signal_on_call(monkeypatch, old_rt.upload_worker, "stop")
             moving.start()
-            time.sleep(0.5)
+            assert draining.wait(10), "the move never waited for the upload"
             assert moving.is_alive(), "the move should be waiting for the upload"
 
-            started = time.monotonic()
             sup.request_stop()
             moving.join(10)
 
             assert not moving.is_alive()
-            assert time.monotonic() - started < 3
             # The runtime is left to `stop`: nothing was parked, and nothing was entered.
             assert sup.rt is old_rt
             assert sup.waiting_reason is None and sup._cut_off == []
@@ -1691,10 +1705,12 @@ class TestWatchFolderVanishesWhileWatching:
         old_rt = sup.rt
         assert old_rt is not None
         real_stop_loop = HeartbeatLoop.stop_loop
+        ticking = threading.Event()
 
         def stop_loop(self_: HeartbeatLoop, *, join_timeout: float | None = None) -> bool:
             # A tick that does not end: the loop is told to stop, and the thread says it is
             # still there.
+            ticking.set()
             real_stop_loop(self_, join_timeout=join_timeout)
             return False
 
@@ -1704,15 +1720,13 @@ class TestWatchFolderVanishesWhileWatching:
         sup._request_folder_check()
         moving = threading.Thread(target=lambda: sup.poll(timeout=0), daemon=True)
         moving.start()
-        time.sleep(0.7)
+        assert ticking.wait(10), "the move never waited for the tick"
         assert moving.is_alive(), "the move should be waiting for the tick"
 
-        started = time.monotonic()
         sup.request_stop()
         moving.join(10)
 
         assert not moving.is_alive()
-        assert time.monotonic() - started < 3
         assert sup.rt is old_rt and sup.waiting_reason is None
 
     def test_an_upload_threads_look_at_the_folder_ends_on_a_stop(
@@ -1731,7 +1745,6 @@ class TestWatchFolderVanishesWhileWatching:
         asking.start()
         _wait_until(lambda: len(dead_share.calls) == 1)
 
-        started = time.monotonic()
         rt.uploader.request_stop()
         asking.join(10)
 
@@ -1739,7 +1752,6 @@ class TestWatchFolderVanishesWhileWatching:
         # it came without waiting for the share.
         assert not asking.is_alive()
         assert answers == [True]
-        assert time.monotonic() - started < 2
 
     # ------------------------------------------------------------------
     # A runtime whose threads can't be cut off doesn't hold the move
@@ -1867,6 +1879,7 @@ class TestWatchFolderVanishesWhileWatching:
         rt.heartbeat.stop_loop()
         rt.local_deletion.stop()
         rt.monitor.stop()
+        rt.upload_worker.stop()
         blocked = threading.Event()
         stuck_threads.append(blocked)
         thread = threading.Thread(target=lambda: blocked.wait(30), daemon=True)
@@ -1878,22 +1891,38 @@ class TestWatchFolderVanishesWhileWatching:
         return rt, blocked
 
     def test_a_config_rebuild_waits_for_the_threads_that_a_move_left_behind(
-        self, env: _Env, stuck_threads: list[threading.Event]
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch, stuck_threads: list[threading.Event]
     ) -> None:
         sup = env.supervisor()
         sup.start()
-        _rt, blocked = self._leave_a_thread_behind(sup, stuck_threads)
+        rt, blocked = self._leave_a_thread_behind(sup, stuck_threads)
+        assert rt.upload_worker is not None and rt.upload_worker._thread is not None
+        old_thread = rt.upload_worker._thread
         env.client.get_latest_config_revision.return_value = _revision(
             2, _settings(env.watch_dir, file_patterns=["*.csv", "*.txt"])
         )
-        threading.Timer(0.6, blocked.set).start()
+        real_wait = sup._stop_requested.wait
 
-        started = time.monotonic()
+        def wait(timeout: float | None = None) -> bool:
+            # The old thread ends only once the rebuild is waiting for it.
+            blocked.set()
+            return real_wait(timeout)
+
+        monkeypatch.setattr(sup._stop_requested, "wait", wait)
+        real_build = runtime.build_runtime
+        old_thread_alive_at_build: list[bool] = []
+
+        def build(**kwargs: Any) -> Any:
+            old_thread_alive_at_build.append(old_thread.is_alive())
+            return real_build(**kwargs)
+
+        monkeypatch.setattr(runtime, "build_runtime", build)
+
         _deliver(sup, 2)
 
         # The config rebuild kept to the rule that no runtime starts next to an old upload
         # thread of the same folder: it waited for it.
-        assert time.monotonic() - started >= 0.5
+        assert old_thread_alive_at_build == [False]
         assert sup._cut_off == []
         assert sup.rt is not None and sup.applied_revision == 2
 
@@ -1953,12 +1982,12 @@ class TestWatchFolderVanishesWhileWatching:
             2, _settings(other, file_patterns=["*.csv", "*.txt"])
         )
 
-        started = time.monotonic()
         _deliver(sup, 2)
 
         # Those threads can't touch the other folder, so the new runtime starts at once, and
         # the old one stays parked, with its state DB open, until its threads have exited.
-        assert time.monotonic() - started < 5
+        assert rt.upload_worker is not None and rt.upload_worker._thread is not None
+        assert rt.upload_worker._thread.is_alive()
         new_rt = sup.rt
         assert new_rt is not None and new_rt is not rt
         assert sup.waiting_reason is None
@@ -1989,16 +2018,15 @@ class TestWatchFolderVanishesWhileWatching:
         )
         sup._on_heartbeat_revision(2)
         applying = threading.Thread(target=lambda: sup.poll(timeout=0), daemon=True)
+        waiting = _signal_on_call(monkeypatch, sup._stop_requested, "wait")
         applying.start()
-        time.sleep(0.5)
+        assert waiting.wait(10), "the change never waited for the thread"
         assert applying.is_alive(), "the change should be waiting for the thread"
 
-        started = time.monotonic()
         sup.request_stop()
         applying.join(10)
 
         assert not applying.is_alive()
-        assert time.monotonic() - started < 3
 
     def test_the_wait_for_the_threads_left_behind_logs_at_an_interval_and_no_faster(
         self,
@@ -2015,6 +2043,16 @@ class TestWatchFolderVanishesWhileWatching:
         env.client.get_latest_config_revision.return_value = _revision(
             2, _settings(env.watch_dir, file_patterns=["*.csv", "*.txt"])
         )
+        # A clock that only the wait moves on, by the step it asks for.
+        now = [1000.0]
+
+        def wait(timeout: float) -> bool:
+            now[0] += timeout
+            return sup._stop_requested.is_set()
+
+        fake_time = SimpleNamespace(monotonic=lambda: now[0], time=time.time, sleep=time.sleep)
+        monkeypatch.setattr(runtime, "time", fake_time)
+        monkeypatch.setattr(sup._stop_requested, "wait", wait)
         caplog.clear()
 
         with caplog.at_level(logging.INFO, logger="data_hub_watcher"):
@@ -2022,9 +2060,9 @@ class TestWatchFolderVanishesWhileWatching:
 
         messages = [r.getMessage() for r in caplog.records]
         waiting = [m for m in messages if "Still waiting for threads of uploads" in m]
-        # About one line each interval, not one at every 0.25 s step, and none of the
-        # monitor's own "stopped" line that asking whether its checker has exited used to log.
-        assert 1 <= len(waiting) <= 4
+        # One line each interval (at 0.5 s and 1 s of the 1.5 s), not one at every 0.25 s
+        # step, and none of the monitor's own "stopped" line.
+        assert len(waiting) == 2
         assert not [m for m in messages if m == "FileMonitor stopped"]
 
     def test_asking_whether_the_threads_have_exited_logs_nothing(
@@ -2289,6 +2327,7 @@ class TestWatchFolderVanishesWhileWatching:
             SimpleNamespace(stat=lambda _p: SimpleNamespace(st_dev=7, st_ino=next(numbers))),
         )
 
+    @pytest.mark.usefixtures("polling_observer")
     def test_an_identity_that_changes_every_time_keeps_the_runtime_watching(
         self, env: _Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
@@ -2326,7 +2365,8 @@ class TestWatchFolderVanishesWhileWatching:
         assert sup.rt is rebuilt
         assert caplog.records == []
         assert sup._next_start_attempt == 0.0
-        _write_until_reported(env.watch_dir / "RUN002_new.csv", rebuilt.monitor)
+        (env.watch_dir / "RUN002_new.csv").write_text("a,b\n1,2\n")
+        _wait_until(lambda: _is_pending(rebuilt.monitor, "RUN002_new.csv"))
         # One rebuild is all it cost: two starts, a resumed message, and no error event.
         events = self._events(env, sup)
         assert self._started_messages(events) == [
@@ -2489,16 +2529,15 @@ class TestWatchFolderVanishesWhileWatching:
             env.watch_dir.mkdir()
             sup._request_folder_check()
             rebuilding = threading.Thread(target=lambda: sup.poll(timeout=0), daemon=True)
+            draining = _signal_on_call(monkeypatch, old_rt.upload_worker, "stop")
             rebuilding.start()
-            time.sleep(0.5)
+            assert draining.wait(10), "the rebuild never waited for the upload"
             assert rebuilding.is_alive(), "the rebuild should be waiting for the upload"
 
-            started = time.monotonic()
             sup.request_stop()
             rebuilding.join(10)
 
             assert not rebuilding.is_alive()
-            assert time.monotonic() - started < 3
             assert sup.rt is old_rt and sup.waiting_reason is None and sup._cut_off == []
         finally:
             share_answers.set()
@@ -2524,9 +2563,14 @@ class TestWatchFolderVanishesWhileWatching:
         # Only a heartbeat tick is left. The upload threads exited, so the message does not
         # blame the share for it.
         assert len(sup._cut_off) == 1
-        assert "heartbeat tick" in caplog.text
-        assert "upload threads" not in caplog.text
-        assert "watch folder's share" not in caplog.text
+        # The runtime's own lines only: a slow observer stop is logged by the monitor, and
+        # its warning names the share too.
+        said = " ".join(
+            r.getMessage() for r in caplog.records if r.name == "data_hub_watcher.runtime"
+        )
+        assert "heartbeat tick" in said
+        assert "upload threads" not in said
+        assert "watch folder's share" not in said
 
     # ------------------------------------------------------------------
     # One failed look is not enough
@@ -2812,12 +2856,10 @@ class TestStopSignal:
         sup = env.supervisor(full_scan_cfg)
         scan = count_scan_entries(after=sup.request_stop, n=3)
 
-        started = time.monotonic()
         sup.start()
 
         # `start` returned at the third entry of 41, not at the end of the walk.
         assert scan.entries_read == 3
-        assert time.monotonic() - started < 5
         rt = sup.rt
         assert rt is not None
         assert not rt.monitor._observer.is_alive()
@@ -2957,20 +2999,23 @@ class TestStopSignal:
         assert scan.entries_read == 3
         assert sup.applied_revision == 2
 
-    def test_request_stop_wakes_a_poll_that_is_waiting(self, env: _Env) -> None:
+    def test_request_stop_wakes_a_poll_that_is_waiting(
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         sup = env.supervisor()
         sup.start()
         returned = threading.Event()
         polling = threading.Thread(
             target=lambda: (sup.poll(timeout=30), returned.set()), daemon=True
         )
+        waiting = _signal_on_call(monkeypatch, sup._wake, "wait")
         polling.start()
-        time.sleep(0.2)
+        assert waiting.wait(10), "the poll never waited"
         assert not returned.is_set()
 
         sup.request_stop()
 
-        assert returned.wait(5), "the poll stayed in its wait after the stop was requested"
+        assert returned.wait(10), "the poll stayed in its wait after the stop was requested"
         assert sup.stop_requested.is_set()
 
     def test_poll_leaves_pending_work_alone_once_a_stop_is_requested(self, env: _Env) -> None:

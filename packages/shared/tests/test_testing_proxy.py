@@ -1,16 +1,19 @@
 """Tests for the fault-injecting proxy, run against a tiny local upstream server."""
 
 from __future__ import annotations
+import contextlib
 import dataclasses
 import hashlib
 import json
 import re
+import select
 import socket
+import socketserver
 import struct
 import sys
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast, get_args
@@ -365,12 +368,20 @@ def test_repeated_response_headers_survive(proxy: FaultProxy) -> None:
     assert raw.count(b"Set-Cookie:") == 2
 
 
-def test_unreachable_upstream_gives_a_502() -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed_port = probe.getsockname()[1]
+@contextlib.contextmanager
+def _port_that_hangs_up() -> Generator[int, None, None]:
+    """A port that closes every connection at once, and that nothing else can take."""
+    with socketserver.TCPServer(("127.0.0.1", 0), socketserver.BaseRequestHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1]
+        finally:
+            server.shutdown()
 
-    with FaultProxy(f"http://127.0.0.1:{closed_port}") as dead_end:
+
+def test_unreachable_upstream_gives_a_502() -> None:
+    with _port_that_hangs_up() as port, FaultProxy(f"http://127.0.0.1:{port}") as dead_end:
         with requests.Session() as http:
             http.trust_env = False
             response = http.get(dead_end.base_url + "/x", timeout=10)
@@ -447,10 +458,35 @@ def test_delay_fault_waits_and_then_forwards(
     assert proxy.requests[0].client_gone is False
 
 
+class _HeldDelays(threading.Event):
+    """Stands in for the proxy's ``closing`` event: a delay lasts until the test sets
+    ``release`` or the proxy goes down, however long the test takes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.release.wait(30)
+        return self.is_set()
+
+    def set(self) -> None:
+        super().set()
+        self.release.set()
+
+
+def _hold_delays(proxy: FaultProxy) -> _HeldDelays:
+    assert proxy._server is not None
+    held = _HeldDelays()
+    proxy._server.closing = held
+    return held
+
+
 @pytest.mark.parametrize("how", ["closes", "resets"])
 def test_delayed_request_is_not_forwarded_if_the_client_hung_up(
     how: str, proxy: FaultProxy, upstream: _FakeUpstream
 ) -> None:
+    delays = _hold_delays(proxy)
     proxy.add_fault("delay", delay_seconds=0.3)
     sock = socket.create_connection(("127.0.0.1", proxy.port), timeout=10)
     sock.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody")
@@ -460,6 +496,10 @@ def test_delayed_request_is_not_forwarded_if_the_client_hung_up(
         # A reset instead of a clean close, as when the client's process is killed.
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _linger_reset())
     sock.close()
+    # The delay ends once the close has reached the proxy's end of the connection.
+    assert proxy._server is not None
+    assert select.select(list(proxy._server._connections), [], [], 10)[0]
+    delays.release.set()
 
     gone = proxy.wait_for_request(lambda r: r.client_gone, timeout=10)
     assert gone.fault_mode == "delay"
@@ -770,6 +810,7 @@ def test_go_down_closes_open_client_connections(proxy: FaultProxy) -> None:
 def test_go_down_abandons_a_request_that_is_being_delayed(
     proxy: FaultProxy, upstream: _FakeUpstream
 ) -> None:
+    _hold_delays(proxy)
     proxy.add_fault("delay", delay_seconds=1.0)
 
     def slow_request() -> int:
@@ -786,9 +827,8 @@ def test_go_down_abandons_a_request_that_is_being_delayed(
         with pytest.raises(requests.ConnectionError):
             future.result(timeout=10)
 
-    # Wait out the whole delay, with room to spare: the abandoned request must not be
-    # sent upstream once the delay is over.
-    time.sleep(2.0)
+    # Going down ended the delay. Give a forward that should not happen time to show up.
+    time.sleep(0.5)
     assert upstream.received == []
 
 
@@ -1021,6 +1061,7 @@ def test_wait_for_request_times_out_and_lists_what_was_seen(
 def test_wait_for_request_sees_a_request_that_is_still_being_delayed(
     proxy: FaultProxy, http: requests.Session
 ) -> None:
+    delays = _hold_delays(proxy)
     proxy.add_fault("delay", delay_seconds=1.0)
     outcome: list[int] = []
     thread = threading.Thread(target=lambda: outcome.append(_get(http, proxy).status_code))
@@ -1029,6 +1070,7 @@ def test_wait_for_request_sees_a_request_that_is_still_being_delayed(
         in_flight = proxy.wait_for_request(lambda r: r.fault_mode == "delay", timeout=10)
         assert in_flight.upstream_status is None
     finally:
+        delays.release.set()
         thread.join()
 
     assert outcome == [200]

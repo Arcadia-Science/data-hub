@@ -89,6 +89,8 @@ class TestParallelWriters:
         stop = threading.Event()
         write_errors: list[BaseException] = []
         read_errors: list[BaseException] = []
+        wrote = threading.Event()
+        read_after_write = [threading.Event(), threading.Event()]
 
         def writer() -> None:
             i = 0
@@ -103,33 +105,43 @@ class TestParallelWriters:
                         mtime=1_700_000_000.0 + i,
                     )
                     i += 1
+                    wrote.set()
             except BaseException as exc:
                 write_errors.append(exc)
 
-        def reader() -> int:
+        def reader(done_one: threading.Event) -> int:
             count = 0
             try:
                 while not stop.is_set():
+                    after_write = wrote.is_set()
                     # Both helpers should be safe to call from any
                     # thread now that each opens its own connection
                     # lazily on first access.
                     _ = list(state_db.iter_uploaded_stat_keys())
                     _ = state_db.is_uploaded("writer-0.nd2", "sha-0", "s3/writer/0.nd2")
                     count += 1
+                    if after_write:
+                        done_one.set()
             except BaseException as exc:
                 read_errors.append(exc)
             return count
 
         threads = [
             threading.Thread(target=writer, name="writer", daemon=True),
-            threading.Thread(target=reader, name="reader-1", daemon=True),
-            threading.Thread(target=reader, name="reader-2", daemon=True),
+            threading.Thread(
+                target=reader, args=(read_after_write[0],), name="reader-1", daemon=True
+            ),
+            threading.Thread(
+                target=reader, args=(read_after_write[1],), name="reader-2", daemon=True
+            ),
         ]
         for t in threads:
             t.start()
         # Brief contention window; long enough to exercise interleaving
         # without slowing the test suite noticeably.
         threading.Event().wait(0.4)
+        # Each reader has read while the writer was at work, however late it started.
+        overlapped = [event.wait(30) for event in read_after_write]
         stop.set()
         for t in threads:
             t.join(timeout=5.0)
@@ -137,6 +149,7 @@ class TestParallelWriters:
 
         assert write_errors == [], f"writer raised: {write_errors!r}"
         assert read_errors == [], f"reader raised: {read_errors!r}"
+        assert overlapped == [True, True]
 
 
 class TestPerThreadConnections:
@@ -154,7 +167,8 @@ class TestPerThreadConnections:
 
         t = threading.Thread(target=grab_conn)
         t.start()
-        t.join(timeout=2.0)
+        t.join(timeout=30)
+        assert not t.is_alive()
 
         assert worker_conn is not None
         assert worker_conn is not main_conn
@@ -183,7 +197,8 @@ class TestClose:
         for t in threads:
             t.start()
         for t in threads:
-            t.join(timeout=2.0)
+            t.join(timeout=30)
+            assert not t.is_alive()
 
         # Plus the main-thread connection (from __init__'s
         # ``_create_tables``).
