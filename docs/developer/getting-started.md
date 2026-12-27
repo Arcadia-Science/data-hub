@@ -149,13 +149,13 @@ This runs both Python and web app checks:
 ## Running tests
 
 ```sh
-# Python unit tests only.
+# Python unit tests only (in parallel).
 make py-test-unit
 
 # Python integration tests (requires Postgres + builds/starts Next.js).
 make py-test-integration
 
-# All Python tests.
+# All Python tests: the unit tests, then the integration tests.
 make py-test
 
 # Web app unit + in-memory MCP tests (no external services).

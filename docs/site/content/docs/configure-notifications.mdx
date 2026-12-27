@@ -1,6 +1,6 @@
 ---
 title: Configure notifications
-description: Choose in-app and Slack notifications for new runs, instruments that go offline, comments, failed uploads, service messages, and feedback, including per-instrument subscriptions and personal Slack direct messages.
+description: Choose in-app and Slack notifications for new runs, instruments that go offline, comments, failed uploads, feedback, and messages from integrations, pick the instruments you follow, and connect Slack for direct messages.
 contentType: How-to
 ---
 
@@ -15,34 +15,41 @@ Data Hub can notify you in the app and in Slack when:
 - A script sends you a message
 - Feedback you sent is closed
 
-To choose, open **Settings → Notifications** while signed in. Everything on that page is a personal choice that affects only you.
+To choose, open **Settings → Notifications** while signed in. Everything on that page is a personal choice that affects only you, and each switch saves as soon as you flip it. The top of the page says **Saved just now** once it has.
 
-![Settings Notifications page with in-app preferences and the notification bell](/images/notifications.webp)
+![Settings Notifications page with the events table, the instruments you follow, and the Slack connection](/images/notifications.webp)
 
 Only admins can change the connections the whole workspace shares, such as the [Slack channel for new runs](/docs/integrations#slack-channel) and the [Slack app behind direct messages](/docs/integrations#slack-app). They’re under **Settings → Integrations**. See [Set up integrations](/docs/integrations).
 
-You set in-app and Slack notifications separately, so you can turn on either one for a type without the other.
+## Events [#events]
 
-## In-app preferences [#in-app-preferences]
+The **Events** table has two switches for each event: **In-app** for the bell and **Slack** for a direct message. They’re independent, so you can get an event in the app, in Slack, in both or in neither. The Slack switches stay off until you [connect Slack](#slack-direct-messages).
 
-| Setting | Effect |
+| Event | What you hear about |
 | --- | --- |
-| **Mute new-run notifications** | Hides new-run notifications in the bell for every instrument. Offline alerts and your per-instrument choices stay as they are. |
-| **Instruments that go offline** | Notify when an instrument you subscribe to has been offline for 30 minutes, and again when it’s back online. See [When an instrument goes offline](#instrument-offline). |
-| **Comments on runs you ran** | Notify when someone comments on a run you’re attributed to. |
-| **Replies to your comments** | Notify when someone comments on a run you previously commented on. |
-| **Uploads that failed** | Notify when the watcher gives up on files you requested, for example because their folder is no longer on the instrument PC. You get one notification per run and reason. See [When an upload fails](/docs/browse-runs#upload-failed). |
-| **Service notifications** | Show messages that integrations and scripts send you through the API. |
-| **Updates on your feedback** | Notify when a [feedback report](/docs/send-feedback) you sent is resolved or declined. |
-| **New feedback** | Admins only. Notify when someone sends feedback about Data Hub. |
+| **New runs** | New runs on the [instruments you follow](#instruments-you-follow). |
+| **Offline for 30 minutes** | An instrument you follow has been offline for 30 minutes, and again when it’s back online. See [When an instrument goes offline](#instrument-offline). |
+| **Comments on your runs** | Someone comments on a run you’re attributed to. |
+| **Replies to your comments** | Someone comments on a run you previously commented on. |
+| **Failed uploads** | The watcher gives up on files you requested, for example because their folder is no longer on the instrument PC. You get one notification per run and reason. See [When an upload fails](/docs/browse-runs#upload-failed). |
+| **Updates on your feedback** | A [feedback report](/docs/send-feedback) you sent is resolved or declined. |
+| **New feedback** | Admins only. Someone sends feedback about Data Hub. |
+| **Messages from integrations** | Integrations and scripts send you a message through the API, for example a suggestion that a run might be yours to claim. |
 
-### Per-instrument subscriptions [#per-instrument-subscriptions]
+Turning off **New runs** in the app keeps them out of the bell for every instrument. You still hear when the instruments you follow go offline, and Slack messages for new runs still arrive if their switch is on.
 
-Under **Per-instrument**, turn on the instruments you want to hear about. A subscription covers the instrument’s new runs and its outages. **Mute new-run notifications** silences only the new runs, so your subscriptions still bring offline alerts while it’s on. You can also subscribe from the notifications switch on an instrument’s page, or from the instruments table’s notifications column when that column is shown.
+## Instruments you follow [#instruments-you-follow]
+
+**Instruments you follow** lists the instruments you want to hear about. Following an instrument covers its new runs and its outages.
+
+- To follow another instrument, choose **Add instrument** and pick it from the list.
+- To stop following one, choose the **×** next to its name.
+
+You can also follow an instrument from the notifications switch on its page, or from the instruments table’s notifications column when that column is shown.
 
 ### When an instrument goes offline [#instrument-offline]
 
-When an instrument you subscribe to shows **Offline** for 30 minutes in a row, Data Hub tells you once, with the reason from the [notice on its page](/docs/troubleshoot-a-watcher). When its badge is **Online** again, you get a second notification that says how long it was offline.
+When an instrument you follow shows **Offline** for 30 minutes in a row, Data Hub tells you once, with the reason from the [notice on its page](/docs/troubleshoot-a-watcher). When its badge is **Online** again, you get a second notification that says how long it was offline.
 
 Any reason for **Offline** counts:
 
@@ -72,17 +79,12 @@ The bell icon in the app lists recent notifications:
 
 ## Slack direct messages [#slack-direct-messages]
 
-Connect your Slack account on the same settings page to receive matching events as personal direct messages. After connecting, choose which types also go to Slack:
+Under **Slack**, choose **Connect Slack** to get events as personal direct messages from the Data Hub app. Then turn on the events you want in the **Slack** column of the [Events](#events) table. You have to connect with your organization’s Slack workspace, and Data Hub rejects any other workspace.
 
-- New instrument runs, for the instruments you subscribe to (the new-run mute applies only to the bell)
-- Instruments that go offline, for the instruments you subscribe to
-- Comments on runs you ran
-- Replies to your comments
-- Uploads that failed
-- Service notifications
-- Updates on your feedback
-- New feedback (admins only)
+The badge next to **Direct messages** shows where your connection stands:
 
-Disconnect or reconnect from the same card. You have to connect with your organization’s Slack workspace, and Data Hub rejects any other workspace.
+- **Connected**: Slack messages arrive. Choose **Disconnect** to stop them all.
+- **Not connected**: choose **Connect Slack**.
+- **Reconnect needed**: Slack could no longer deliver a message to you, for example because your Slack account left the workspace or was deactivated. Choose **Reconnect**.
 
-If **Connect to Slack** is missing or doesn’t finish, an admin hasn’t set up the Slack app yet. See [Slack app for direct messages](/docs/integrations#slack-app).
+If **Connect Slack** doesn’t finish, an admin hasn’t set up the Slack app yet. See [Slack app for direct messages](/docs/integrations#slack-app).

@@ -71,8 +71,11 @@ jobs:
       - name: Install Python packages
         run: uv sync --all-packages
 
-      - name: Run all Python tests
-        run: make py-test
+      - name: Run Python unit tests
+        run: make py-test-unit
+
+      - name: Run Python integration tests
+        run: make py-test-integration
 
       # The docs site renders its watcher CLI reference from a committed
       # snapshot. Regenerate it and fail if the committed copy differs (or is

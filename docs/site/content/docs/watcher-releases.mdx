@@ -45,9 +45,9 @@ Approve the `pypi` deployment under **Actions → Publish watcher** in GitHub.
 </Step>
 
 <Step>
-In **Settings → Watchers**, pick the new version under **Latest version**. The list comes from PyPI, so a release shows up as soon as PyPI publishes it. If PyPI can’t be reached, you can type the version instead. Each environment has its own setting, so set `staging` first and `production` once it looks good.
+In **Settings → Watchers**, under **Updates**, choose **Change** beside **Latest version** (**Set** if none is set), pick the new version, and choose **Save**. The list comes from PyPI, so a release shows up as soon as PyPI publishes it. If PyPI can’t be reached, you can type the version instead. Each environment has its own setting, so set `staging` first and `production` once it looks good.
 
-![Settings Watchers page with Latest version and release controls, above the list of all watchers](/images/settings-watchers.webp)
+![Settings Watchers page with the Updates card for the latest and minimum versions and Mandatory update, above the list of all watchers](/images/settings-watchers.webp)
 </Step>
 
 </Steps>
@@ -58,15 +58,17 @@ Save **Latest version** only after the new version is on PyPI. If you save it ea
 
 ## Release settings [#release-config-fields]
 
-| Field | Purpose |
+The **Updates** card under **Settings → Watchers** holds three settings. Each version has its own **Change** button, which opens a small form with its own **Save**. **Mandatory update** is a switch that saves as soon as you flip it. The line at the bottom of the card says when the settings last changed, and who changed them.
+
+| Setting | Purpose |
 | --- | --- |
 | **Latest version** | The version watchers update to. Leave it blank to pause automatic updates. |
-| **Minimum supported version** | Optional. A watcher older than this has its heartbeats rejected with `426 Upgrade Required`, so it shows as unresponsive until it updates. It still checks for updates every hour, so it upgrades itself as long as **Latest version** is newer. Leave it blank for no minimum. |
+| **Minimum version** | Optional. A watcher older than this has its heartbeats rejected with `426 Upgrade Required`, so it shows as unresponsive until it updates. It still checks for updates every hour, so it upgrades itself as long as **Latest version** is newer. Leave it blank for no minimum. |
 | **Mandatory update** | Moves every watcher to **Latest version** at its next hourly check, without waiting until it’s idle, and also moves newer watchers back. See [Mandatory updates](#mandatory-updates). Has no effect while **Latest version** is blank. |
 
 ## Watch the rollout [#watch-the-rollout]
 
-Below the release form, the **All watchers** heading shows “*N* out of *M* on the latest version”. It’s green when every active watcher runs that version or a newer one, and amber while some are behind. The **Version** column shows each watcher’s version, and a watcher’s own page says **Up to date**, or **Update available** with the latest version. See [Manage the watcher fleet](/docs/manage-watchers#all-watchers).
+The badge beside the **Watchers** title shows “*N* of *M* on the latest version”. It’s green when every active watcher runs that version or a newer one, and amber while some are behind. The **Version** column shows each watcher’s version, and a watcher’s own page says **Up to date**, or **Update available** with the latest version. See [Manage the watcher fleet](/docs/manage-watchers#all-watchers).
 
 ## Mandatory updates [#mandatory-updates]
 
@@ -85,7 +87,7 @@ Watchers never move to an older version on their own, so a rollback needs **Mand
 <Steps>
 
 <Step>
-If **Minimum supported version** is above the version you’re rolling back to, lower it first. Otherwise the rolled-back watchers can’t check in.
+If **Minimum version** is above the version you’re rolling back to, lower it first. Otherwise the rolled-back watchers can’t check in.
 </Step>
 
 <Step>
@@ -93,7 +95,7 @@ Set **Latest version** to the older version for each affected environment, and t
 </Step>
 
 <Step>
-Wait for the next hourly check, and watch the **Version** column in **All watchers**. The heading count treats a newer version as current, so it can read green before every watcher has moved back.
+Wait for the next hourly check, and watch the **Version** column in **All watchers**. The badge beside the title treats a newer version as current, so it can read green before every watcher has moved back.
 </Step>
 
 <Step>

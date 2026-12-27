@@ -16,8 +16,9 @@ Runs when a change touches `lambda/`, `packages/`, `watcher/` (which includes th
 
 - Starts a Postgres 17 service container.
 - Installs both Node.js 24 and Python packages.
-- `make py-test` — runs all pytest tests (unit and integration). Integration tests build and start a real Next.js production server, seed a test database, and exercise the Lambda and watcher against the live API.
+- `make py-test-unit` — runs the pytest unit tests in parallel with pytest-xdist (`-n auto`, one worker per CPU). See [Testing](testing.md#parallel-runs).
   It includes `watcher/tests/test_e2e_catalog.py`, which checks that the watcher end-to-end tests and their transition catalog agree (see [Testing](testing.md#the-transition-catalog)). The end-to-end tests themselves are not run here.
+- `make py-test-integration` — runs the integration tests in one process. They build and start a real Next.js production server, seed a test database, and exercise the Lambda and watcher against the live API.
 - `make py-watcher-cli-catalog`, then fails if `docs/site/src/lib/cli-catalog.snapshot.json` changed. The docs site renders its watcher CLI reference from that committed file, so a change to the CLI or a watcher version bump has to commit the regenerated snapshot. The MCP docs bundle embeds the same page, so run `make docs-catalogs` and commit both files, or `docs-lint.yml` fails next.
 
 ### TypeScript lint and typecheck (`typescript-lint.yml`)

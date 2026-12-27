@@ -1,7 +1,11 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { Slot } from "radix-ui";
 import type * as React from "react";
-import { RED_BADGE_COLORS } from "@/lib/ui-classes";
+import {
+  AMBER_BADGE_COLORS,
+  GREEN_BADGE_COLORS,
+  RED_BADGE_COLORS,
+} from "@/lib/ui-classes";
 import { cn } from "@/lib/utils";
 
 const badgeVariants = cva(
@@ -14,6 +18,10 @@ const badgeVariants = cva(
         secondary:
           "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300 [a]:hover:bg-slate-100 dark:[a]:hover:bg-slate-900",
         destructive: `${RED_BADGE_COLORS} [a]:hover:bg-red-100 dark:[a]:hover:bg-red-800`,
+        // Settings pages use four kinds only: `success`, `secondary` for
+        // neutral, `warning`, and `destructive` for danger.
+        success: `${GREEN_BADGE_COLORS} [a]:hover:bg-green-100 dark:[a]:hover:bg-green-800`,
+        warning: `${AMBER_BADGE_COLORS} [a]:hover:bg-amber-100 dark:[a]:hover:bg-amber-900`,
         outline:
           "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300 [a]:hover:bg-slate-100 dark:[a]:hover:bg-slate-900",
         ghost:

@@ -402,6 +402,27 @@ def _wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> None:
         time.sleep(0.01)
 
 
+def _write_until_reported(path: Path, monitor: FileMonitor, timeout: float = 30.0) -> None:
+    """Write *path* again every half second until *monitor* lists it as pending.
+
+    watchdog starts its watch on a thread of its own. On a busy machine a file written right
+    after the monitor starts can come before the watch is running, and that write is never
+    reported. A watch that is running reports the next one. On a busy Mac, file events have
+    also arrived more than ten seconds late, so the wait is long. A watch that reports nothing
+    still fails the test.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        path.write_text("a,b\n1,2\n")
+        write_again_at = time.monotonic() + 0.5
+        while time.monotonic() < write_again_at:
+            if any(p.name == path.name for p in list(monitor._pending)):
+                return
+            time.sleep(0.01)
+        if time.monotonic() > deadline:
+            raise AssertionError(f"{path.name} was not reported within {timeout} seconds")
+
+
 class TestRebuildDuringPartUploads:
     """A rebuild while a large file's parts upload on their own threads (watcher 1.3.0)."""
 
@@ -1167,8 +1188,7 @@ class TestWatchFolderVanishesWhileWatching:
         payload = env.client.send_heartbeat.call_args.args[1]
         assert payload["status"] == "watching"
         # The new runtime watches the new folder: a file written to it is picked up.
-        (env.watch_dir / "RUN002_new.csv").write_text("a,b\n1,2\n")
-        _wait_until(lambda: any(p.name == "RUN002_new.csv" for p in list(new_rt.monitor._pending)))
+        _write_until_reported(env.watch_dir / "RUN002_new.csv", new_rt.monitor)
         events = self._events(env, sup)
         assert self._started_messages(events) == [
             "Watcher started on test-host",
@@ -1267,10 +1287,12 @@ class TestWatchFolderVanishesWhileWatching:
         assert old_rt.monitor.is_watching()
 
         # Deleted and created again before the watcher looked: the folder is there, but
-        # watchdog stopped watching the one that was deleted.
+        # watchdog stopped watching the one that was deleted. The folder comes back only after
+        # watchdog has stopped. Created at once, it sometimes leaves watchdog watching on a
+        # busy macOS machine, and the wait below then times out.
         shutil.rmtree(env.watch_dir)
-        env.watch_dir.mkdir()
         _wait_until(lambda: not old_rt.monitor.is_watching())
+        env.watch_dir.mkdir()
         self._tick(sup)
 
         new_rt = sup.rt
@@ -2262,8 +2284,7 @@ class TestWatchFolderVanishesWhileWatching:
         assert sup.rt is rebuilt
         assert caplog.records == []
         assert sup._next_start_attempt == 0.0
-        (env.watch_dir / "RUN002_new.csv").write_text("a,b\n1,2\n")
-        _wait_until(lambda: any(p.name == "RUN002_new.csv" for p in list(rebuilt.monitor._pending)))
+        _write_until_reported(env.watch_dir / "RUN002_new.csv", rebuilt.monitor)
         # One rebuild is all it cost: two starts, a resumed message, and no error event.
         events = self._events(env, sup)
         assert self._started_messages(events) == [

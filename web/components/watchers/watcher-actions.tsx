@@ -1,6 +1,6 @@
 "use client";
 
-import { EllipsisVertical } from "lucide-react";
+import { Ellipsis } from "lucide-react";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -36,7 +36,7 @@ export function WatcherActions({ watcher }: { watcher: WatcherActionTarget }) {
             type="button"
             variant="ghost"
           >
-            <EllipsisVertical className="size-4" />
+            <Ellipsis className="size-4" />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-44">

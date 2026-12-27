@@ -1,120 +1,76 @@
-"use client";
-
-import { SlackConnectionCard } from "@/components/notifications/slack-connection-card";
-import { Card, CardContent, CardFooter } from "@/components/ui/card";
+import {
+  SettingsCard,
+  SettingsSection,
+} from "@/components/settings/settings-section";
 import { Skeleton } from "@/components/ui/skeleton";
 
-function NotificationFieldSkeleton({
-  twoLineDescription = false,
-  labelWidth = "w-56",
-}: {
-  twoLineDescription?: boolean;
-  labelWidth?: string;
-}) {
+// Rows in each group of the events table, as a member sees it. Admins also
+// get "New feedback" in the third group, Feedback.
+const MEMBER_GROUP_ROWS = [2, 3, 1, 1];
+const FEEDBACK_GROUP = 2;
+
+// Same columns as the events table, whose Slack column holds the right padding.
+function EventRowSkeleton() {
   return (
-    <div className="flex w-full flex-row items-start gap-3">
-      <div className="flex min-w-0 flex-auto flex-col gap-1.5">
-        <Skeleton className={`h-4 ${labelWidth}`} />
-        {twoLineDescription ? (
-          <>
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-4/5" />
-          </>
-        ) : (
-          <Skeleton className="h-4 w-80" />
-        )}
+    <div className="grid grid-cols-[minmax(0,1fr)_4rem_5.25rem] items-center py-3 pl-5 sm:grid-cols-[minmax(0,1fr)_5.5rem_6.75rem]">
+      <Skeleton className="h-4 w-44 max-w-full" />
+      <Skeleton className="mx-auto h-[18px] w-8 rounded-full" />
+      <div className="flex justify-center pr-5">
+        <Skeleton className="h-[18px] w-8 rounded-full" />
       </div>
-      <Skeleton className="h-5 w-8 shrink-0 rounded-full" />
     </div>
   );
 }
 
-function InstrumentNotificationFieldSkeleton() {
-  return (
-    <div className="flex w-full flex-row items-center gap-3">
-      <Skeleton className="h-4 w-52" />
-      <Skeleton className="ml-auto h-5 w-8 shrink-0 rounded-full" />
-    </div>
-  );
-}
-
-function NotificationsInAppCardSkeleton({
-  instrumentRows = 8,
+/** Mirrors `NotificationSettings` so the streamed page swaps in cleanly. */
+export function NotificationsSettingsSkeleton({
   isAdmin = false,
 }: {
-  instrumentRows?: number;
   isAdmin?: boolean;
 }) {
-  return (
-    <Card>
-      <CardContent>
-        <div className="flex flex-col gap-7">
-          <NotificationFieldSkeleton twoLineDescription />
-          <div className="border-t" />
-          <NotificationFieldSkeleton labelWidth="w-48" />
-          <NotificationFieldSkeleton labelWidth="w-40" />
-          <NotificationFieldSkeleton labelWidth="w-52" />
-          {isAdmin ? <NotificationFieldSkeleton labelWidth="w-36" /> : null}
-        </div>
-      </CardContent>
-      <div className="border-t" />
-      <CardContent>
-        <div className="mb-4">
-          <Skeleton className="h-4 w-28" />
-          <Skeleton className="mt-1 h-4 w-full max-w-lg" />
-        </div>
-        <div className="flex flex-col gap-7">
-          {Array.from({ length: instrumentRows }).map((_, i) => (
-            <InstrumentNotificationFieldSkeleton key={i} />
-          ))}
-        </div>
-      </CardContent>
-      <CardFooter className="border-t">
-        <div className="flex w-full items-center justify-end">
-          <Skeleton className="h-9 w-16" />
-        </div>
-      </CardFooter>
-    </Card>
+  const groupRows = MEMBER_GROUP_ROWS.map((rows, index) =>
+    isAdmin && index === FEEDBACK_GROUP ? rows + 1 : rows
   );
-}
-
-function SlackConnectionSectionSkeleton() {
-  return (
-    <>
-      <SlackConnectionCard.SectionHeader
-        connected={false}
-        revoked={false}
-        slackTeamName={null}
-      />
-      <Card>
-        <CardContent>
-          <Skeleton className="h-9 w-36" />
-        </CardContent>
-      </Card>
-    </>
-  );
-}
-
-/** Mirrors `NotificationsSettingsForm` layout so streamed settings swap in cleanly. */
-export function NotificationsSettingsFormSkeleton({
-  instrumentRows = 8,
-  isAdmin = false,
-}: {
-  instrumentRows?: number;
-  isAdmin?: boolean;
-}) {
   return (
     <div
       aria-busy="true"
       aria-label="Loading notification settings"
-      className="flex flex-col gap-6"
+      className="flex flex-col gap-8"
       role="status"
     >
-      <NotificationsInAppCardSkeleton
-        instrumentRows={instrumentRows}
-        isAdmin={isAdmin}
-      />
-      <SlackConnectionSectionSkeleton />
+      <SettingsSection title="Events">
+        <SettingsCard>
+          <div className="border-b px-5 py-2.5">
+            <Skeleton className="h-3 w-12" />
+          </div>
+          {groupRows.map((rows, group) => (
+            <div className={group > 0 ? "border-t" : undefined} key={group}>
+              <div className="px-5 pt-4 pb-1">
+                <Skeleton className="h-3 w-28" />
+              </div>
+              {Array.from({ length: rows }, (_, row) => (
+                <EventRowSkeleton key={row} />
+              ))}
+            </div>
+          ))}
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Instruments you follow">
+        <SettingsCard className="flex flex-wrap gap-2 px-5 py-4">
+          <Skeleton className="h-8 w-32 rounded-lg" />
+          <Skeleton className="h-8 w-24 rounded-lg" />
+          <Skeleton className="h-8 w-36 rounded-lg" />
+        </SettingsCard>
+      </SettingsSection>
+      <SettingsSection title="Slack">
+        <SettingsCard className="flex items-center justify-between gap-4 px-5 py-4">
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-4 w-40" />
+            <Skeleton className="h-4 w-64" />
+          </div>
+          <Skeleton className="h-8 w-24" />
+        </SettingsCard>
+      </SettingsSection>
     </div>
   );
 }
