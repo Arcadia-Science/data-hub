@@ -92,6 +92,21 @@ describe("watcherClientFrom", () => {
   });
 });
 
+describe("the local deletion feature", () => {
+  it.each([
+    ["1.6.0", true],
+    ["1.7.2", true],
+    ["1.5.0", false],
+    ["1.6.0rc1", false],
+    ["not-a-version", false],
+    [null, false],
+  ])("with version %s: %s", (version, isSupported) => {
+    expect(
+      watcherClientFrom(requestWith(version)).supports("localDeletion")
+    ).toBe(isSupported);
+  });
+});
+
 function requestSupports(version: string | null): boolean {
   return watcherClientFrom(requestWith(version)).supports(
     "renameDuplicateFilenames"

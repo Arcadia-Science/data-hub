@@ -110,6 +110,25 @@ export const KEPT_REASONS_BY_EVENT = {
   Record<LocalStateEvent, readonly LocalKeptReason[]>
 >;
 
+const RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
+
+// Reasons that can pass on their own, so the file is tried again a day later.
+// The others need someone to act.
+const RETRIED_KEPT_REASONS: readonly LocalKeptReason[] = [
+  "locked",
+  "s3_unverified",
+];
+
+/** When a file kept for this reason may be tried again. Null means never. */
+export function keptRetryAfter(
+  reason: LocalKeptReason,
+  now: Date
+): Date | null {
+  return RETRIED_KEPT_REASONS.includes(reason)
+    ? new Date(now.getTime() + RETRY_AFTER_MS)
+    : null;
+}
+
 /** The states of a file that is no longer on the instrument PC. */
 export const GONE_LOCAL_STATES = [
   "deleted",

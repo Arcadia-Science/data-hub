@@ -70,6 +70,27 @@ const MACHINE_ROUTES: {
     },
   },
   {
+    method: "POST",
+    path: `/api/v1/watchers/${WATCHER_ID}/local-deletions/list`,
+    body: { watch_directory: "/data" },
+  },
+  {
+    method: "POST",
+    path: `/api/v1/watchers/${WATCHER_ID}/local-deletions/1/confirm`,
+    body: {
+      watch_directory: "/data",
+      policy_version: 1,
+      size_bytes: 1,
+      crc64nvme: "AAAAAAAAAAA=",
+      dry_run: false,
+    },
+  },
+  {
+    method: "POST",
+    path: `/api/v1/watchers/${WATCHER_ID}/local-deletions/results`,
+    body: { results: [] },
+  },
+  {
     method: "GET",
     path: `/api/v1/watchers/${WATCHER_ID}/config-checksum`,
   },

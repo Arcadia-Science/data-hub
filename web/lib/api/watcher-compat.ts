@@ -26,6 +26,10 @@ export const WATCHER_FEATURES = {
   // folder-change work that the push did. The Settings tab reads this from
   // the stored `watchers.watcher_version` to hide the raw YAML.
   settingsFromServer: "1.5.0",
+  // The watcher asks which uploaded files to delete from the instrument PC,
+  // and confirms each one. For an older watcher the three `local-deletions`
+  // routes act as if the instrument's retention mode were `off`.
+  localDeletion: "1.6.0",
 } as const satisfies Record<string, string>;
 
 export type WatcherFeature = keyof typeof WATCHER_FEATURES;

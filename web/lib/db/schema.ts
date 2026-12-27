@@ -69,6 +69,16 @@ export const watcherEventTypeEnum = pgEnum("watcher_event_type", [
   // The watcher reported files it gave up on, and the server marked them
   // `upload_failed`: one event per run and reason. Only the server writes it.
   "uploads_failed",
+  // Local retention, written only by the server (`lib/api/local-deletion/`).
+  // Files the watcher deleted from the instrument PC, or in a dry run
+  // (`details.dry_run`) would have deleted.
+  "local_files_deleted",
+  // Files that were due to be deleted from the PC and weren't: left alone, or
+  // not there. In a dry run, files that would not have been deleted.
+  "local_files_kept",
+  // Someone changed the instrument's retention setting, or a new watcher's
+  // registration moved it from Delete to Dry run.
+  "local_retention_changed",
 ]);
 
 export const uploadModeEnum = pgEnum("upload_mode", ["auto", "manual"]);
@@ -148,6 +158,24 @@ export const fileLocalKeptReasonEnum = pgEnum("file_local_kept_reason", [
   "unsafe_path",
   // S3 couldn't confirm that it holds the file.
   "s3_unverified",
+]);
+
+// What happens to an instrument's uploaded files on its PC once their run has
+// been quiet for `instruments.local_retention_days`. The changes between these
+// are in `lib/api/local-deletion/policy-transitions.ts`.
+export const localRetentionModeEnum = pgEnum("local_retention_mode", [
+  // Nothing. The default.
+  "off",
+  // Every check runs and nothing is deleted. The results are counted.
+  "dry_run",
+  // The watcher deletes each file that the server confirms is in S3.
+  "delete",
+]);
+
+// Why a watcher only does dry runs, whatever its instrument's setting says.
+export const watcherDryRunReasonEnum = pgEnum("watcher_dry_run_reason", [
+  // It isn't connected to production, and its PC didn't opt in to deleting.
+  "environment",
 ]);
 
 export const archiveJobStatusEnum = pgEnum("archive_job_status", [
@@ -467,11 +495,58 @@ export const instruments = pgTable(
       () => personalAccessTokens.id,
       { onDelete: "restrict" }
     ),
+    // Whether uploaded files are deleted from the instrument PC. The code is in
+    // `lib/api/local-deletion/`.
+    localRetentionMode: localRetentionModeEnum("local_retention_mode")
+      .notNull()
+      .default("off"),
+    // How many days a run must be quiet before its files are due. Kept while
+    // the mode is `off`, so it can be offered again. NULL until someone sets it.
+    localRetentionDays: smallint("local_retention_days"),
+    // Goes up by one with every change of the mode or the days. A watcher sends
+    // back the version it was given, so an answer to an earlier setting is
+    // recognized. 0 until the first change.
+    localRetentionVersion: integer("local_retention_version")
+      .notNull()
+      .default(0),
+    // When the mode or the days last changed, and who changed them. After a new
+    // watcher moved the mode from `delete` to `dry_run`, that is the token the
+    // watcher registered with. At most one of the two actors is set.
+    localRetentionUpdatedAt: timestamp("local_retention_updated_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
+    localRetentionUpdatedBy: text("local_retention_updated_by").references(
+      () => users.id,
+      { onDelete: "set null" }
+    ),
+    localRetentionUpdatedByToken: uuid(
+      "local_retention_updated_by_token"
+    ).references(() => personalAccessTokens.id, { onDelete: "restrict" }),
+    // When the files uploaded before watcher 1.6.0 had all been given the
+    // folder that the first 1.6.0 watcher named (`files.local_folder`). NULL
+    // until then. It happens once for each instrument.
+    localFolderBackfilledAt: timestamp("local_folder_backfilled_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
   },
   (instrument) => [
     check(
       "instruments_one_retirer",
       sql`num_nonnulls(${instrument.retiredBy}, ${instrument.retiredByToken}) <= 1`
+    ),
+    check(
+      "instruments_one_local_retention_updater",
+      sql`num_nonnulls(${instrument.localRetentionUpdatedBy}, ${instrument.localRetentionUpdatedByToken}) <= 1`
+    ),
+    check(
+      "instruments_local_retention_days_in_range",
+      sql`${instrument.localRetentionDays} is null or ${instrument.localRetentionDays} between 1 and 365`
+    ),
+    check(
+      "instruments_local_retention_on_has_days",
+      sql`${instrument.localRetentionMode} = 'off' or ${instrument.localRetentionDays} is not null`
     ),
     // Trigram GIN index backing the case-insensitive `ilike '%…%'` display-name
     // match in global search. Requires the `pg_trgm` extension (created in
@@ -522,6 +597,10 @@ export const watchers = pgTable(
     // display only. Kept when a heartbeat doesn't name a folder, and NULL until
     // one does.
     runningWatchDirectory: text("running_watch_directory"),
+    // Why the watcher does a dry run although its instrument's retention mode is
+    // `delete`, as it said the last time it asked to delete a file. NULL when it
+    // gave no reason, or never asked. For display only.
+    localDryRunReason: watcherDryRunReasonEnum("local_dry_run_reason"),
     // Highest revision number in `watcher_config_revisions` for this
     // watcher. NULL until the first revision exists.
     configRevision: integer("config_revision"),
@@ -992,8 +1071,8 @@ export const files = pgTable(
     localState: fileLocalStateEnum("local_state"),
     // Why the file was left on the PC. Set exactly when `local_state` is `kept`.
     localKeptReason: fileLocalKeptReasonEnum("local_kept_reason"),
-    // When `local_state` last changed, including back to NULL because the same
-    // file was found on the PC again.
+    // When `local_state` or its reason last changed, including back to NULL
+    // because the same file was found on the PC again.
     localStateAt: timestamp("local_state_at", {
       withTimezone: true,
       mode: "date",
@@ -1070,6 +1149,29 @@ export const files = pgTable(
     index("idx_files_auto_upload_expected")
       .on(file.instrumentRunId)
       .where(sql`${file.autoUploadExpectedAt} is not null`),
+    // The files a watcher may be asked to delete from its PC, for the list it
+    // asks for every minute (`listFilesToCheck` in
+    // `lib/api/local-deletion/listing.ts`). A file leaves the index once it is
+    // gone from the PC, or is kept for good. The folder and the checked version
+    // are columns of it, so files left in an earlier watch folder, and files a
+    // dry run has been through, are skipped without being read.
+    index("idx_files_local_copies")
+      .on(
+        file.instrumentRunId,
+        file.localFolder,
+        sql`coalesce(${file.localCheckedVersion}, 0)`
+      )
+      .where(
+        sql`${file.localFolder} is not null and (${file.localState} is null or ${file.localRetryAfter} is not null)`
+      ),
+    // Files that aren't uploaded yet, by path. A copy on the PC isn't deleted
+    // while another file record for its path still needs it
+    // (`waitingUploadAtPathSql` in `lib/api/local-deletion/conditions.ts`).
+    index("idx_files_waiting_upload_path")
+      .on(file.relativePath)
+      .where(
+        sql`${file.status} in ('detected', 'upload_requested', 'upload_failed') and ${file.deletedAt} is null`
+      ),
     // The upload-failure columns are set exactly when the file is
     // `upload_failed`. The status is compared as text so the migration that
     // adds the enum value can add this check in the same transaction.

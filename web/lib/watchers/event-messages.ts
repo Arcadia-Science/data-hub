@@ -10,6 +10,13 @@ import {
   type UploadFailureReason,
 } from "@/lib/runs/upload-failure";
 import { formatBytes } from "@/lib/utils";
+import {
+  describeRetention,
+  NOT_DELETED_SUMMARY,
+  type NotDeletedReason,
+  RETENTION_MODE_LABELS,
+  summarizeNotDeleted,
+} from "./local-retention";
 import { baseName, describeDuration, pluralize, sentenceCase } from "./phrases";
 import {
   restartReasonOf,
@@ -72,6 +79,9 @@ export const EVENT_TYPE_OPTIONS = [
   { value: "update_failed", label: "Update failed" },
   { value: "upload_requests_cancelled", label: "Uploads cancelled" },
   { value: "uploads_failed", label: "Couldn't upload" },
+  { value: "local_files_deleted", label: "Deleted from PC" },
+  { value: "local_files_kept", label: "Not deleted from PC" },
+  { value: "local_retention_changed", label: "Retention changed" },
 ] as const;
 
 /** The label for an event type, written from its name when it isn't listed. */
@@ -551,6 +561,114 @@ function describeUploadsFailed(event: EventInput, details: Details): Described {
 }
 
 // ---------------------------------------------------------------------------
+// Local retention: written by the server (`lib/api/local-deletion/`)
+// ---------------------------------------------------------------------------
+
+function bytesFact(details: Details, label: string): EventFact[] {
+  const bytes = whole(details, "size_bytes");
+  return bytes === null
+    ? []
+    : [{ kind: "value", label, value: formatBytes(bytes) }];
+}
+
+/** "3 files of run X" as message parts. */
+function filesOfRun(details: Details): MessagePart[] {
+  const count = whole(details, "file_count");
+  const runId = text(details, "run_id");
+  const what = count === null ? "files" : pluralize(count, "file");
+  return runId ? [t(`${what} of run `), run(runId)] : [t(what)];
+}
+
+/** Files the watcher deleted from the PC, or in a dry run would have. */
+function describeLocalDeleted(details: Details): Described {
+  const isDryRun = details.dry_run === true;
+  return {
+    label: isDryRun ? "Dry run" : "Deleted from PC",
+    tone: isDryRun ? "neutral" : "success",
+    message: [
+      t(isDryRun ? "Would delete " : "Deleted "),
+      ...filesOfRun(details),
+      t(" from the instrument PC"),
+    ],
+    facts: bytesFact(details, isDryRun ? "Space it would free" : "Space freed"),
+  };
+}
+
+function notDeletedReasons(
+  details: Details
+): Partial<Record<NotDeletedReason, number>> {
+  const reasons = asDetails(details.reasons);
+  return Object.fromEntries(
+    Object.keys(NOT_DELETED_SUMMARY).flatMap((reason) => {
+      const count = whole(reasons, reason);
+      return count === null ? [] : [[reason, count]];
+    })
+  );
+}
+
+/** Files that were due and weren't deleted from the PC, each with a reason. */
+function describeLocalKept(details: Details): Described {
+  const isDryRun = details.dry_run === true;
+  const why = summarizeNotDeleted(notDeletedReasons(details));
+  return {
+    label: isDryRun ? "Dry run" : "Not deleted from PC",
+    tone: isDryRun ? "neutral" : "warning",
+    message: [
+      t(isDryRun ? "Wouldn't delete " : "Didn't delete "),
+      ...filesOfRun(details),
+      t(` from the instrument PC${why ? `: ${why}` : ""}`),
+    ],
+    facts: bytesFact(details, "Size"),
+  };
+}
+
+/** "Off", "Dry run after 30 days", from one side of a retention change. */
+function retentionText(value: unknown): string | null {
+  const side = asDetails(value);
+  const mode = text(side, "mode");
+  return mode !== null && mode in RETENTION_MODE_LABELS
+    ? describeRetention(
+        mode as keyof typeof RETENTION_MODE_LABELS,
+        whole(side, "days")
+      )
+    : null;
+}
+
+function describeRetentionChanged(
+  event: EventInput,
+  details: Details
+): Described {
+  const label = "Retention changed";
+  const from = retentionText(details.from);
+  const to = retentionText(details.to);
+  if (!(from && to)) {
+    return { label, tone: "info", message: ownMessage(event, label) };
+  }
+  const who = text(asDetails(details.changed_by), "name");
+  if (details.reason === "new_registration") {
+    return {
+      label,
+      tone: "warning",
+      message: [
+        t(
+          `Deleting files from the instrument PC went from ${from} to ${to} because a new watcher registered. An admin can switch it back.`
+        ),
+      ],
+      facts: who ? [{ kind: "value", label: "Registered by", value: who }] : [],
+    };
+  }
+  return {
+    label,
+    tone: "info",
+    message: [
+      t(
+        `${who ?? "Someone"} changed deleting files from the instrument PC from ${from} to ${to}`
+      ),
+    ],
+  };
+}
+
+// ---------------------------------------------------------------------------
 // `error` events: the watcher says what went wrong in `details.kind`
 // ---------------------------------------------------------------------------
 
@@ -821,6 +939,35 @@ const ERROR_KINDS: Record<string, ErrorHandler> = {
       facts: reason ? [{ kind: "value", label: "Reason", value: reason }] : [],
     };
   },
+  // The server writes these two (`lib/api/local-deletion/`).
+  local_file_not_confirmed: (_event, details) => {
+    const path = text(details, "relative_path");
+    return {
+      label: "Upload not confirmed",
+      tone: "error",
+      message: [
+        t("S3 couldn't confirm the uploaded copy of "),
+        ...(path ? [file(path)] : [t("a file")]),
+        t(", so the file stays on the instrument PC"),
+      ],
+      facts: runFact(text(details, "run_id")),
+    };
+  },
+  local_deletion_without_go: (_event, details) => {
+    const path = text(details, "relative_path");
+    return {
+      label: "Unexpected deletion",
+      tone: "error",
+      message: [
+        t("The watcher says it deleted "),
+        ...(path ? [file(path)] : [t("a file")]),
+        t(
+          " from the instrument PC, but Data Hub hadn't confirmed that it could"
+        ),
+      ],
+      facts: runFact(text(details, "run_id")),
+    };
+  },
   [UPLOAD_REQUESTS_CANCELLED_KIND]: (_event, details) =>
     describeCancelled(details),
 };
@@ -870,6 +1017,12 @@ function describeByType(event: EventInput, details: Details): Described {
       return describeCancelled(details);
     case "uploads_failed":
       return describeUploadsFailed(event, details);
+    case "local_files_deleted":
+      return describeLocalDeleted(details);
+    case "local_files_kept":
+      return describeLocalKept(details);
+    case "local_retention_changed":
+      return describeRetentionChanged(event, details);
     default: {
       // A type added to the enum after this was written: a label from its name
       // and the watcher's message, never the raw type.

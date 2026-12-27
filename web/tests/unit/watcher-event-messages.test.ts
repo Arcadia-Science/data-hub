@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { watcherEventTypeEnum } from "@/lib/db/schema";
 import {
   describeEvent,
   EVENT_TYPE_OPTIONS,
@@ -729,6 +730,125 @@ describe("describeEvent: error kinds", () => {
   });
 });
 
+describe("describeEvent: local retention", () => {
+  const counted = {
+    run_id: "run-0001",
+    mode: "delete",
+    dry_run: false,
+    policy_version: 3,
+    size_bytes: 2_097_152,
+  };
+
+  it("files that were deleted, with a link to the run", () => {
+    const event = describe_("local_files_deleted", "", {
+      ...counted,
+      file_count: 12,
+    });
+    expect(event.label).toBe("Deleted from PC");
+    expect(event.tone).toBe("success");
+    expect(event.text).toBe(
+      "Deleted 12 files of run run-0001 from the instrument PC"
+    );
+    expect(event.message).toContainEqual({ kind: "run", runId: "run-0001" });
+    expect(event.facts).toEqual([
+      { kind: "value", label: "Space freed", value: "2.0 MB" },
+    ]);
+  });
+
+  it("files a dry run would have deleted", () => {
+    const event = describe_("local_files_deleted", "", {
+      ...counted,
+      mode: "dry_run",
+      dry_run: true,
+      file_count: 1,
+    });
+    expect(event.label).toBe("Dry run");
+    expect(event.tone).toBe("neutral");
+    expect(event.text).toBe(
+      "Would delete 1 file of run run-0001 from the instrument PC"
+    );
+    expect(event.facts[0]).toMatchObject({ label: "Space it would free" });
+  });
+
+  it("files that weren't deleted for one reason", () => {
+    const event = describe_("local_files_kept", "", {
+      ...counted,
+      file_count: 2,
+      reasons: { locked: 2 },
+    });
+    expect(event.label).toBe("Not deleted from PC");
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "Didn't delete 2 files of run run-0001 from the instrument PC: open in another program"
+    );
+  });
+
+  it("files that weren't deleted for several reasons, the most common first", () => {
+    const event = describe_("local_files_kept", "", {
+      ...counted,
+      dry_run: true,
+      file_count: 6,
+      reasons: { changed: 1, not_found: 3, read_only: 2, not_a_reason: 9 },
+    });
+    expect(event.label).toBe("Dry run");
+    expect(event.text).toBe(
+      "Wouldn't delete 6 files of run run-0001 from the instrument PC: 3 not found on the PC, 2 marked read-only, 1 changed since the upload"
+    );
+  });
+
+  it("a change of the setting, with who made it", () => {
+    const event = describe_("local_retention_changed", "", {
+      reason: "admin_change",
+      from: { mode: "dry_run", days: 30 },
+      to: { mode: "delete", days: 1 },
+      changed_by: { type: "user", id: "user-1", name: "Ada Admin" },
+    });
+    expect(event.label).toBe("Retention changed");
+    expect(event.text).toBe(
+      "Ada Admin changed deleting files from the instrument PC from Dry run after 30 days to Delete after 1 day"
+    );
+  });
+
+  it("a setting that a new watcher lowered, with why", () => {
+    const event = describe_("local_retention_changed", "", {
+      reason: "new_registration",
+      from: { mode: "delete", days: 14 },
+      to: { mode: "dry_run", days: 14 },
+      changed_by: { type: "token", id: "token-1", name: "Bench 4 PC" },
+    });
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "Deleting files from the instrument PC went from Delete after 14 days to Dry run after 14 days because a new watcher registered. An admin can switch it back."
+    );
+    expect(event.facts).toEqual([
+      { kind: "value", label: "Registered by", value: "Bench 4 PC" },
+    ]);
+  });
+
+  it("a change whose details can't be read keeps the server's message", () => {
+    expect(
+      describe_("local_retention_changed", "The setting changed", {
+        from: { mode: "purge" },
+      }).text
+    ).toBe("The setting changed");
+  });
+
+  it("a file S3 couldn't confirm, and a deletion nobody approved", () => {
+    const details = { relative_path: "run-0001/a.nd2", run_id: "run-0001" };
+    const unconfirmed = error("local_file_not_confirmed", details);
+    expect(unconfirmed.tone).toBe("error");
+    expect(unconfirmed.text).toBe(
+      "S3 couldn't confirm the uploaded copy of run-0001/a.nd2, so the file stays on the instrument PC"
+    );
+    expect(unconfirmed.facts).toEqual([{ kind: "run", runId: "run-0001" }]);
+    const unapproved = error("local_deletion_without_go", details);
+    expect(unapproved.tone).toBe("error");
+    expect(unapproved.text).toBe(
+      "The watcher says it deleted run-0001/a.nd2 from the instrument PC, but Data Hub hadn't confirmed that it could"
+    );
+  });
+});
+
 describe("describeEvent: never shows a raw name", () => {
   const SNAKE_CASE = /\b[a-z]+_[a-z_]+\b/;
   const kinds = [
@@ -752,6 +872,8 @@ describe("describeEvent: never shows a raw name", () => {
     "no_settings",
     "settings_unavailable",
     "settings_not_recorded",
+    "local_file_not_confirmed",
+    "local_deletion_without_go",
     "upload_requests_cancelled",
     "a_kind_nobody_wrote_yet",
   ];
@@ -788,7 +910,14 @@ describe("eventTypeLabel", () => {
       "update_failed",
       "upload_requests_cancelled",
       "uploads_failed",
+      "local_files_deleted",
+      "local_files_kept",
+      "local_retention_changed",
     ]);
+    // Every type the database can hold is offered.
+    expect(EVENT_TYPE_OPTIONS.map((option) => option.value).sort()).toEqual(
+      [...watcherEventTypeEnum.enumValues].sort()
+    );
     expect(eventTypeLabel("update_succeeded")).toBe("Update finished");
   });
 

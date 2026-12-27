@@ -5,6 +5,7 @@ import {
   isGoneFromPc,
   isLocalStateTransitionAllowed,
   KEPT_REASONS_BY_EVENT,
+  keptRetryAfter,
   LOCAL_STATE_EVENTS,
   LOCAL_STATE_TRANSITIONS,
   LOCAL_STATES,
@@ -117,6 +118,17 @@ describe("local state transitions", () => {
           ).map((t) => t.event)
         ),
       ].sort()
+    );
+  });
+
+  it("tries a locked or unconfirmed file again a day later, and no other", () => {
+    const now = new Date("2026-10-01T00:00:00Z");
+    const retried = fileLocalKeptReasonEnum.enumValues.filter(
+      (reason) => keptRetryAfter(reason, now) !== null
+    );
+    expect(retried).toEqual(["locked", "s3_unverified"]);
+    expect(keptRetryAfter("locked", now)).toEqual(
+      new Date("2026-10-02T00:00:00Z")
     );
   });
 

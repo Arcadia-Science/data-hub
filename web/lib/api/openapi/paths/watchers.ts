@@ -8,6 +8,14 @@ import {
   watcherIdParam,
 } from "../registry";
 import {
+  localDeletionConfirmBody,
+  localDeletionConfirmResponse,
+  localDeletionListBody,
+  localDeletionListResponse,
+  localDeletionResultsBody,
+  localDeletionResultsResponse,
+} from "../schemas/local-deletion";
+import {
   createPcConfigRevisionBody,
   createWatcherConfigRevisionBody,
   heartbeatBody,
@@ -215,6 +223,55 @@ operation(
   { params: watcherParams, body: body(uploadFailuresBody) },
   true
 );
+registry.registerPath({
+  method: "post",
+  path: "/watchers/{watcherId}/local-deletions/list",
+  operationId: "listWatcherLocalDeletions",
+  summary: "List files to check for deletion from the instrument PC",
+  description:
+    "Requires scope `watchers:report`. PAT only; browser sessions are rejected. Watcher 1.6.0 and later call it every minute. It returns the instrument's retention mode and up to 20 uploaded files whose run has been quiet for the set number of days, and that came from the folder in the request. The watcher hashes each file and asks `POST /watchers/{watcherId}/local-deletions/{fileId}/confirm` before it deletes anything. The first requests for an instrument also record the folder on files uploaded before watcher 1.6.0. A request without `X-Data-Hub-Watcher-Version: 1.6.0` or later is told `off`.",
+  tags: ["Watchers"],
+  security: bearerSecurity,
+  request: { params: watcherParams, body: body(localDeletionListBody) },
+  responses: responses("The mode and the files.", localDeletionListResponse),
+});
+registry.registerPath({
+  method: "post",
+  path: "/watchers/{watcherId}/local-deletions/{fileId}/confirm",
+  operationId: "confirmWatcherLocalDeletion",
+  summary: "Ask whether to delete a file from the instrument PC",
+  description:
+    "Requires scope `watchers:report`. PAT only; browser sessions are rejected. The watcher calls it after hashing the file. Data Hub checks everything again and compares the size and checksum with what S3 has for the object at that moment. `go: true` is the only permission to delete, for this file and now. Returns 503 when S3 didn't answer: keep the file, and ask again later.",
+  tags: ["Watchers"],
+  security: bearerSecurity,
+  request: {
+    params: watcherParams.extend({ fileId: z.number().int().positive() }),
+    body: body(localDeletionConfirmBody),
+  },
+  responses: {
+    ...responses("The decision.", localDeletionConfirmResponse),
+    503: {
+      ...errorResponses()[503],
+      description:
+        "S3 or the database didn't answer, and nothing was recorded about the file. Keep it, and ask again later.",
+    },
+  },
+});
+registry.registerPath({
+  method: "post",
+  path: "/watchers/{watcherId}/local-deletions/results",
+  operationId: "reportWatcherLocalDeletions",
+  summary: "Report what happened to files on the instrument PC",
+  description:
+    "Requires scope `watchers:report`. PAT only; browser sessions are rejected. Reporting the same result twice is safe.",
+  tags: ["Watchers"],
+  security: bearerSecurity,
+  request: { params: watcherParams, body: body(localDeletionResultsBody) },
+  responses: responses(
+    "The files that need no further report.",
+    localDeletionResultsResponse
+  ),
+});
 operation(
   "get",
   "/watchers/{watcherId}/update-check",

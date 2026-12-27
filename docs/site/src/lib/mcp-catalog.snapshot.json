@@ -8437,7 +8437,10 @@
                 "update_succeeded",
                 "update_failed",
                 "upload_requests_cancelled",
-                "uploads_failed"
+                "uploads_failed",
+                "local_files_deleted",
+                "local_files_kept",
+                "local_retention_changed"
               ]
             }
           },
@@ -8502,7 +8505,10 @@
                         "update_succeeded",
                         "update_failed",
                         "upload_requests_cancelled",
-                        "uploads_failed"
+                        "uploads_failed",
+                        "local_files_deleted",
+                        "local_files_kept",
+                        "local_retention_changed"
                       ]
                     },
                     {
