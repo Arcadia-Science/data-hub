@@ -41,6 +41,7 @@ from data_hub_watcher.constants import (
     DEREGISTERED_MESSAGE,
     FOLDER_CONFIRM_DELAY_SECONDS,
     FOLDER_PROBE_TIMEOUT_SECONDS,
+    LOCAL_DELETION_STOP_FIRST_SECONDS,
     MONITOR_RESTART_WINDOW_SECONDS,
     NO_SETTINGS_STATUS_REASON,
     PRUNE_DAYS,
@@ -62,6 +63,11 @@ from data_hub_watcher.deleted_runs import DeletedRuns
 from data_hub_watcher.events import EventReporter, EventType, WatcherEvent
 from data_hub_watcher.folder_probe import FolderLook, FolderProbe
 from data_hub_watcher.heartbeat import DeregisteredReplies, HeartbeatLoop, WatcherCounters
+from data_hub_watcher.local_deletion import (
+    LocalDeleter,
+    LocalDeletionWorker,
+    forget_deleted_files,
+)
 from data_hub_watcher.models import (
     ConfigRevisionResponse,
     InstrumentConfig,
@@ -144,6 +150,9 @@ class WatcherRuntime:
     # The thread that polls the upload queue off the heartbeat. Always set by
     # ``build_runtime``; ``None`` only in tests that build a runtime by hand.
     upload_worker: UploadQueueWorker | None = None
+    # The thread that deletes files Data Hub no longer needs on this PC (watcher 1.6.0).
+    # ``None`` only in tests that build a runtime by hand.
+    local_deletion: LocalDeletionWorker | None = None
 
 
 @dataclass(frozen=True)
@@ -431,7 +440,8 @@ def build_runtime(
         deleted_runs = DeletedRuns()
 
     # Shared with the ``UploadQueueWorker`` so a shutdown can interrupt an
-    # in-flight upload's backoff and abort between queued files.
+    # in-flight upload's backoff and abort between queued files. The deletion
+    # worker shares it too, so nothing is deleted once the uploads are stopped.
     upload_stop_event = threading.Event()
 
     def _stopping() -> bool:
@@ -499,6 +509,7 @@ def build_runtime(
         max_stability_wait_seconds=inst.max_stability_wait_seconds,
         on_stable_file=detector.on_stable_file,
         on_tick=detector.retry_failed_reports,
+        on_forget=detector.forget_file,
         state_db=state_db,
         recursive=inst.run_detection.recursive,
         event_reporter=reporter,
@@ -507,6 +518,42 @@ def build_runtime(
         on_report_only_file=functools.partial(detector.on_stable_file, upload=False),
         on_watch_root_gone=request_folder_check,
         should_stop=should_stop,
+    )
+
+    def _is_idle() -> bool:
+        # What the deletion worker waits for. ``pending_uploads`` rows don't count: a row can
+        # stay for good, for a file that never uploads.
+        return not uploader.has_uploads_in_flight() and not monitor.has_pending_files()
+
+    def _forget_path(relative_path: str) -> None:
+        # The monitor forgets the file everywhere but in the uploader's own memory.
+        uploader.forget_file(relative_path)
+        monitor.request_forget(relative_path)
+
+    local_deletion = LocalDeletionWorker(
+        LocalDeleter(
+            client=client,
+            state_db=state_db,
+            watcher_id=watcher_id,
+            watch_directory=inst.watch_directory,
+            environment=cfg.environment,
+            opted_in=testing_overrides.allow_local_deletion(),
+            exclusive_if_free=uploader.exclusive_if_free,
+            is_idle=_is_idle,
+            should_stop=_stopping,
+            watch_folder_unavailable=(
+                _watch_folder_unavailable if folder_probe is not None else None
+            ),
+        ),
+        client=client,
+        state_db=state_db,
+        watcher_id=watcher_id,
+        watch_directory=inst.watch_directory,
+        stop_event=upload_stop_event,
+        should_stop=_stopping,
+        is_idle=_is_idle,
+        forget_path=_forget_path,
+        interval_seconds=testing_overrides.local_deletion_poll_interval_seconds(),
     )
 
     # Feeds the in-process auto-updater on every tick. Upload-queue polling
@@ -555,6 +602,7 @@ def build_runtime(
         upgrade_restart_event=upgrade_restart_event,
         deregistered_event=deregistered_event,
         upload_worker=upload_worker,
+        local_deletion=local_deletion,
     )
 
 
@@ -709,12 +757,12 @@ def start_runtime(
     :func:`report_upgrade_outcome`). With ``started_message=None`` no started
     event is queued; the caller queues one once the start has succeeded.
 
-    *should_stop* says that a stop has been requested. The upload worker is not started
-    then, and the file monitor's initial scan, the one long step, ends early (the
-    monitor was given the same callable by :func:`build_runtime`). The config sync and
-    the first heartbeat are not cut short: each has its HTTP timeout.
+    *should_stop* says that a stop has been requested. The upload worker and the deletion
+    worker are not started then, and the file monitor's initial scan, the one long step,
+    ends early (the monitor was given the same callable by :func:`build_runtime`). The
+    config sync and the first heartbeat are not cut short: each has its HTTP timeout.
 
-    Returns without starting the upload worker or the file monitor when the registration
+    Returns without starting any worker or the file monitor when the registration
     was deleted on Data Hub (``rt.deregistered_event``) by the time the heartbeat loop has
     started. The run of "deregistered" replies is shared with the loops that came before
     this runtime's, so its startup heartbeat can be the third in a row. The runtime is then
@@ -731,6 +779,9 @@ def start_runtime(
 
     if check_upgrade_marker:
         report_upgrade_outcome(rt.reporter, rt.config_dir)
+
+    # Before the run state is rebuilt, which would bring these files back.
+    forget_deleted_files(rt.state_db)
 
     # Rebuild in-memory run state from the local DB before any file
     # events fire. Without this, every restart starts with an empty
@@ -750,6 +801,11 @@ def start_runtime(
     if rt.upload_worker is not None and not stopping:
         rt.upload_worker.start()
     rt.monitor.start()
+    # Last, so that the files the scan found already count as waiting for stability, which
+    # the deletion worker gives way to.
+    stopping = should_stop is not None and should_stop()
+    if rt.local_deletion is not None and not stopping:
+        rt.local_deletion.start()
 
 
 @dataclass(frozen=True)
@@ -905,6 +961,18 @@ def _left(until: float) -> float:
     return max(0.0, until - time.monotonic())
 
 
+def _stop_local_deletion(rt: WatcherRuntime, timeout: float) -> bool:
+    """Stop the deletion worker and wait up to *timeout*. Returns whether it has exited.
+
+    Called twice in each stop. The first call comes before the file monitor stops, with
+    `LOCAL_DELETION_STOP_FIRST_SECONDS`, so that the monitor's last pass forgets every file the
+    worker asked it to. The second gives a worker that is still in a request to Data Hub, or
+    blocked on a hung share, what is left of the time the uploads had. It deletes nothing
+    meanwhile, and files it doesn't get to forget are forgotten at the next start.
+    """
+    return rt.local_deletion is None or rt.local_deletion.stop(timeout=timeout)
+
+
 def _stop_uploads_by(rt: WatcherRuntime, until: float) -> tuple[bool, bool]:
     """Stop the file monitor and the upload worker, giving uploads until *until* to finish.
 
@@ -921,6 +989,7 @@ def _stop_uploads_by(rt: WatcherRuntime, until: float) -> tuple[bool, bool]:
     uploads, so it has to be requested again.
     """
     rt.uploader.request_stop()
+    _stop_local_deletion(rt, LOCAL_DELETION_STOP_FIRST_SECONDS)
     # Tells the stability checker to stop and waits for the observer only. The checker may
     # be uploading a file, so it is waited for below, against the same limit as the worker.
     monitor_stopped = rt.monitor.stop(timeout=0.0)
@@ -1009,7 +1078,9 @@ def stop_runtime(
 
     1. The uploader is told to stop (`Uploader.request_stop`), so no new part or file
        starts. For a Windows shutdown it is `Uploader.abort`, which also cuts off the
-       parts and hashing in progress, so the joins that follow are short.
+       parts and hashing in progress, so the joins that follow are short. The deletion
+       worker has the same stop signal, and is waited for briefly before the monitor
+       (`_stop_local_deletion`).
     2. The file monitor stops.
     3. The upload worker stops. Uploads in progress get until `STOP_RESERVE_SECONDS`
        before the deadline to finish, and are cut off then (`_stop_uploads_by`).
@@ -1021,7 +1092,8 @@ def stop_runtime(
        `HeartbeatLoop.send_final_heartbeat`). *system_shutdown* marks it as caused by
        Windows shutting down, with `SYSTEM_SHUTDOWN_STATUS_REASON` in place of
        *stop_reason*.
-    7. The state database is closed, unless a thread that uploads is still running.
+    7. The state database is closed, unless a thread that uploads or deletes files is
+       still running.
 
     A watcher that was *deregistered* on Data Hub (its registration was deleted) has
     nobody to report to: the server answers the event and the final heartbeat with the
@@ -1050,6 +1122,7 @@ def stop_runtime(
         # deregistered watcher takes the same short stop: it has nothing left to wait
         # for, and its uploads have to stop at once.
         rt.uploader.abort()
+        _stop_local_deletion(rt, LOCAL_DELETION_STOP_FIRST_SECONDS)
         monitor_stopped = rt.monitor.stop(
             timeout=SYSTEM_SHUTDOWN_JOIN_SECONDS, observer_timeout=SYSTEM_SHUTDOWN_JOIN_SECONDS
         )
@@ -1058,10 +1131,12 @@ def stop_runtime(
             if rt.upload_worker is None
             else rt.upload_worker.stop(timeout=SYSTEM_SHUTDOWN_JOIN_SECONDS)
         )
+        # It has had its time, in the joins above.
+        deletion_stopped = _stop_local_deletion(rt, 0.0)
     else:
-        monitor_stopped, upload_worker_stopped = _stop_uploads_by(
-            rt, deadline - STOP_RESERVE_SECONDS
-        )
+        uploads_until = deadline - STOP_RESERVE_SECONDS
+        monitor_stopped, upload_worker_stopped = _stop_uploads_by(rt, uploads_until)
+        deletion_stopped = _stop_local_deletion(rt, _left(uploads_until))
     # ``StateDB.close`` assumes writer threads have joined; a large upload
     # outliving the join once wrote post-close. If one won't stop in time, skip
     # the close rather than race it (the OS reaps). The worker's file and part
@@ -1080,6 +1155,11 @@ def stop_runtime(
             "File monitor still running at shutdown; leaving the state DB open so "
             "the upload it is running can end without a closed-DB error"
         )
+    if not deletion_stopped:
+        logger.warning(
+            "The worker that deletes local files is still running at shutdown; leaving the "
+            "state DB open so it can end without a closed-DB error. It deletes nothing more"
+        )
     if deregistered:
         # The loop ended itself when it saw the 404s. Nothing is sent: not the event, and
         # not the final heartbeat.
@@ -1093,7 +1173,7 @@ def stop_runtime(
             stop_reason=stop_reason,
             deadline=deadline,
         )
-    if upload_worker_stopped and monitor_stopped:
+    if upload_worker_stopped and monitor_stopped and deletion_stopped:
         rt.state_db.close()
 
 
@@ -3023,6 +3103,7 @@ class WatcherSupervisor:
             rt = cut_off.rt
             if (
                 (rt.upload_worker is None or rt.upload_worker.has_exited())
+                and (rt.local_deletion is None or rt.local_deletion.has_exited())
                 and rt.monitor.has_exited()
                 and rt.heartbeat.has_exited()
             ):
@@ -3116,12 +3197,14 @@ def _stop_upload_threads(
     observer_timeout: float = 5.0,
     should_stop: Callable[[], bool] | None = None,
 ) -> bool:
-    """Stop *rt*'s upload worker and file monitor, and wait for both to exit.
+    """Stop *rt*'s upload worker, deletion worker and file monitor, and wait for them to exit.
 
     The upload worker, auto-mode uploads on the monitor's thread, and the file
     and part threads they start all share the uploader's stop signal, so no
     new file or part starts. Each thread waits for the threads it started, so
-    once the worker and the monitor have exited, no upload thread is left.
+    once the worker and the monitor have exited, no upload thread is left. The
+    deletion worker shares the signal too, and deletes nothing once it is set
+    (see `_stop_local_deletion` for its place in the order).
 
     Uploads in progress get up to *drain_timeout* to finish
     (``CONFIG_APPLY_DRAIN_TIMEOUT_SECONDS`` unless given). Past that,
@@ -3132,7 +3215,7 @@ def _stop_upload_threads(
     cancel the request. What was cut off is uploaded again by the runtime that
     follows, unless a config change moves the watch folder, which drops it.
 
-    Returns `True` once both have exited. With a *cut_off_timeout*, the wait after the
+    Returns `True` once all three have exited. With a *cut_off_timeout*, the wait after the
     cut-off ends then, and this returns `False` if a thread is still running: a thread
     blocked reading a share that has hung doesn't see the cut-off. *observer_timeout* is
     the limit of the monitor's observer stop (see `FileMonitor.stop`). A *should_stop*
@@ -3145,6 +3228,7 @@ def _stop_upload_threads(
     deadline = time.monotonic() + drain_timeout
     worker = rt.upload_worker
     rt.uploader.request_stop()
+    _stop_local_deletion(rt, LOCAL_DELETION_STOP_FIRST_SECONDS)
     worker_done = True
     if worker is not None:
         worker_done = _wait_for(lambda step: worker.stop(timeout=step), drain_timeout, should_stop)
@@ -3155,7 +3239,10 @@ def _stop_upload_threads(
     )
     if not monitor_done:
         monitor_done = _wait_for(rt.monitor.join, max(1.0, _left(deadline)), should_stop)
-    if worker_done and monitor_done:
+    deletion_done = _wait_for(
+        lambda step: _stop_local_deletion(rt, step), max(1.0, _left(deadline)), should_stop
+    )
+    if worker_done and monitor_done and deletion_done:
         return True
     if should_stop is not None and should_stop():
         return False
@@ -3172,7 +3259,9 @@ def _stop_upload_threads(
             worker_done = worker.stop(timeout=_WAIT_STEP_SECONDS)
         if not monitor_done:
             monitor_done = rt.monitor.join(timeout=_WAIT_STEP_SECONDS)
-        if worker_done and monitor_done:
+        if not deletion_done:
+            deletion_done = _stop_local_deletion(rt, _WAIT_STEP_SECONDS)
+        if worker_done and monitor_done and deletion_done:
             return True
         if should_stop is not None and should_stop():
             return False

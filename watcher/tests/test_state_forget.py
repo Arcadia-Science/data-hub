@@ -182,6 +182,8 @@ def test_forget_path_clears_every_table_that_keeps_a_path(tmp_path: Path) -> Non
         for table in tables
         if any(row[1] == "relative_path" for row in db._conn.execute(f"PRAGMA table_info({table})"))
     }
+    # Not memory of a file, but of the work of deleting one (`test_state_local_deletions.py`).
+    keep_a_path.remove("local_deletions")
 
     assert set(db.forget_path("alice/sample.tif")) == keep_a_path
     assert set(db.forget_prefix("alice")) == keep_a_path

@@ -29,6 +29,9 @@ from data_hub_watcher.models import (
     HeartbeatResponse,
     InstrumentDetailResponse,
     InstrumentResponse,
+    LocalDeletionConfirmResponse,
+    LocalDeletionListResponse,
+    LocalDeletionResultsResponse,
     MultipartCompleteResponse,
     MultipartPartUrlsResponse,
     PcConfigRevisionCreated,
@@ -41,6 +44,7 @@ from data_hub_watcher.models import (
     WatcherResponse,
     WatcherUpdateInfoResponse,
 )
+from data_hub_watcher.state import LocalDeletionOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -594,6 +598,7 @@ class DataHubClient:
         size_bytes: int | None = None,
         file_created_at_ts: float | None = None,
         relative_path: str | None = None,
+        watch_directory: str | None = None,
     ) -> PresignedUploadResponse:
         payload: dict[str, Any] = {"filename": filename}
         if content_type:
@@ -604,6 +609,11 @@ class DataHubClient:
         # apart. Older servers ignore the field.
         if relative_path:
             payload["relative_path"] = relative_path
+        # The folder the file is in, as the heartbeat sends it. Only files uploaded
+        # from the folder the watcher runs are ever deleted from the PC. Older
+        # servers ignore the field.
+        if watch_directory:
+            payload["watch_directory"] = watch_directory
         if file_created_at_ts:
             payload["file_created_at"] = datetime.fromtimestamp(
                 file_created_at_ts, tz=timezone.utc
@@ -683,3 +693,79 @@ class DataHubClient:
         """
         resp = self._request("PATCH", f"/files/{file_id}", json={"status": "detected"})
         return FileResponse.model_validate(resp.json())
+
+    # ------------------------------------------------------------------
+    # Deleting local files (watcher 1.6.0)
+    # ------------------------------------------------------------------
+
+    def list_local_deletions(
+        self, watcher_id: str, watch_directory: str
+    ) -> LocalDeletionListResponse:
+        """Which files in *watch_directory* Data Hub wants deleted from this PC.
+
+        Being listed isn't permission: `confirm_local_deletion` gives that, one file at a
+        time. A server older than watcher 1.6.0 has no such route (`is_route_missing`).
+        """
+        resp = self._request(
+            "POST",
+            f"/watchers/{watcher_id}/local-deletions/list",
+            json={"watch_directory": watch_directory},
+        )
+        return LocalDeletionListResponse.model_validate(resp.json())
+
+    def confirm_local_deletion(
+        self,
+        watcher_id: str,
+        file_id: int,
+        *,
+        watch_directory: str,
+        policy_version: int,
+        size_bytes: int,
+        crc64nvme: str,
+        dry_run: bool,
+        dry_run_reason: str | None,
+    ) -> LocalDeletionConfirmResponse:
+        """Ask Data Hub whether to delete a file now, with the checksum of its bytes on this PC.
+
+        *dry_run* says that the watcher won't delete it whatever the answer is, and
+        *dry_run_reason* is `environment` when that is the watcher's own doing.
+        """
+        resp = self._request(
+            "POST",
+            f"/watchers/{watcher_id}/local-deletions/{file_id}/confirm",
+            json={
+                "watch_directory": watch_directory,
+                "policy_version": policy_version,
+                "size_bytes": size_bytes,
+                "crc64nvme": crc64nvme,
+                "dry_run": dry_run,
+                "dry_run_reason": dry_run_reason,
+            },
+        )
+        return LocalDeletionConfirmResponse.model_validate(resp.json())
+
+    def report_local_deletion_results(
+        self, watcher_id: str, outcomes: Sequence[LocalDeletionOutcome]
+    ) -> list[int]:
+        """Tell Data Hub what became of listed files. Returns the file IDs it has dealt with.
+
+        At most `MAX_LOCAL_DELETION_RESULTS_PER_REQUEST` outcomes.
+        """
+        resp = self._request(
+            "POST",
+            f"/watchers/{watcher_id}/local-deletions/results",
+            json={
+                "results": [
+                    {
+                        "file_id": outcome.file_id,
+                        "outcome": outcome.outcome,
+                        "reason": outcome.reason,
+                        "dry_run": outcome.dry_run,
+                        "watch_directory": outcome.watch_directory,
+                        "policy_version": outcome.policy_version,
+                    }
+                    for outcome in outcomes
+                ]
+            },
+        )
+        return LocalDeletionResultsResponse.model_validate(resp.json()).acknowledged

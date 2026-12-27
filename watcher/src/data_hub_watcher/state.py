@@ -29,7 +29,7 @@ import logging
 import sqlite3
 import threading
 import weakref
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -189,6 +189,37 @@ class PendingUploadRecord:
     attempts: int
 
 
+@dataclass(frozen=True)
+class LocalDeletionIntent:
+    """A file the deletion worker is about to delete, saved just before it does."""
+
+    file_id: int
+    relative_path: str
+    watch_directory: str
+    policy_version: int
+    path: str
+    size_bytes: int
+    mtime_ns: int
+
+
+@dataclass(frozen=True)
+class LocalDeletionOutcome:
+    """What became of a file Data Hub listed for deletion, until Data Hub has the result.
+
+    *outcome* is one of the `LOCAL_DELETION_*` constants, and *reason* one of the
+    `LOCAL_KEPT_*` constants for a file that was kept. *watch_directory* and
+    *policy_version* are the ones the file was listed with.
+    """
+
+    file_id: int
+    relative_path: str
+    watch_directory: str
+    policy_version: int
+    outcome: str
+    reason: str | None = None
+    dry_run: bool = False
+
+
 def clean_forget_prefix(prefix: str) -> str:
     """Normalize a folder prefix for `StateDB.forget_prefix`.
 
@@ -220,6 +251,10 @@ class StateDB:
       queued and the server hasn't acknowledged, so a kill doesn't lose them.
       Tagged with the watcher ID, because one file can serve a watcher that
       registered again.
+    - `local_deletions` — files the deletion worker is deleting (state `intent`), what
+      became of listed files that the server hasn't acknowledged (state `outcome`), and
+      files that are gone, that the server knows about, and that the watcher still has to
+      forget (state `acknowledged`). Tagged with the watcher ID like `pending_events`.
     - `meta` — small key/value store (e.g. the preview deployment URL this
       DB was seeded against) used to decide when to reset on a redeploy.
     """
@@ -384,6 +419,22 @@ class StateDB:
                     created_at TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS local_deletions (
+                    watcher_id      TEXT NOT NULL,
+                    file_id         INTEGER NOT NULL,
+                    state           TEXT NOT NULL,
+                    relative_path   TEXT NOT NULL,
+                    watch_directory TEXT NOT NULL,
+                    policy_version  INTEGER NOT NULL,
+                    path            TEXT,
+                    size_bytes      INTEGER,
+                    mtime_ns        INTEGER,
+                    outcome         TEXT,
+                    reason          TEXT,
+                    dry_run         INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (watcher_id, file_id)
+                );
+
                 CREATE TABLE IF NOT EXISTS meta (
                     key   TEXT PRIMARY KEY,
                     value TEXT NOT NULL
@@ -474,6 +525,9 @@ class StateDB:
         A detector that still has the file in memory writes its row back with the run's next
         report, so a running watcher forgets a file through `FileMonitor.request_forget`.
 
+        The same transaction drops the note that the file still has to be forgotten
+        (`local_deletions_to_forget`), so that note stays until this has worked.
+
         Returns the number of rows removed from each table.
         """
         counts: dict[str, int] = {}
@@ -484,6 +538,11 @@ class StateDB:
                         f"DELETE FROM {table} WHERE relative_path = ?", (relative_path,)
                     )
                     counts[table] = cur.rowcount
+                self._conn.execute(
+                    "DELETE FROM local_deletions "
+                    "WHERE relative_path = ? AND state = 'acknowledged'",
+                    (relative_path,),
+                )
                 if any(counts.values()):
                     # These may have been the last rows. Without them `baseline_established`
                     # would be false, and the next start of a `new-only` environment would
@@ -956,6 +1015,173 @@ class StateDB:
                 with contextlib.suppress(sqlite3.Error):
                     self._conn.rollback()
                 raise
+        return cur.rowcount
+
+    # ------------------------------------------------------------------
+    # local deletions
+    # ------------------------------------------------------------------
+
+    @contextlib.contextmanager
+    def _local_deletion_write(self) -> Generator[sqlite3.Connection, None, None]:
+        """One write transaction: committed at the end, rolled back on an error."""
+        with self._write_lock:
+            conn = self._conn
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    conn.rollback()
+                raise
+
+    def save_local_deletion_intent(self, watcher_id: str, intent: LocalDeletionIntent) -> None:
+        """Remember that *watcher_id* is about to delete a file. Replaces the file's row."""
+        with self._local_deletion_write() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO local_deletions (watcher_id, file_id, state, "
+                "relative_path, watch_directory, policy_version, path, size_bytes, mtime_ns) "
+                "VALUES (?, ?, 'intent', ?, ?, ?, ?, ?, ?)",
+                (
+                    watcher_id,
+                    intent.file_id,
+                    intent.relative_path,
+                    intent.watch_directory,
+                    intent.policy_version,
+                    intent.path,
+                    intent.size_bytes,
+                    intent.mtime_ns,
+                ),
+            )
+
+    def local_deletion_intents(self, watcher_id: str) -> list[LocalDeletionIntent]:
+        """The deletes *watcher_id* started and saved no outcome for, oldest first."""
+        cur = self._conn.execute(
+            "SELECT file_id, relative_path, watch_directory, policy_version, path, size_bytes, "
+            "mtime_ns FROM local_deletions WHERE watcher_id = ? AND state = 'intent' "
+            "ORDER BY rowid",
+            (watcher_id,),
+        )
+        return [LocalDeletionIntent(*row) for row in cur.fetchall()]
+
+    def discard_local_deletion_intent(self, watcher_id: str, file_id: int) -> None:
+        """Drop the intent for a file that wasn't deleted. An outcome for it stays."""
+        with self._local_deletion_write() as conn:
+            conn.execute(
+                "DELETE FROM local_deletions "
+                "WHERE watcher_id = ? AND file_id = ? AND state = 'intent'",
+                (watcher_id, file_id),
+            )
+
+    def save_local_deletion_outcome(self, watcher_id: str, outcome: LocalDeletionOutcome) -> None:
+        """Save what became of a listed file, in place of its intent if it has one."""
+        with self._local_deletion_write() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO local_deletions (watcher_id, file_id, state, "
+                "relative_path, watch_directory, policy_version, outcome, reason, dry_run) "
+                "VALUES (?, ?, 'outcome', ?, ?, ?, ?, ?, ?)",
+                (
+                    watcher_id,
+                    outcome.file_id,
+                    outcome.relative_path,
+                    outcome.watch_directory,
+                    outcome.policy_version,
+                    outcome.outcome,
+                    outcome.reason,
+                    int(outcome.dry_run),
+                ),
+            )
+
+    def local_deletion_outcomes(self, watcher_id: str) -> list[LocalDeletionOutcome]:
+        """The outcomes the server hasn't acknowledged for *watcher_id*, oldest first."""
+        cur = self._conn.execute(
+            "SELECT file_id, relative_path, watch_directory, policy_version, outcome, reason, "
+            "dry_run FROM local_deletions WHERE watcher_id = ? AND state = 'outcome' "
+            "ORDER BY rowid",
+            (watcher_id,),
+        )
+        return [LocalDeletionOutcome(*row[:6], dry_run=bool(row[6])) for row in cur.fetchall()]
+
+    def acknowledge_local_deletions(self, watcher_id: str, file_ids: Iterable[int]) -> None:
+        """Note that the server has the outcomes of these files, so they are not sent again.
+
+        A file that is gone from the PC stays as `acknowledged` until the watcher has forgotten
+        its path (see `local_deletions_to_forget`). The other rows go: a file that was kept, or
+        one that a dry run looked at.
+        """
+        rows = [(watcher_id, file_id) for file_id in file_ids]
+        if not rows:
+            return
+        with self._local_deletion_write() as conn:
+            conn.executemany(
+                "UPDATE local_deletions SET state = 'acknowledged' "
+                "WHERE watcher_id = ? AND file_id = ? AND state = 'outcome' "
+                "AND dry_run = 0 AND outcome IN ('deleted', 'not_found')",
+                rows,
+            )
+            conn.executemany(
+                "DELETE FROM local_deletions "
+                "WHERE watcher_id = ? AND file_id = ? AND state = 'outcome'",
+                rows,
+            )
+
+    def local_deletions_to_forget(self, watch_directory: str | None = None) -> list[str]:
+        """The paths of files that are gone and that the watcher still has to forget.
+
+        Each is listed until `forget_path` has run for it. *watch_directory* leaves out the
+        files of any other folder. Those of an earlier registration of this PC are included,
+        because the rows to forget are kept across registrations.
+        """
+        cur = self._conn.execute(
+            "SELECT DISTINCT relative_path FROM local_deletions WHERE state = 'acknowledged' "
+            "AND (? IS NULL OR watch_directory = ?) ORDER BY rowid",
+            (watch_directory, watch_directory),
+        )
+        return [row[0] for row in cur.fetchall()]
+
+    def was_deleted_locally(self, relative_path: str, watch_directory: str) -> bool:
+        """Whether a file is missing because it was deleted from this PC, as Data Hub asked.
+
+        True from the moment before the delete until the watcher has forgotten the file, and
+        for a listed file that was found missing. The caller has checked that it is missing.
+        """
+        cur = self._conn.execute(
+            "SELECT 1 FROM local_deletions WHERE relative_path = ? AND watch_directory = ? "
+            "AND dry_run = 0 AND (state = 'intent' OR outcome IN ('deleted', 'not_found')) "
+            "LIMIT 1",
+            (relative_path, watch_directory),
+        )
+        return cur.fetchone() is not None
+
+    def local_deletion_file_ids(self, watcher_id: str) -> set[int]:
+        """The files *watcher_id* has a row for, in any state."""
+        cur = self._conn.execute(
+            "SELECT file_id FROM local_deletions WHERE watcher_id = ?", (watcher_id,)
+        )
+        return {row[0] for row in cur.fetchall()}
+
+    def delete_local_deletion_outcomes(self, watcher_id: str, file_ids: Iterable[int]) -> None:
+        """Delete outcomes that the server refused. A row in another state stays."""
+        rows = [(watcher_id, file_id) for file_id in file_ids]
+        if not rows:
+            return
+        with self._local_deletion_write() as conn:
+            conn.executemany(
+                "DELETE FROM local_deletions "
+                "WHERE watcher_id = ? AND file_id = ? AND state = 'outcome'",
+                rows,
+            )
+
+    def delete_local_deletions_of_other_watchers(self, watcher_id: str) -> int:
+        """Delete the intents and outcomes of any watcher but *watcher_id*. Returns the count.
+
+        They belong to an earlier registration of this PC, as with
+        `delete_pending_events_of_other_watchers`. What still has to be forgotten stays.
+        """
+        with self._local_deletion_write() as conn:
+            cur = conn.execute(
+                "DELETE FROM local_deletions WHERE watcher_id != ? AND state != 'acknowledged'",
+                (watcher_id,),
+            )
         return cur.rowcount
 
     # ------------------------------------------------------------------

@@ -46,6 +46,7 @@ from data_hub_watcher.models import (
     PresignedUploadResponse,
     UploadQueueFile,
 )
+from data_hub_watcher.paths import resolve_within
 from data_hub_watcher.run_detector import FileInfo, file_created_at, relative_key
 from data_hub_watcher.state import PendingUploadRecord, StateDB
 from data_hub_watcher.util import DigestCancelled, file_digests
@@ -658,24 +659,6 @@ def _guess_content_type(path: Path) -> str:
     return content_type or "application/octet-stream"
 
 
-def _resolve_within(watch_dir: Path, relative: str) -> Path | None:
-    """Resolve *relative* under *watch_dir*, or ``None`` if it escapes.
-
-    Defense-in-depth against path traversal in server-supplied queue paths:
-    the server validates ``relative_path`` too, but the watcher must never
-    read outside its watch directory even if a malicious or buggy
-    server sends ``../`` or an absolute path. Containment is checked on the
-    *resolved* paths, not the raw string, because ``..`` segments (and an
-    absolute ``relative`` that discards ``watch_dir`` entirely) only collapse
-    after resolution.
-    """
-    base = watch_dir.resolve()
-    candidate = (base / relative).resolve()
-    if candidate == base or base in candidate.parents:
-        return candidate
-    return None
-
-
 class Uploader:
     """Uploads files via presigned S3 PUT URLs and notifies the Data Hub API.
 
@@ -834,7 +817,8 @@ class Uploader:
         self._s3_session.mount("http://", adapter)
         # Files with an upload in progress, keyed by resolved path. The auto
         # path and the queue worker can reach the same file, and a second
-        # multipart start makes the server abort the first one.
+        # multipart start makes the server abort the first one. The deletion
+        # worker holds a file here too, while it deletes it.
         self._in_flight: set[Path] = set()
         self._in_flight_changed = threading.Condition()
         # One slot per simultaneous S3 PUT, shared by every file and part this
@@ -1023,6 +1007,18 @@ class Uploader:
                 del self._waiting[key]
                 self._cant_read_reported.discard(key)
 
+    def forget_file(self, relative_path: str) -> None:
+        """Drop what is remembered of a file that is uploaded and gone from this PC.
+
+        That is its place among the files waiting to be read, and a give-up that hasn't been
+        reported, which could otherwise be taken for one of a new file at the same path.
+        """
+        with self._waiting_lock:
+            self._waiting.pop(relative_path, None)
+            self._cant_read_reported.discard(relative_path)
+        with self._unsent_lock:
+            self._unsent.pop(relative_path, None)
+
     def _was_found_unreadable(self, path: Path) -> bool:
         """Whether a try has found *path* unreadable since it last uploaded or stopped waiting."""
         key = relative_key(path, self._watch_dir)
@@ -1104,7 +1100,13 @@ class Uploader:
         caller's batch sends. A report that fails is sent again on the next upload
         poll, and the row stays until then, or for the next start if the watcher
         stops first, which looks for the file again.
+
+        A file that the watcher deleted itself is not given up on (`_was_deleted_locally`).
+        Its row goes at once, and nothing is reported.
         """
+        if self._was_deleted_locally(path):
+            self._state_db.clear_pending_upload(relative_path)
+            return
         logger.warning("Dropping pending upload for missing file: %s", relative_path)
         self._give_up_auto(
             relative_path,
@@ -1116,6 +1118,16 @@ class Uploader:
                 f"Stopped retrying {path.name}: the file is no longer on disk",
                 {"relative_path": relative_path, "run_id": run_id},
             ),
+        )
+
+    def _was_deleted_locally(self, path: Path) -> bool:
+        """Whether *path* is missing because the watcher deleted it, once S3 had its bytes.
+
+        Until the watcher has forgotten such a file, a `pending_uploads` row or the run
+        detector can still hand it to the uploader. It is uploaded, so it isn't a missing file.
+        """
+        return not _is_file(path) and self._state_db.was_deleted_locally(
+            relative_key(path, self._watch_dir), str(self._watch_dir)
         )
 
     def _upload_failed(self, path: Path, run_id: str, error: str | None) -> None:
@@ -1459,7 +1471,7 @@ class Uploader:
 
     def _queued_key(self, qf: UploadQueueFile) -> str | None:
         """The key a queued file has in `_cant_read_reported`, or ``None`` for an unsafe path."""
-        local_path = _resolve_within(self._watch_dir, qf.relative_path or qf.filename)
+        local_path = resolve_within(self._watch_dir, qf.relative_path or qf.filename)
         return None if local_path is None else relative_key(local_path, self._watch_dir)
 
     def _check_queued_files(
@@ -1493,7 +1505,7 @@ class Uploader:
                 # The rest wait for the next poll or runtime, as they would for an upload.
                 break
             raw_relative = qf.relative_path or qf.filename
-            local_path = _resolve_within(self._watch_dir, raw_relative)
+            local_path = resolve_within(self._watch_dir, raw_relative)
             if local_path is None:
                 give_ups.append(self._give_up_unsafe_path(qf, raw_relative))
                 continue
@@ -2202,6 +2214,7 @@ class Uploader:
                 size_bytes=stat.st_size,
                 file_created_at_ts=file_created_at(stat),
                 relative_path=relative_path,
+                watch_directory=self._folder_of(path),
             )
         except ApiError as exc:
             if is_run_deleted(exc):
@@ -2217,6 +2230,14 @@ class Uploader:
             )
             return None
         return _Hashed(sha, crc64nvme, stat), upload, upload.upload_id
+
+    def _folder_of(self, path: Path) -> str | None:
+        """The watch folder *path* is in, for Data Hub to keep with the file.
+
+        It is the string the heartbeat sends. ``None`` for a file outside the folder, such as
+        one given to the one-shot ``upload --file``: Data Hub must not look for it there.
+        """
+        return str(self._watch_dir) if path.is_relative_to(self._watch_dir) else None
 
     def _abort_quietly(self, file_id: int, upload_id: str) -> None:
         try:
@@ -2396,6 +2417,32 @@ class Uploader:
                 self._in_flight.discard(key)
                 self._in_flight_changed.notify_all()
 
+    @contextmanager
+    def exclusive_if_free(self, path: Path) -> Generator[bool, None, None]:
+        """Hold *path* like `_exclusive`, unless an upload has it. Yields whether it was free.
+
+        The deletion worker holds a file with this while it deletes it, so no upload of the
+        same path starts in between. It doesn't wait: an upload can take hours, and what
+        Data Hub said about the file before it no longer counts after it.
+        """
+        key = path.resolve()
+        with self._in_flight_changed:
+            free = key not in self._in_flight
+            if free:
+                self._in_flight.add(key)
+        try:
+            yield free
+        finally:
+            if free:
+                with self._in_flight_changed:
+                    self._in_flight.discard(key)
+                    self._in_flight_changed.notify_all()
+
+    def has_uploads_in_flight(self) -> bool:
+        """Whether an upload is in progress on any thread, from its hash to its last request."""
+        with self._in_flight_changed:
+            return bool(self._in_flight)
+
     def _skips_deleted_run(self, path: Path, run_id: str) -> bool:
         """Whether *run_id* is in the set of deleted runs, which skips the upload of *path*."""
         if run_id not in self._deleted_runs:
@@ -2413,6 +2460,9 @@ class Uploader:
         neither: nothing was recorded or counted as a failure, and the caller
         decides how to wait.
 
+        A file that the watcher has deleted from this PC counts as uploaded, because it was
+        (`_was_deleted_locally`).
+
         Returns `False` at once, without a request, for a file of a run in the set of
         deleted runs, both before the file is taken and, for a thread that had to wait
         for it, after: another thread may have been refused in the meantime. That is
@@ -2428,6 +2478,10 @@ class Uploader:
             # A thread that waited for the file may have been refused in the meantime.
             if not requested and self._skips_deleted_run(path, run_id):
                 return False
+            # Under the file's lock, so the deletion worker can't be deleting it now.
+            if not requested and self._was_deleted_locally(path):
+                logger.info("Skipping %s: it is uploaded and was deleted from this PC", path.name)
+                return True
             uploaded = self._upload_locked(path, run_id, waited)
             if uploaded:
                 # Still under the file's lock, so a thread that gets the file next
@@ -2492,6 +2546,7 @@ class Uploader:
                 size_bytes=stat.st_size,
                 file_created_at_ts=file_created_at(stat),
                 relative_path=rel_path,
+                watch_directory=self._folder_of(path),
             )
             self._note_run_accepted(run_id)
             return presigned

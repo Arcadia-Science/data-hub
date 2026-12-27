@@ -1863,8 +1863,9 @@ class TestWatchFolderVanishesWhileWatching:
         supervisor is left in the waiting state, as after the move.
         """
         rt = sup.rt
-        assert rt is not None and rt.upload_worker is not None
+        assert rt is not None and rt.upload_worker is not None and rt.local_deletion is not None
         rt.heartbeat.stop_loop()
+        rt.local_deletion.stop()
         rt.monitor.stop()
         blocked = threading.Event()
         stuck_threads.append(blocked)

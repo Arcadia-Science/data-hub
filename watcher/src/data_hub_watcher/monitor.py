@@ -417,6 +417,14 @@ class FileMonitor:
         """
         return self._checker_thread is None or not self._checker_thread.is_alive()
 
+    def has_pending_files(self) -> bool:
+        """Whether any file is waiting to become stable.
+
+        Takes no lock. `_check_pending` holds it while it stats every pending file, which a
+        hung share can block, and the deletion worker asks this while it is told to stop.
+        """
+        return bool(self._pending)
+
     def request_forget(self, relative_path: str) -> None:
         """Ask the monitor to forget everything the watcher remembers about one file.
 
