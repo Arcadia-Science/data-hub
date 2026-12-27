@@ -11,6 +11,7 @@ import {
   uploadModeSchema,
   watcherStatusSchema,
 } from "./common";
+import { localRetention } from "./local-deletion";
 
 export const createInstrumentBody = z.object({
   id: z
@@ -144,5 +145,6 @@ export const instrumentDetail = instrumentListItem
     created_at: isoDateTime,
     updated_at: isoDateTime.optional(),
     run_count: z.number().int().optional(),
+    local_retention: localRetention,
   })
   .openapi("InstrumentDetail");

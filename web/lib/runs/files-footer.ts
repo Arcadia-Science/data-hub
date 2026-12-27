@@ -1,5 +1,7 @@
-// The summary line under the files table, and the link beside it that shows or
-// hides the deleted files.
+// The summary line under the files table, the link beside it that shows or hides
+// the deleted files, and the counts at its end.
+
+import type { RunFileStats } from "@/lib/api/instrument-runs";
 
 export interface FilesFooter {
   // The link after the count, or null when there is nothing to show or hide.
@@ -46,4 +48,29 @@ export function filesFooter({
         summary: count,
         link: { label: `Show ${deletedCount} deleted`, show: true },
       };
+}
+
+/**
+ * Where the run's files are, as the footer lists it: "2 waiting on the
+ * instrument PC", "38 uploaded". What the watcher deleted from the PC or kept
+ * there, and failed uploads, are listed only when there are some.
+ */
+export function filesFooterCounts(
+  stats: Pick<
+    RunFileStats,
+    "deletedFromPc" | "keptOnPc" | "pending" | "uploadFailed" | "uploaded"
+  >
+): string[] {
+  const counts = [`${stats.pending} waiting on the instrument PC`];
+  if (stats.deletedFromPc > 0) {
+    counts.push(`${stats.deletedFromPc} deleted from the instrument PC`);
+  }
+  if (stats.keptOnPc > 0) {
+    counts.push(`${stats.keptOnPc} kept on the instrument PC`);
+  }
+  if (stats.uploadFailed > 0) {
+    counts.push(`${stats.uploadFailed} couldn't upload`);
+  }
+  counts.push(`${stats.uploaded} uploaded`);
+  return counts;
 }

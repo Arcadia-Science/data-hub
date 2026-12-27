@@ -14,6 +14,7 @@ import {
   normalizeRunId,
   type RunAttribution,
 } from "@/lib/api/instrument-runs";
+import { getRunLocalCopy } from "@/lib/api/local-deletion/run-copy";
 import { runNotebookToWire } from "@/lib/api/notebook-wire";
 import { listNotebooksForRun } from "@/lib/api/notebooks";
 import { claimRuns, unclaimRuns } from "@/lib/api/run-attributions";
@@ -143,6 +144,9 @@ export function registerRunTools(server: McpServer) {
       const tasks: Promise<void>[] = [
         listNotebooksForRun(run.id).then((notebooks) => {
           payload.labNotebooks = notebooks.map(runNotebookToWire);
+        }),
+        getRunLocalCopy(run).then((localCopy) => {
+          payload.localCopy = localCopy;
         }),
       ];
       if (extras.has("files")) {

@@ -19,10 +19,10 @@ describe("MCP server instructions", () => {
     expect(MCP_SERVER_INSTRUCTIONS).toContain("search_changelog");
   });
 
-  it("asks clients to confirm before deleting or restoring files, deleting a lab notebook, reprocessing, or cancelling queued files", () => {
+  it("asks clients to confirm before deleting or restoring files, deleting a lab notebook, reprocessing, cancelling queued files, or changing local retention", () => {
     const oneLine = MCP_SERVER_INSTRUCTIONS.replace(/\s+/g, " ");
     expect(oneLine).toContain(
-      "Confirm before delete_files, restore_files, deleting a run, comment or lab notebook, unclaiming, reprocessing, cancelling queued files, or changing a watcher's config."
+      "Confirm before delete_files, restore_files, deleting a run, comment or lab notebook, unclaiming, reprocessing, cancelling queued files, changing a watcher's config, or set_local_retention."
     );
   });
 

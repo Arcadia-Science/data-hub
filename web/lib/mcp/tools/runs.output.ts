@@ -8,7 +8,12 @@ import {
   runSourceSchema,
   uploadFailureReasonSchema,
 } from "@/lib/api/openapi/schemas/common";
-import { mcpActorTokenSchema, mcpActorUserSchema } from "./common.output";
+import {
+  mcpActorTokenSchema,
+  mcpActorUserSchema,
+  mcpFileLocalCopyFields,
+  mcpRunLocalCopySchema,
+} from "./common.output";
 import { mcpRunNotebookSchema } from "./notebooks.output";
 
 // Plain Zod only — do not import from openapi/schemas/runs (those use
@@ -36,6 +41,7 @@ export const mcpRunFileSchema = z.object({
   // the way get_run reports a run's deleter.
   deletedBy: z.string().nullable(),
   deletedByToken: mcpActorTokenSchema.nullable(),
+  ...mcpFileLocalCopyFields,
 });
 
 /** Failure summary attached via `get_run` include=failure_summary / report. */
@@ -132,6 +138,7 @@ export const getRunOutputSchema = z.object({
   deletedByToken: mcpActorTokenSchema.nullable(),
   attributions: z.array(mcpActorUserSchema),
   labNotebooks: z.array(mcpRunNotebookSchema),
+  localCopy: mcpRunLocalCopySchema,
   files: z.array(mcpRunFileSchema).optional(),
   filesPagination: paginationSchema.optional(),
   comments: z.array(mcpRunCommentSchema).optional(),

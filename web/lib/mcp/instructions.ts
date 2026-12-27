@@ -12,16 +12,16 @@ Data Hub collects, processes, and groups lab instrument files into runs, and
 tracks who ran what. A watcher is the program on each instrument PC that
 uploads files.
 
-How-to questions about Data Hub (setup, watchers, tokens, permissions):
-search_docs, then read_doc on the best match; link the page. What changed, or
-when: search_changelog; link the entries. Leave out its query to list changes
-by date.
+How-to questions (setup, watchers, tokens, permissions): search_docs, then
+read_doc on the best match; link the page. What changed, or when:
+search_changelog; link the entries. Leave out its query to list changes by
+date.
 
 Writes act as the signed-in user and need the write scope; on "Token is missing
 required scope: write", ask the user to re-authorize instead of retrying.
 Confirm before delete_files, restore_files, deleting a run, comment or lab
-notebook, unclaiming, reprocessing, cancelling queued files, or changing a
-watcher's config.
+notebook, unclaiming, reprocessing, cancelling queued files, changing a
+watcher's config, or set_local_retention.
 
 "Structured content does not match the tool's output schema" means your tool
 list is out of date: ask the user to reconnect Data Hub in their client (or

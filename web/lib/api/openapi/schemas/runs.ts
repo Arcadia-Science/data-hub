@@ -13,6 +13,7 @@ import {
   runStatusFilterSchema,
   uploadFailureReasonSchema,
 } from "./common";
+import { fileLocalCopyFields, runLocalCopy } from "./local-deletion";
 
 // Rejects path traversal in watcher-reported file locations. The watcher
 // joins these onto its watch directory and reads the result, so an
@@ -227,6 +228,7 @@ export const runDetailFile = z
       description: "The user ID of the person who deleted the file.",
     }),
     deleted_by_token: tokenActor.nullable(),
+    ...fileLocalCopyFields,
   })
   .openapi("RunDetailFile");
 
@@ -257,6 +259,7 @@ export const runDetail = z
       description:
         "The run's lab notebooks, in the order the run was added to them.",
     }),
+    local_copy: runLocalCopy,
     files: z.array(runDetailFile),
   })
   .openapi("RunDetail");

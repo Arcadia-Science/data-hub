@@ -7,7 +7,11 @@
 
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { type ActorRef, actorColumns } from "@/lib/api/actor";
-import { CONFLICT, NOT_FOUND } from "@/lib/api/errors";
+import {
+  CONFLICT,
+  NOT_FOUND,
+  WATCHER_UPDATE_REQUIRED_REASON,
+} from "@/lib/api/errors";
 import {
   assertRetentionTransition,
   type RetentionEvent,
@@ -86,8 +90,8 @@ async function insertRetentionEvent(
     eventType: "local_retention_changed",
     message:
       change.event === "new_registration"
-        ? `Local file retention went ${move} because a new watcher registered`
-        : `${name ?? "Someone"} changed local file retention ${move}`,
+        ? `The delete-from-PC setting went ${move} because a new watcher registered`
+        : `${name ?? "Someone"} changed the delete-from-PC setting ${move}`,
     details: {
       kind: "local_retention_changed",
       reason: change.event,
@@ -144,7 +148,7 @@ function refuseForWatcherVersion(
         : `This instrument's watcher is on ${watcherVersion}.`
     }`,
     details: {
-      reason: "watcher_update_required",
+      reason: WATCHER_UPDATE_REQUIRED_REASON,
       min_version: minVersion,
       watcher_version: watcherVersion,
     },

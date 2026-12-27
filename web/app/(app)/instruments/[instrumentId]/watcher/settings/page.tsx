@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LocalRetentionCard } from "@/components/watchers/local-retention-card";
 import { WatcherConfig } from "@/components/watchers/watcher-config";
 import { WatcherFrame } from "@/components/watchers/watcher-frame";
+import { getRetentionOverview } from "@/lib/api/local-deletion/overview";
 import {
   getWatcherConfigState,
   listConfigRevisions,
@@ -76,8 +78,15 @@ async function WatcherSettingsSection({
   viewerUserId: string;
   focusWatchFolder: boolean;
 }) {
-  const history = await listConfigRevisions(watcher.id);
-  const state = await getWatcherConfigState(watcher, history);
+  // Retention belongs to the instrument. A past watcher has no part in it.
+  const isCurrent = watcher.deletedAt === null;
+  const [{ history, state }, retention] = await Promise.all([
+    listConfigRevisions(watcher.id).then(async (revisions) => ({
+      history: revisions,
+      state: await getWatcherConfigState(watcher, revisions),
+    })),
+    isCurrent ? getRetentionOverview(watcher.instrumentId) : null,
+  ]);
   return (
     <WatcherConfig
       focusField={focusWatchFolder ? "watch_directory" : undefined}
@@ -86,6 +95,15 @@ async function WatcherSettingsSection({
       state={state}
       viewerUserId={viewerUserId}
       watcher={watcher}
-    />
+    >
+      {retention ? (
+        <LocalRetentionCard
+          instrumentId={watcher.instrumentId}
+          isAdmin={isAdmin}
+          overview={retention}
+          watcherVersion={watcher.watcherVersion}
+        />
+      ) : null}
+    </WatcherConfig>
   );
 }

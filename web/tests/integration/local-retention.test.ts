@@ -137,7 +137,7 @@ describe("a change of the setting", () => {
       {
         eventType: "local_retention_changed",
         message:
-          "Ada Admin changed local file retention from Off to Dry run after 30 days",
+          "Ada Admin changed the delete-from-PC setting from Off to Dry run after 30 days",
         details: {
           kind: "local_retention_changed",
           reason: "admin_change",
@@ -161,7 +161,7 @@ describe("a change of the setting", () => {
     });
     expect((await changes(instrument))[0]).toMatchObject({
       message:
-        "Lab automation changed local file retention from Off to Delete after 1 day",
+        "Lab automation changed the delete-from-PC setting from Off to Delete after 1 day",
       details: {
         changed_by: { type: "token", id: adminTokenId, name: "Lab automation" },
       },
@@ -369,7 +369,7 @@ describe("a watcher that registers", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       message:
-        "Local file retention went from Delete after 30 days to Dry run after 30 days because a new watcher registered",
+        "The delete-from-PC setting went from Delete after 30 days to Dry run after 30 days because a new watcher registered",
       details: {
         reason: "new_registration",
         from: { mode: "delete", days: 30 },

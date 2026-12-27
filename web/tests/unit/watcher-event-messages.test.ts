@@ -815,7 +815,7 @@ describe("describeEvent: local retention", () => {
       reasons: { s3_no_checksum: 2, s3_unverified: 3 },
     });
     expect(event.text).toBe(
-      "Didn't delete 5 files of run run-0001 from the instrument PC: 3 Data Hub couldn't confirm its own copy, 2 without a checksum in Data Hub to compare with"
+      "Didn't delete 5 files of run run-0001 from the instrument PC: 3 not confirmed by Data Hub, 2 without a checksum in Data Hub to compare with"
     );
   });
 

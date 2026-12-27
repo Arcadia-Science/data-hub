@@ -7,6 +7,7 @@ import {
 } from "@/lib/api/auth";
 import { apiErrorFromResult } from "@/lib/api/errors";
 import { saveRetentionPolicy } from "@/lib/api/local-deletion/policy";
+import { retentionToRest } from "@/lib/api/local-deletion/wire";
 import { putLocalRetentionBody, readJsonBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import { refuseWatcherTokenAdmin } from "@/lib/api/watchers";
@@ -32,7 +33,7 @@ export const PUT = withApiRoute(
       requireExplicitTokenScope(authResult, "watchers:admin") ??
       (await refuseWatcherTokenAdmin(
         authResult,
-        "A watcher's token can't change local file retention"
+        "A watcher's token can't change the delete-from-PC setting"
       ));
     if (adminGate) {
       return adminGate;
@@ -54,12 +55,6 @@ export const PUT = withApiRoute(
       return apiErrorFromResult(result);
     }
 
-    const { policy } = result;
-    return Response.json({
-      mode: policy.mode,
-      days: policy.days,
-      policy_version: policy.version,
-      updated_at: policy.updatedAt,
-    });
+    return Response.json(retentionToRest(result.policy));
   }
 );

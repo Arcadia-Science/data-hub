@@ -2,12 +2,16 @@ import { z } from "zod";
 import {
   archiveJobStatusEnum,
   fileCategoryEnum,
+  fileLocalKeptReasonEnum,
+  fileLocalStateEnum,
   fileStatusEnum,
+  localRetentionModeEnum,
   uploadFailureReasonEnum,
   VALID_INSTRUMENT_TYPES,
   watcherEventTypeEnum,
 } from "@/lib/db/schema";
 import type { LinkedFileRelation } from "@/lib/runs/file-links";
+import { LOCAL_COPY_STATES } from "@/lib/runs/local-copy";
 import {
   DEPRECATED_PENDING_RUN_STATUS,
   RUN_STATUS_VALUES,
@@ -45,6 +49,14 @@ export const LINKED_FILE_RELATIONS = [
 export const linkedFileRelationSchema = z.enum(LINKED_FILE_RELATIONS);
 export const uploadFailureReasonSchema = z.enum(
   uploadFailureReasonEnum.enumValues
+);
+export const fileLocalStateSchema = z.enum(fileLocalStateEnum.enumValues);
+export const fileLocalKeptReasonSchema = z.enum(
+  fileLocalKeptReasonEnum.enumValues
+);
+export const localCopyStateSchema = z.enum(LOCAL_COPY_STATES);
+export const localRetentionModeSchema = z.enum(
+  localRetentionModeEnum.enumValues
 );
 export const watcherStatusSchema = z.enum([
   "registered",
