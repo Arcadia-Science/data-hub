@@ -6,7 +6,7 @@ contentType: How-to
 
 <Audience>Administrators</Audience>
 
-Personal access tokens authenticate the watcher, the processing Lambda, and scripts that call the Data Hub API. Only admins can create and revoke tokens. Members can view the list at **Settings → Access tokens** but can’t create or delete tokens. For roles and scopes, see [Security and permissions](/docs/security).
+Personal access tokens authenticate the watcher, the processing Lambda, and scripts that call the Data Hub API. Only admins can create and revoke tokens. Members can view the list at **Settings → Access tokens** but can’t create or revoke tokens. For roles and scopes, see [Security and permissions](/docs/security).
 
 ## How a token acts [#how-a-token-acts]
 
@@ -70,7 +70,7 @@ A token’s scopes are fixed when you create it. To change them, revoke the toke
 
 ### Via the API [#via-the-api]
 
-Only admins can create and delete tokens through the API, and only from a signed-in browser session (a session cookie). Tokens can’t manage other tokens.
+Only admins can create and revoke tokens through the API, and only from a signed-in browser session (a session cookie). Tokens can’t manage other tokens.
 
 ```sh
 curl -X POST https://datahub.example.com/api/v1/tokens \
@@ -111,17 +111,20 @@ MCP clients sign in with OAuth instead of a token. See [MCP overview](/docs/mcp)
 
 ## View tokens [#view-tokens]
 
-**Settings → Access tokens** lists every active token with these columns:
+**Settings → Access tokens** lists every active token on two tabs, each with a count:
 
-- **Name**
-- **Created by**: the admin who made the token. For tokens created before October 6, 2026, this shows the person the token used to act as.
-- **Token**: the prefix only, because Data Hub never stores the full token
-- **Scopes**
+- **Apps and scripts**: every token that isn’t for a watcher.
+- **Instrument watchers**: tokens that registered a watcher, and tokens with exactly the **Watcher** preset’s scopes. A token you made for a lab PC shows up here before its watcher registers.
+
+The most recently used tokens come first. Each row shows:
+
+- **Name**, with the token’s prefix under it, because Data Hub never stores the full token
+- **Scopes**: the first scope and how many more. Point to them to see the full list. **Full access (legacy)** marks an older token that has every scope.
 - **Last used**
-- **Expires**
-- **Created**
+- **Expires**: amber within 30 days of expiry, and red once the token has expired
+- **Owner**: the admin who made the token. Point to the picture to see their name. For tokens created before October 6, 2026, this shows the person the token used to act as.
 
-![Access tokens page listing tokens with their creator, token prefix, scopes, last used time, and expiry](/images/tokens-list.webp)
+![Access tokens page with Apps and scripts and Instrument watchers tabs, listing tokens with their scopes, last used time, expiry, and owner](/images/tokens-list.webp)
 
 ## Revoke a token [#revoke-a-token]
 
@@ -132,7 +135,11 @@ Go to **Settings → Access tokens**.
 </Step>
 
 <Step>
-Choose the delete icon on the token’s row, then confirm.
+On the token’s row, choose **⋯**, then **Revoke…**.
+</Step>
+
+<Step>
+Choose **Revoke token** to confirm.
 </Step>
 
 </Steps>
