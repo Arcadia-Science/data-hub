@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { localRetention, localRetentionPreview } from "@/lib/api/openapi";
@@ -24,6 +23,7 @@ import {
   setPolicy,
   setWatcherVersion,
   type TestInstrument,
+  waitForLockWait,
 } from "./local-deletion-fixtures";
 
 // An instrument's retention setting: who may change it, what a change records,
@@ -404,8 +404,8 @@ describe("a watcher that registers", () => {
         .set({ localRetentionMode: "delete", localRetentionVersion: 8 })
         .where(eq(instruments.id, instrument.id));
       replacing = replaceWatcher(instrument);
-      // Time for a registration that doesn't wait for the change to finish.
-      await Promise.race([replacing, sleep(500)]);
+      // Saved only once the registration waits for it.
+      await waitForLockWait('%from "instruments"%for share%');
     });
     await replacing;
 

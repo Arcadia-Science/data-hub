@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   type HeadObjectCommandOutput,
   NotFound,
@@ -43,6 +42,7 @@ import {
   setPolicy,
   type TestInstrument,
   updateFile,
+  waitForLockWait,
 } from "./local-deletion-fixtures";
 
 // The check before each deletion
@@ -226,6 +226,7 @@ describe("a file that isn't the same as its object in S3", () => {
     const instrument = await seedInstrument(token);
     const file = await seedFile(await seedRun(instrument), "missing.nd2");
 
+    const askedAt = Date.now();
     expect(
       await requestConfirm(
         instrument,
@@ -233,6 +234,7 @@ describe("a file that isn't the same as its object in S3", () => {
         confirmBody(await fingerprint("bytes"))
       )
     ).toEqual({ go: false, dry_run: false, reason: "s3_unverified" });
+    const answeredAt = Date.now();
 
     const after = await readFile(file.id);
     expect(after).toMatchObject({
@@ -240,8 +242,10 @@ describe("a file that isn't the same as its object in S3", () => {
       localKeptReason: "s3_unverified",
       localState: "kept",
     });
-    const wait = (after.localRetryAfter?.getTime() ?? 0) - Date.now();
-    expect(Math.abs(wait - DAY_MS)).toBeLessThan(60_000);
+    // A day after the moment of the check.
+    const retryAt = after.localRetryAfter?.getTime() ?? 0;
+    expect(retryAt).toBeGreaterThanOrEqual(askedAt + DAY_MS);
+    expect(retryAt).toBeLessThanOrEqual(answeredAt + DAY_MS);
     expect((await outcomeEvents(instrument))[0].details).toMatchObject({
       reasons: { s3_unverified: 1 },
     });
@@ -489,6 +493,7 @@ describe("what S3 answers", () => {
           .update(instruments)
           .set({ localRetentionMode: "off", localRetentionVersion: 8 })
           .where(eq(instruments.id, instrument.id)),
+      '%from "instruments"%for share%',
     ],
     [
       "the file",
@@ -497,25 +502,32 @@ describe("what S3 answers", () => {
           .update(files)
           .set({ localState: "deleted", localStateAt: new Date() })
           .where(eq(files.id, file.id)),
+      '%from "files"%for update%',
     ],
-  ])("waits for a change to %s that is being saved", async (_, change) => {
-    const seeded = await seedConfirmable();
-    answerWith({
-      ChecksumCRC64NVME: seeded.local.crc64nvme,
-      ContentLength: seeded.local.size_bytes,
-    });
-    let answer: ReturnType<typeof confirm> | undefined;
+  ])(
+    "waits for a change to %s that is being saved",
+    async (_, change, lock) => {
+      const seeded = await seedConfirmable();
+      answerWith({
+        ChecksumCRC64NVME: seeded.local.crc64nvme,
+        ContentLength: seeded.local.size_bytes,
+      });
+      let answer: ReturnType<typeof confirm> | undefined;
 
-    await getTestDb().transaction(async (tx) => {
-      await change(tx, seeded);
-      answer = confirm(seeded);
-      // Time for a check that doesn't wait to finish.
-      await Promise.race([answer, sleep(500)]);
-    });
+      await getTestDb().transaction(async (tx) => {
+        await change(tx, seeded);
+        answer = confirm(seeded);
+        // Saved only once the check waits for it.
+        await waitForLockWait(lock);
+      });
 
-    expect(await answer).toMatchObject({ go: false, reason: "policy_changed" });
-    expect((await readFile(seeded.file.id)).localConfirmedAt).toBeNull();
-  });
+      expect(await answer).toMatchObject({
+        go: false,
+        reason: "policy_changed",
+      });
+      expect((await readFile(seeded.file.id)).localConfirmedAt).toBeNull();
+    }
+  );
 
   it("gives no go when another record starts to wait while S3 answers", async () => {
     const seeded = await seedConfirmable();
