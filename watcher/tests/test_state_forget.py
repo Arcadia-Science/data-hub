@@ -1,6 +1,7 @@
-"""`StateDB.forget_prefix` and the `state forget` command."""
+"""`StateDB.forget_prefix`, `StateDB.forget_path` and the `state forget` command."""
 
 from __future__ import annotations
+import sqlite3
 from pathlib import Path
 from typing import Any, Literal
 
@@ -104,6 +105,120 @@ def test_forget_prefix_rejects_a_path_that_escapes(tmp_path: Path) -> None:
             db.forget_prefix("../alice")
     finally:
         db.close()
+
+
+def _remember_everywhere(db: StateDB, relative_path: str) -> None:
+    """Give *relative_path* a row in every table that keeps one per file."""
+    name = relative_path.rsplit("/", 1)[-1]
+    db.record_upload(
+        name,
+        "abc",
+        f"dishcam/{relative_path}",
+        relative_path=relative_path,
+        size_bytes=10,
+        mtime=1.0,
+    )
+    db.record_report(
+        "alice",
+        [(relative_path, name, 10, 1.0, 1.0)],
+        new_run=False,
+        pending_relative_paths=[relative_path],
+    )
+    db.record_baseline_files([(relative_path, 10, 1.0)])
+
+
+def _rows_per_table(db: StateDB, relative_path: str) -> dict[str, int]:
+    tables = ("uploaded_files", "detected_files", "baseline_files", "pending_uploads")
+    return {
+        table: db._conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE relative_path = ?", (relative_path,)
+        ).fetchone()[0]
+        for table in tables
+    }
+
+
+ONE_ROW_EACH = {
+    "uploaded_files": 1,
+    "detected_files": 1,
+    "baseline_files": 1,
+    "pending_uploads": 1,
+}
+NO_ROWS = dict.fromkeys(ONE_ROW_EACH, 0)
+
+
+def test_forget_path_removes_only_that_file(tmp_path: Path) -> None:
+    db = StateDB(tmp_path / "state.db")
+    others = [
+        "alice/sample.tif.bak",
+        "alice/sample.tif/nested.tif",
+        "alice/sample",
+        "alice/sampleXtif",
+        "alice/Sample.tif",
+        "bob/alice/sample.tif",
+        "sample.tif",
+    ]
+    for path in ["alice/sample.tif", *others]:
+        _remember_everywhere(db, path)
+
+    assert db.forget_path("alice/sample.tif") == ONE_ROW_EACH
+
+    assert _rows_per_table(db, "alice/sample.tif") == NO_ROWS
+    assert {path: _rows_per_table(db, path) for path in others} == dict.fromkeys(
+        others, ONE_ROW_EACH
+    )
+    # Forgetting it again, or a path that was never there, finds nothing.
+    assert db.forget_path("alice/sample.tif") == NO_ROWS
+    assert db.forget_path("alice/") == NO_ROWS
+    db.close()
+
+
+def test_forget_path_clears_every_table_that_keeps_a_path(tmp_path: Path) -> None:
+    db = StateDB(tmp_path / "state.db")
+    tables = [
+        row[0] for row in db._conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    ]
+    keep_a_path = {
+        table
+        for table in tables
+        if any(row[1] == "relative_path" for row in db._conn.execute(f"PRAGMA table_info({table})"))
+    }
+
+    assert set(db.forget_path("alice/sample.tif")) == keep_a_path
+    assert set(db.forget_prefix("alice")) == keep_a_path
+    db.close()
+
+
+def test_forget_path_that_fails_forgets_nothing(tmp_path: Path) -> None:
+    db = StateDB(tmp_path / "state.db")
+    _remember_everywhere(db, "alice/sample.tif")
+    db._conn.execute(
+        "CREATE TRIGGER refuse BEFORE DELETE ON pending_uploads "
+        "BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END"
+    )
+    db._conn.commit()
+
+    with pytest.raises(sqlite3.Error):
+        db.forget_path("alice/sample.tif")
+
+    # The next write on this connection doesn't commit half of it either.
+    db.set_meta("key", "value")
+    assert _rows_per_table(db, "alice/sample.tif") == ONE_ROW_EACH
+    db.close()
+
+
+def test_forgetting_the_last_file_does_not_make_the_next_start_baseline_the_folder(
+    tmp_path: Path,
+) -> None:
+    db = StateDB(tmp_path / "state.db")
+    db.forget_path("alice/sample.tif")
+    assert not db.baseline_established()  # Nothing was forgotten, so nothing changed.
+    db.record_report("alice", [("alice/sample.tif", "sample.tif", 10, 1.0, 1.0)], new_run=True)
+    assert db.baseline_established()
+
+    db.forget_path("alice/sample.tif")
+
+    assert db.baseline_established()
+    db.close()
 
 
 @pytest.fixture(autouse=True)

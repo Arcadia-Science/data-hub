@@ -66,6 +66,10 @@ _CONFIG_REVISION_META_KEYS = (
     CONFIG_REVISION_UNSENT_RESULT_META_KEY,
 )
 
+# Every table that remembers a file by its `relative_path`. `forget_prefix` and
+# `forget_path` clear the same ones.
+_FILE_TABLES = ("uploaded_files", "detected_files", "baseline_files", "pending_uploads")
+
 
 @dataclass(frozen=True)
 class AppliedConfig:
@@ -447,7 +451,7 @@ class StateDB:
         counts: dict[str, int] = {}
         # Table names are fixed. The prefix is bound, never interpolated.
         with self._write_lock:
-            for table in ("uploaded_files", "detected_files", "baseline_files", "pending_uploads"):
+            for table in _FILE_TABLES:
                 cur = self._conn.execute(
                     f"DELETE FROM {table} "
                     "WHERE relative_path = ? OR substr(relative_path, 1, ?) = ?",
@@ -458,6 +462,44 @@ class StateDB:
         removed = sum(counts.values())
         if removed:
             logger.info("Forgot %d state row(s) under %s", removed, cleaned)
+        return counts
+
+    def forget_path(self, relative_path: str) -> dict[str, int]:
+        """Delete the dedup rows of one file, in one transaction.
+
+        *relative_path* is compared exactly, so a folder that shares its name and paths that
+        only start with it keep their rows. A path with no rows is not an error. A failed
+        write is rolled back and raised, so the rows are all gone or all there.
+
+        A detector that still has the file in memory writes its row back with the run's next
+        report, so a running watcher forgets a file through `FileMonitor.request_forget`.
+
+        Returns the number of rows removed from each table.
+        """
+        counts: dict[str, int] = {}
+        with self._write_lock:
+            try:
+                for table in _FILE_TABLES:
+                    cur = self._conn.execute(
+                        f"DELETE FROM {table} WHERE relative_path = ?", (relative_path,)
+                    )
+                    counts[table] = cur.rowcount
+                if any(counts.values()):
+                    # These may have been the last rows. Without them `baseline_established`
+                    # would be false, and the next start of a `new-only` environment would
+                    # mark files that arrived in the meantime as backlog to skip.
+                    self._conn.execute(
+                        "INSERT OR IGNORE INTO meta (key, value) VALUES (?, '1')",
+                        (BASELINE_SEEDED_META_KEY,),
+                    )
+                self._conn.commit()
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.rollback()
+                raise
+        removed = sum(counts.values())
+        if removed:
+            logger.info("Forgot %d state row(s) of %s", removed, relative_path)
         return counts
 
     def is_uploaded(self, filename: str, sha256: str, s3_key: str) -> bool:
