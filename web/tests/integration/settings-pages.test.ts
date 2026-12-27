@@ -12,6 +12,8 @@ import {
 // Next.js's "This page couldn't load" screen on staging.
 const SETTINGS_PAGES = [
   "/settings/integrations",
+  "/settings/integrations/linear",
+  "/settings/integrations/slack",
   "/settings/notifications",
   "/settings/feedback",
   "/settings/members",
@@ -19,13 +21,23 @@ const SETTINGS_PAGES = [
   "/settings/tokens",
 ];
 
+// The integration pages each check the role themselves.
+const ADMIN_ONLY_PAGES = [
+  "/settings/integrations",
+  "/settings/integrations/linear",
+  "/settings/integrations/slack",
+];
+
 describe("Settings pages", () => {
   let adminCookie: string;
+  let memberCookie: string;
 
   beforeAll(async () => {
     await resetDb();
     const admin = await seedTestUser({ isAdmin: true, name: "Admin" });
     adminCookie = await seedSessionCookie(admin.userId);
+    const member = await seedTestUser({ isAdmin: false, name: "Member" });
+    memberCookie = await seedSessionCookie(member.userId);
   });
 
   afterAll(async () => {
@@ -42,4 +54,18 @@ describe("Settings pages", () => {
     expect(html).not.toContain("Couldn’t load this.");
     expect(res.status).toBe(200);
   });
+
+  it.each(ADMIN_ONLY_PAGES)(
+    "shows %s to a member as admins only",
+    async (path) => {
+      const res = await api(path, {
+        headers: { Accept: "text/html", Cookie: memberCookie },
+        redirect: "manual",
+      });
+      const html = await res.text();
+      expect(res.status).toBe(200);
+      expect(html).toContain("Admins only");
+      expect(html).not.toContain("App credentials");
+    }
+  );
 });

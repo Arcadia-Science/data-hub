@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -14,21 +15,37 @@ import {
 // Every link sets `prefetch={false}`. `router.refresh()` prefetches each
 // visible link again, and a run page refreshes while files are in progress.
 interface SettingsSection {
-  // Admin-only entries are mounted into the nav only when the viewer is
-  // an admin. Using composition here (filter by predicate, then render)
-  // keeps the SettingsNav body free of per-item `isAdmin && …` branches.
-  adminOnly?: boolean;
   href: string;
   label: string;
 }
 
-const SETTINGS_SECTIONS: SettingsSection[] = [
-  { href: "/settings/notifications", label: "Notifications" },
-  { href: "/settings/tokens", label: "Access Tokens" },
-  { href: "/settings/feedback", label: "Feedback", adminOnly: true },
-  { href: "/settings/integrations", label: "Integrations", adminOnly: true },
-  { href: "/settings/watchers", label: "Watchers", adminOnly: true },
-  { href: "/settings/members", label: "Members", adminOnly: true },
+interface SettingsGroup {
+  // Admin-only groups are mounted into the nav only when the viewer is an
+  // admin. Filtering whole groups keeps the SettingsNav body free of per-item
+  // `isAdmin && …` branches.
+  adminOnly?: boolean;
+  label: string;
+  sections: SettingsSection[];
+}
+
+const SETTINGS_GROUPS: SettingsGroup[] = [
+  {
+    label: "Your account",
+    sections: [
+      { href: "/settings/notifications", label: "Notifications" },
+      { href: "/settings/tokens", label: "Access tokens" },
+    ],
+  },
+  {
+    label: "Workspace",
+    adminOnly: true,
+    sections: [
+      { href: "/settings/members", label: "Members" },
+      { href: "/settings/integrations", label: "Integrations" },
+      { href: "/settings/watchers", label: "Watchers" },
+      { href: "/settings/feedback", label: "Feedback" },
+    ],
+  },
 ];
 
 // Single, predictable destination for the "leave settings" affordance. A
@@ -40,9 +57,7 @@ const EXIT_SETTINGS_HREF = "/";
 
 export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
   const pathname = usePathname();
-  const sections = SETTINGS_SECTIONS.filter(
-    (section) => !section.adminOnly || isAdmin
-  );
+  const groups = SETTINGS_GROUPS.filter((group) => !group.adminOnly || isAdmin);
 
   return (
     <>
@@ -68,25 +83,28 @@ export function SettingsNav({ isAdmin }: { isAdmin: boolean }) {
         </SidebarGroupContent>
       </SidebarGroup>
 
-      <SidebarGroup className="pt-1">
-        <SidebarGroupContent>
-          <SidebarMenu>
-            {sections.map((section) => (
-              <SidebarMenuItem key={section.href}>
-                <SidebarMenuButton
-                  asChild
-                  isActive={pathname.startsWith(section.href)}
-                  tooltip={section.label}
-                >
-                  <Link href={section.href} prefetch={false}>
-                    <span>{section.label}</span>
-                  </Link>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-        </SidebarGroupContent>
-      </SidebarGroup>
+      {groups.map((group) => (
+        <SidebarGroup key={group.label}>
+          <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {group.sections.map((section) => (
+                <SidebarMenuItem key={section.href}>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={pathname.startsWith(section.href)}
+                    tooltip={section.label}
+                  >
+                    <Link href={section.href} prefetch={false}>
+                      <span>{section.label}</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      ))}
     </>
   );
 }

@@ -62,6 +62,10 @@ import tokenCreatedLight from "../../public/images/token-created.webp";
 import tokenCreatedDark from "../../public/images/token-created.dark.webp";
 import integrationsLight from "../../public/images/integrations.webp";
 import integrationsDark from "../../public/images/integrations.dark.webp";
+import integrationsLinearLight from "../../public/images/integrations-linear.webp";
+import integrationsLinearDark from "../../public/images/integrations-linear.dark.webp";
+import integrationsSlackLight from "../../public/images/integrations-slack.webp";
+import integrationsSlackDark from "../../public/images/integrations-slack.dark.webp";
 import feedbackSendDialogLight from "../../public/images/feedback-send-dialog.webp";
 import feedbackSendDialogDark from "../../public/images/feedback-send-dialog.dark.webp";
 import feedbackReviewLight from "../../public/images/feedback-review.webp";
@@ -275,6 +279,18 @@ export const screenshots: Record<string, Screenshot> = {
     dark: integrationsDark,
     kind: "window",
     light: integrationsLight,
+  },
+  "integrations-linear": {
+    address: "datahub.example.com/settings/integrations/linear",
+    dark: integrationsLinearDark,
+    kind: "window",
+    light: integrationsLinearLight,
+  },
+  "integrations-slack": {
+    address: "datahub.example.com/settings/integrations/slack",
+    dark: integrationsSlackDark,
+    kind: "window",
+    light: integrationsSlackLight,
   },
   "feedback-send-dialog": {
     address: "datahub.example.com",
