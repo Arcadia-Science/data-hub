@@ -265,6 +265,30 @@ class TestWiring:
         assert server.uploads_asked_for() == ["RUN1/a.csv", "RUN1/a.csv"]
         assert server.failures == []
 
+    def test_a_new_file_at_the_path_is_uploaded_after_the_report_was_turned_away_for_a_while(
+        self, build: Build, server: Server, watch_dir: Path
+    ) -> None:
+        # Without the outcome, the watcher would take the new file for the listed one, find it
+        # changed, and never report it.
+        rt = build()
+        _arrive(rt, _write(watch_dir, "RUN1/a.csv", "first"))
+        server.list_file(41, "RUN1/a.csv")
+        accept = server.client.report_local_deletion_results.side_effect
+        server.client.report_local_deletion_results.side_effect = ApiError("no", status_code=403)
+        _delete_listed(rt)
+        _arrive(rt, _write(watch_dir, "RUN1/a.csv", "a different file"))
+        assert server.uploads_asked_for() == ["RUN1/a.csv"]
+
+        server.client.report_local_deletion_results.side_effect = accept
+        _delete_listed(rt)
+        # The first check forgets the path and finds the new file, and the second uploads it.
+        _check(rt)
+        _check(rt)
+
+        assert [(o.file_id, o.outcome) for o in server.results] == [(41, "deleted")]
+        assert server.client.confirm_local_deletion.call_count == 1
+        assert server.uploads_asked_for() == ["RUN1/a.csv", "RUN1/a.csv"]
+
     def test_every_request_states_the_folder_the_heartbeat_reports(
         self, build: Build, server: Server, watch_dir: Path
     ) -> None:

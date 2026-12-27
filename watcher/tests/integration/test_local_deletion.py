@@ -31,6 +31,7 @@ from data_hub_shared.testing import (
 )
 from data_hub_watcher import local_deletion, testing_overrides
 from data_hub_watcher.api_client import DataHubClient
+from data_hub_watcher.constants import LOCAL_DELETION_ROUTE_MISSING_INTERVALS
 from data_hub_watcher.local_deletion import Ending, LocalDeletionWorker
 from data_hub_watcher.models import (
     InstrumentConfig,
@@ -748,29 +749,36 @@ class TestResults:
 
 
 class TestAnOlderServer:
-    def test_a_missing_route_ends_the_polling(
+    def test_a_missing_route_is_left_alone_for_a_while_and_then_asked_about_again(
         self, pc: Pc, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # The real server has no routes under this name, and answers as an older one does to the
-        # deletion routes.
+        # deletion routes. So does a build that production is rolled back to for a few minutes.
         requested: list[str] = []
         send = pc.client._request
+        missing = True
 
         def request(method: str, path: str, **kwargs: Any) -> requests.Response:
             requested.append(path)
-            return send(method, path.replace("/local-deletions/", "/no-such-route/"), **kwargs)
+            if missing:
+                path = path.replace("/local-deletions/", "/no-such-route/")
+            return send(method, path, **kwargs)
 
         monkeypatch.setattr(pc.client, "_request", request)
         worker = pc.worker()
         worker._interval = 0.05
+        the_list = f"/watchers/{pc.watcher_id}/local-deletions/list"
 
-        worker.start()
+        for _ in range(3):
+            assert worker._poll_once() is False
+        assert requested == [the_list]
 
-        deadline = time.monotonic() + 30
-        while not worker.has_exited():
-            assert time.monotonic() < deadline, "the worker is still polling"
-            time.sleep(0.05)
-        assert requested == [f"/watchers/{pc.watcher_id}/local-deletions/list"]
+        # The routes are back. The worker asks again by itself, and gets an answer.
+        missing = False
+        time.sleep(0.05 * LOCAL_DELETION_ROUTE_MISSING_INTERVALS + 0.1)
+        worker._poll_once()
+        assert requested == [the_list, the_list]
+        assert worker._ask_again_at is None
 
     def test_a_watcher_before_1_6_0_is_told_off(self, pc: Pc) -> None:
         [file_id] = pc.collect({f"{RUN}/a.csv": SMALL}).values()

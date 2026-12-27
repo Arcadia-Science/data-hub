@@ -48,6 +48,7 @@ from data_hub_watcher.constants import (
     LOCAL_DELETION_KEPT,
     LOCAL_DELETION_NOT_FOUND,
     LOCAL_DELETION_POLL_INTERVAL_SECONDS,
+    LOCAL_DELETION_ROUTE_MISSING_INTERVALS,
     LOCAL_DELETION_SET_ASIDE_INTERVALS,
     LOCAL_KEPT_LOCKED,
     LOCAL_KEPT_READ_ONLY,
@@ -80,6 +81,9 @@ _POLICY_CHANGED_REASON = "policy_changed"
 # Windows errors for a file that another program has open or has locked a part of.
 _ERROR_SHARING_VIOLATION = 32
 _ERROR_LOCK_VIOLATION = 33
+
+# The status of a request whose body Data Hub doesn't accept.
+_BAD_REQUEST = 400
 
 # How often the worker looks whether the watcher is idle, while it waits for that.
 _IDLE_STEP_SECONDS = 0.5
@@ -533,8 +537,8 @@ class LocalDeletionWorker:
     It works only while the watcher is idle, one file at a time, and gives way when an upload
     starts or a new file appears. It asks for the list every *interval_seconds*, and at once
     after a batch that got somewhere. It doesn't ask while the watch folder is unavailable, or
-    leads somewhere else than when the settings were loaded. A server without the routes ends
-    the thread, until the next start.
+    leads somewhere else than when the settings were loaded. A server without the routes is
+    asked again only after `LOCAL_DELETION_ROUTE_MISSING_INTERVALS` intervals.
 
     *stop_event* is the one the uploader has, so whatever stops the uploads stops this too:
     a stop, a rebuild, or the watcher having been deregistered. *should_stop* also covers a stop
@@ -572,8 +576,9 @@ class LocalDeletionWorker:
         self._forget_path = forget_path
         self._interval = interval_seconds
         self._thread: threading.Thread | None = None
-        # Set when the server turned out to have no such routes.
-        self._unsupported = False
+        # When to ask a server again that turned out to have no such routes (`time.monotonic()`).
+        # `None` while it has them, as far as the worker knows.
+        self._ask_again_at: float | None = None
         # Where the watch folder led when it last led elsewhere, so that is logged once.
         self._leads_to: Path | None = None
         # The policy version of the last list. What is remembered below is about that version.
@@ -623,8 +628,6 @@ class LocalDeletionWorker:
             except Exception:
                 logger.exception("Checking for local files to delete failed")
                 again = False
-            if self._unsupported:
-                return
             wait = 0.0 if again else self._interval
             if not again:
                 self._done.clear()
@@ -635,27 +638,47 @@ class LocalDeletionWorker:
 
     def _poll_once(self) -> bool:
         """Send saved outcomes, then work through a new list. Returns whether to poll at once."""
-        if self._should_stop():
+        if self._should_stop() or self._is_leaving_data_hub_alone():
             return False
         self._deleter.recover()
         self._send_outcomes()
-        if not self._folder_is_the_one_stated():
+        if self._is_leaving_data_hub_alone() or not self._folder_is_the_one_stated():
             return False
         try:
             listing = self._client.list_local_deletions(self._watcher_id, self._watch_directory)
         except ApiError as exc:
             if is_route_missing(exc):
-                logger.info(
-                    "Data Hub can't delete files from instrument PCs yet (it is older than "
-                    "watcher 1.6.0), so the watcher stops asking until it starts again"
-                )
-                self._unsupported = True
+                self._routes_are_missing()
             else:
                 logger.warning("Failed to fetch the local files to delete: %s", exc.message)
             return False
+        if self._ask_again_at is not None:
+            logger.info("Data Hub answers about deleting files from this PC again")
+            self._ask_again_at = None
         if listing.mode not in (_DRY_RUN, _DELETE):
             return False
         return self._work_through(listing)
+
+    def _routes_are_missing(self) -> None:
+        """Leave a server alone for a while that turned out to have no such routes.
+
+        It is older than watcher 1.6.0, or something else answered for it: a build that was
+        rolled back to for a few minutes, or a proxy. The second kind passes, so the worker asks
+        again later and doesn't end. Saved outcomes wait as well.
+        """
+        wait = LOCAL_DELETION_ROUTE_MISSING_INTERVALS * self._interval
+        if self._ask_again_at is None:
+            logger.info(
+                "Data Hub can't delete files from instrument PCs (it is older than watcher "
+                "1.6.0, or something else answered for it), so the watcher only asks every "
+                "%.0f seconds until it can",
+                wait,
+            )
+        self._ask_again_at = time.monotonic() + wait
+
+    def _is_leaving_data_hub_alone(self) -> bool:
+        """Whether the server had no such routes a short while ago (`_routes_are_missing`)."""
+        return self._ask_again_at is not None and time.monotonic() < self._ask_again_at
 
     def _folder_is_the_one_stated(self) -> bool:
         """Whether the watch folder answers, and is still the one that every request states.
@@ -758,8 +781,10 @@ class LocalDeletionWorker:
         """Report the saved outcomes. Returns how many Data Hub acknowledged.
 
         Those stay saved that it didn't acknowledge, or that couldn't be sent, and go out again
-        at the next poll. A request that Data Hub refuses with a 4xx would be refused every
-        time, so its outcomes are dropped. Data Hub then lists the files again.
+        at the next poll. Only a 400 is about the outcomes themselves. They would be refused
+        every time, so they are dropped, and Data Hub lists the files again. Any other error can
+        pass, such as a token that isn't accepted or a rate limit. An outcome dropped for one of
+        those would leave the path remembered, and a new file there would never be reported.
 
         Also asks for the files that are gone to be forgotten, those of this call and any from
         before that haven't been.
@@ -774,7 +799,10 @@ class LocalDeletionWorker:
             try:
                 answered = set(self._client.report_local_deletion_results(self._watcher_id, batch))
             except ApiError as exc:
-                if exc.is_transient or is_route_missing(exc):
+                if is_route_missing(exc):
+                    self._routes_are_missing()
+                    break
+                if exc.status_code != _BAD_REQUEST:
                     logger.warning("Failed to report local deletes: %s", exc.message)
                     break
                 logger.error(

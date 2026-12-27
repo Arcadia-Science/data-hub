@@ -71,9 +71,10 @@ TRANSITIONS: tuple[Transition, ...] = (
     ),
     covered(
         MACHINE,
-        "retention.old_server->polling_stopped",
-        "A server without the deletion routes (an HTML 404) is asked once, and not again until "
-        "the watcher starts again. Everything else goes on.",
+        "retention.no_routes->asked_again_later",
+        "A server without the deletion routes (an HTML 404) is asked once and then left alone "
+        "for 10 polls. Everything else goes on. Once the routes answer, the watcher deletes "
+        "without a restart.",
     ),
     covered(
         MACHINE,
@@ -259,7 +260,7 @@ TRANSITIONS: tuple[Transition, ...] = (
     covered(
         MACHINE,
         "localfile.outcome->refused_and_listed_again",
-        "A report that the server refuses with a 4xx is dropped, and no path is forgotten. The "
+        "A report that the server refuses with a 400 is dropped, and no path is forgotten. The "
         "server lists the file again, the watcher finds nothing there, and the server records it "
         "as deleted because it had given a go within the last day.",
     ),

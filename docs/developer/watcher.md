@@ -578,10 +578,10 @@ A dry run does steps 1 to 5. Data Hub counts what would have been deleted at ste
 | Confirm: no connection, a timeout or a 5xx | Counts as no. The batch ends, and the file is left alone for 10 polls. |
 | Confirm: a 4xx, or a reply it can't read | Counts as no. The file is left alone for 10 polls, and the next one gets its turn. |
 | Results: the file is in `acknowledged` | Drops the outcome. Forgets the path if the file is gone (`deleted` or `not_found`, and not in a dry run). Data Hub lists a `locked` file again after a day or when the setting changes, and a `read_only` or `unsafe_path` one when the setting changes. |
-| Results: not in `acknowledged`, no connection, or a 5xx | Keeps the outcome and sends it again at the next poll. |
-| Results: a 4xx, other than a missing route | Drops the batch and forgets no path. Data Hub then lists the files again. A deleted one is reported as `not_found`, which Data Hub records as `deleted` when it gave a go within the last day. |
+| Results: not in `acknowledged`, no connection, or any error but a 400 | Keeps the outcome and sends it again at the next poll. That includes a token that isn't accepted (401, 403) and a rate limit (429), which can pass. |
+| Results: a 400 | Drops the batch and forgets no path. Data Hub then lists the files again. A deleted one is reported as `not_found`, which Data Hub records as `deleted` when it gave a go within the last day. |
 | List: the mode `off` | Does nothing. |
-| List: a 404 that isn't from the API | The server is older than this feature. The worker logs it once and ends until the next start. |
+| List or results: a 404 that isn't from the API | The server is older than this feature, or something else answered for it, such as a build that was rolled back to for a few minutes. The worker logs it once and leaves Data Hub alone for 10 polls (`LOCAL_DELETION_ROUTE_MISSING_INTERVALS`), then asks again. Saved outcomes wait as well, and go out once the routes answer. |
 
 ### Outside production
 
@@ -622,6 +622,7 @@ What Data Hub makes of a new file at such a path depends on whether it is the sa
 - Outside production, a machine that opts in after a dry run isn't given the files the dry run already checked, until the setting changes.
 - A watch folder that resolves differently from one start to the next, such as a mapped drive that wasn't connected when the watcher loaded its settings, counts as two folders. While the folder doesn't resolve to the one it loaded, the watcher asks for no list and deletes nothing. The files it uploads in that time are recorded under the folder as it was loaded, so later starts, which state the other one, don't get them listed.
 - A file that was changed after its upload is kept, and the watcher doesn't upload the new version, with or without retention.
+- A watch folder that still answers and is empty, because its drive was unmounted and left the mount point behind, looks like a folder whose files are all gone. The watcher reports each listed file as `not_found` and forgets it, 20 at a time. Nothing is deleted. When the drive is back, the watcher reports the files again, Data Hub puts each back on its old record without a second upload, and the days of quiet start over. A drive letter that is no longer mapped doesn't answer at all, so on Windows this takes a volume mounted in a folder.
 
 ## Local state
 

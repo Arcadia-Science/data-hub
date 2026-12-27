@@ -535,28 +535,29 @@ def test_outside_production_nothing_is_deleted_unless_the_machine_opted_in(
     assert server.query(reason, (pc.watcher_id,)) == [(None,)]
 
 
-@pytest.mark.covers("retention.old_server->polling_stopped")
-def test_against_an_older_server_the_watcher_stops_asking_until_it_starts_again(
+@pytest.mark.covers("retention.no_routes->asked_again_later")
+def test_a_server_without_the_routes_is_left_alone_for_a_while_and_then_asked_again(
     watcher: WatcherFactory, server: ServerView, proxy: FaultProxy, admin: Admin
 ) -> None:
     pc = watcher()
     # A server older than watcher 1.6.0 has no such route: Next.js answers with a 404 that has
-    # no JSON error in it, as this fault does.
+    # no JSON error in it, as this fault does. So does a build that production was rolled back
+    # to for a few minutes.
     missing = proxy.add_fault("status", path=r"/local-deletions/", status=404)
     start_watching(pc, server)
     row = upload_quiet_run(server, pc, {"a.csv": SMALL})["a.csv"]
     set_retention(admin, pc, "delete")
 
-    # It asked once.
+    # It asked once, and not at the polls right after.
     wait_for_queue_polls(proxy, pc, 3)
     assert len(deletion_requests(proxy, "list")) == 1
     assert (pc.watch_dir / RUN / "a.csv").exists()
     assert errors(server, pc) == []
 
-    # The server is updated. The next start finds the route.
+    # The routes are there now. The watcher finds them without a restart.
     proxy.remove_fault(missing)
-    pc.restart()
     wait_for_copy(server, pc, row, "deleted")
+    assert not (pc.watch_dir / RUN / "a.csv").exists()
 
 
 @pytest.mark.covers("retention.busy->waits_until_idle")

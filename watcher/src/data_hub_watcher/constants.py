@@ -347,6 +347,11 @@ LOCAL_DELETION_POLL_INTERVAL_SECONDS = 60
 # nothing, such as a file that another record is still waiting to upload. Data Hub goes on
 # listing such a file, and each try hashes all of it.
 LOCAL_DELETION_SET_ASIDE_INTERVALS = 10
+# How many of those intervals the worker leaves Data Hub alone after it turned out to have no
+# deletion routes: a server older than watcher 1.6.0, or a build or a proxy that answered for
+# it for a while. The worker asks again after that, so the second kind doesn't end deletion
+# until the next start.
+LOCAL_DELETION_ROUTE_MISSING_INTERVALS = 10
 # What became of a listed file, as `POST /watchers/:id/local-deletions/results` takes it,
 # and why a file was kept.
 LOCAL_DELETION_DELETED = "deleted"

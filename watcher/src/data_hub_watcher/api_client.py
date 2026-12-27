@@ -704,7 +704,8 @@ class DataHubClient:
         """Which files in *watch_directory* Data Hub wants deleted from this PC.
 
         Being listed isn't permission: `confirm_local_deletion` gives that, one file at a
-        time. A server older than watcher 1.6.0 has no such route (`is_route_missing`).
+        time. A server older than watcher 1.6.0 has no such route (`is_route_missing`), and
+        the worker then leaves it alone for a while.
         """
         resp = self._request(
             "POST",

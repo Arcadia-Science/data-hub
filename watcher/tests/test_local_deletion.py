@@ -10,6 +10,7 @@ How the worker is built, stopped and connected to the rest of the watcher is tes
 
 from __future__ import annotations
 import errno
+import logging
 import os
 import sys
 import threading
@@ -55,6 +56,8 @@ needs_permissions = pytest.mark.skipif(
 GO = LocalDeletionConfirmResponse(go=True, dry_run=False)
 UNREACHABLE = ApiError("Connection error: refused")
 SERVER_ERROR = ApiError("down", status_code=503)
+# What a server answers that has no such route: Next.js's HTML page, with no JSON error in it.
+ROUTE_MISSING = ApiError("<html>404</html>", status_code=404)
 
 
 def no_go(reason: str) -> LocalDeletionConfirmResponse:
@@ -369,7 +372,7 @@ class TestOneFileIsKeptWithoutAGo:
             (ApiError("timed out", read_timed_out=True), Ending.NO_ANSWER),
             (SERVER_ERROR, Ending.NO_ANSWER),
             (ApiError("forbidden", status_code=403), Ending.NO_GO),
-            (ApiError("<html>404</html>", status_code=404), Ending.NO_GO),
+            (ROUTE_MISSING, Ending.NO_GO),
             (ValueError("not JSON"), Ending.NO_GO),
         ],
     )
@@ -1494,6 +1497,74 @@ class TestWorkerAskingAgain:
         assert len(lab.server.results) == 1
 
 
+class TestWorkerWithoutTheRoutes:
+    """A server that has no deletion routes is left alone for a while, and then asked again."""
+
+    def test_it_is_not_asked_at_every_poll(self, lab: Lab) -> None:
+        lab.add("run_a/img.tif")
+        lab.server.list_error = ROUTE_MISSING
+        worker = lab.worker(interval=60)
+
+        for _ in range(5):
+            assert worker._poll_once() is False
+
+        assert len(lab.server.lists) == 1
+        assert lab.on_disk() == {"run_a", "run_a/img.tif"}
+
+    def test_it_is_asked_again_later_and_the_work_goes_on(
+        self, lab: Lab, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        lab.add("run_a/img.tif")
+        lab.server.list_error = ROUTE_MISSING
+        worker = lab.worker(interval=0.01)
+        caplog.set_level(logging.INFO, logger="data_hub_watcher.local_deletion")
+        worker._poll_once()
+        time.sleep(0.15)
+        worker._poll_once()
+        assert len(lab.server.lists) == 2
+        time.sleep(0.15)
+        lab.server.list_error = None
+
+        worker._poll_once()
+        worker._poll_once()
+
+        assert lab.on_disk() == set()
+        # It says so once, and once that the routes are back.
+        said = [r.getMessage() for r in caplog.records]
+        assert sum("can't delete files from instrument PCs" in m for m in said) == 1
+        assert sum("answers about deleting files" in m for m in said) == 1
+
+    def test_any_other_failure_of_the_list_is_asked_about_at_the_next_poll(self, lab: Lab) -> None:
+        lab.server.list_error = ApiError(
+            "?", 404, ApiErrorDetail(code="NOT_FOUND", message="unknown watcher")
+        )
+        worker = lab.worker(interval=60)
+
+        worker._poll_once()
+        worker._poll_once()
+
+        assert len(lab.server.lists) == 2
+
+    def test_saved_outcomes_wait_too_and_are_kept(self, lab: Lab) -> None:
+        file = lab.add("run_a/img.tif")
+        lab.server.results_error = ROUTE_MISSING
+        worker = lab.worker(interval=0.01)
+        # The delete goes through, and its report is the first request to find no route.
+        worker._poll_once()
+        assert lab.outcomes == [(file.file_id, "deleted", None, False)]
+        asked = (len(lab.server.lists), lab.server.result_requests)
+
+        worker._poll_once()
+        assert (len(lab.server.lists), lab.server.result_requests) == asked
+
+        time.sleep(0.15)
+        lab.server.results_error = None
+        worker._poll_once()
+        assert lab.server.reported == [(file.file_id, "deleted", None)]
+        assert lab.outcomes == []
+        assert lab.forgotten == ["run_a/img.tif"]
+
+
 class TestWorkerIdle:
     def test_no_file_is_started_while_the_watcher_is_busy(self, lab: Lab) -> None:
         lab.add("run_a/img.tif")
@@ -1556,8 +1627,25 @@ class TestWorkerResults:
 
     @pytest.mark.parametrize(
         "error",
-        [UNREACHABLE, SERVER_ERROR, ApiError("<html>404</html>", status_code=404), ValueError("?")],
-        ids=["unreachable", "server-error", "route-missing", "unreadable"],
+        [
+            UNREACHABLE,
+            SERVER_ERROR,
+            ValueError("?"),
+            # These are about the watcher or the request, not about what it reports.
+            ApiError("the token was revoked", status_code=401),
+            ApiError("not this watcher's token", status_code=403),
+            ApiError("?", 404, ApiErrorDetail(code="NOT_FOUND", message="unknown watcher")),
+            ApiError("too many requests", status_code=429),
+        ],
+        ids=[
+            "unreachable",
+            "server-error",
+            "unreadable",
+            "unauthorized",
+            "forbidden",
+            "unknown-watcher",
+            "rate-limited",
+        ],
     )
     def test_a_request_that_fails_is_sent_again(self, lab: Lab, error: Exception) -> None:
         file = lab.add("run_a/img.tif")
@@ -1727,14 +1815,21 @@ class TestWorkerThread:
         wait_for(lambda: not path.exists())
         assert worker.stop(5)
 
-    def test_a_server_without_the_routes_ends_it(self, lab: Lab) -> None:
-        lab.server.list_error = ApiError("<html>404</html>", status_code=404)
+    def test_a_server_without_the_routes_doesnt_end_it(self, lab: Lab) -> None:
+        # A build that was rolled back to for a few minutes answers like an older server.
+        lab.add("run_a/img.tif")
+        lab.server.list_error = ROUTE_MISSING
         worker = lab.worker(interval=0.01)
         worker.start()
-        assert worker._thread is not None
-        worker._thread.join(10)
-        assert worker.has_exited()
-        assert len(lab.server.lists) == 1
+        deadline = time.monotonic() + 10
+        while len(lab.server.lists) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not worker.has_exited()
+        lab.server.list_error = None
+        while lab.on_disk() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert worker.stop(5)
+        assert lab.on_disk() == set()
 
     @pytest.mark.parametrize(
         "error",
