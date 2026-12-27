@@ -1,12 +1,13 @@
 import { eq } from "drizzle-orm";
 import type { Metadata } from "next/types";
-import { Suspense } from "react";
+import { cache, Suspense } from "react";
 import { SignInRequired } from "@/components/auth/sign-in-required";
 import { AdminsOnly } from "@/components/settings/admins-only";
 import { SettingsPageContent } from "@/components/settings/settings-page-content";
 import { SettingsPageHeader } from "@/components/settings/settings-page-header";
-import { WatcherReleaseForm } from "@/components/watcher-release/watcher-release-form";
-import { WatcherReleaseFormSkeleton } from "@/components/watcher-release/watcher-release-form-skeleton";
+import { SettingsSection } from "@/components/settings/settings-section";
+import { WatcherUpdates } from "@/components/watcher-release/watcher-updates";
+import { WatcherUpdatesSkeleton } from "@/components/watcher-release/watcher-updates-skeleton";
 import { RolloutPill } from "@/components/watchers/rollout-pill";
 import {
   WatchersView,
@@ -46,26 +47,33 @@ export default async function WatchersSettingsPage() {
 
   return (
     <SettingsPageContent>
-      <SettingsPageHeader title="Watchers" />
+      <SettingsPageHeader title="Watchers">
+        <Suspense fallback={null}>
+          <RolloutBadge />
+        </Suspense>
+      </SettingsPageHeader>
 
-      <Suspense fallback={<WatcherReleaseFormSkeleton />}>
-        <WatcherReleaseSection />
-      </Suspense>
+      <SettingsSection title="Updates">
+        <Suspense fallback={<WatcherUpdatesSkeleton />}>
+          <UpdatesCard />
+        </Suspense>
+      </SettingsSection>
 
-      <Suspense fallback={<AllWatchersFallback />}>
-        <AllWatchersSection />
-      </Suspense>
+      <SettingsSection title="All watchers">
+        <Suspense fallback={<WatchersViewSkeleton />}>
+          <AllWatchers />
+        </Suspense>
+      </SettingsSection>
     </SettingsPageContent>
   );
 }
 
-async function WatcherReleaseSection() {
+async function UpdatesCard() {
   // Reading directly via Drizzle (rather than round-tripping through the
   // API) avoids an extra hop on the initial render. The singleton
   // constraint means at most one row, so the left join on `user` for the
-  // "last updated by" line is a constant-cost query regardless of fleet
-  // size. Returns `undefined` when no admin has saved yet — the form
-  // renders blank defaults in that case.
+  // "last changed by" line is a constant-cost query regardless of fleet
+  // size. There's no row until an admin first saves.
   //
   // PyPI versions are fetched in parallel with the DB read so the
   // settings page doesn't waterfall (`async-parallel`).
@@ -85,84 +93,48 @@ async function WatcherReleaseSection() {
   ]);
 
   return (
-    <WatcherReleaseForm
+    <WatcherUpdates
       availableVersions={pypi.versions}
-      initial={{
-        latestVersion: row?.latestVersion ?? "",
-        minSupportedVersion: row?.minSupportedVersion ?? "",
-        mandatory: row?.mandatory ?? false,
-      }}
-      // Only the primitive form values + the small "last updated"
-      // metadata cross the server/client boundary — keep the
-      // server/client payload minimal per `server-serialization`.
-      lastUpdated={
+      lastChanged={
         row
           ? {
               at: row.updatedAt.toISOString(),
-              byName: row.updatedByName,
-              byEmail: row.updatedByEmail,
+              by: row.updatedByName ?? row.updatedByEmail,
             }
           : null
       }
       pypiReachable={pypi.ok}
+      release={{
+        latestVersion: row?.latestVersion ?? null,
+        minSupportedVersion: row?.minSupportedVersion ?? null,
+        mandatory: row?.mandatory ?? false,
+      }}
     />
   );
 }
 
-/** The list's heading, shown while the list loads so the page doesn't shift. */
-function AllWatchersFallback() {
-  return (
-    <section
-      aria-labelledby="all-watchers-heading"
-      className="flex flex-col gap-4"
-    >
-      <ListHeading />
-      <WatchersViewSkeleton />
-    </section>
-  );
-}
-
-function ListHeading({ pill }: { pill?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h2
-          className="font-semibold text-lg tracking-tight"
-          id="all-watchers-heading"
-        >
-          All watchers
-        </h2>
-        <p className="text-muted-foreground text-sm">
-          One per instrument. Open a row to see its activity, health, and
-          settings.
-        </p>
-      </div>
-      {pill}
-    </div>
-  );
-}
-
-async function AllWatchersSection() {
-  // One read for every watcher, with the computers they share and who
-  // deregistered each, and the release's latest version for the pill.
+// One read for every watcher, with the computers they share and who
+// deregistered each, and the release's latest version. The header's badge
+// and the list share it within a request.
+const loadWatchers = cache(async () => {
   const [roster, latestVersion] = await Promise.all([
     getWatcherRoster(),
     getLatestWatcherVersion(),
   ]);
-  const { active, deregistered } = splitWatcherRoster(roster);
+  return { ...splitWatcherRoster(roster), latestVersion };
+});
 
+/** How many active watchers run the latest version, beside the title. */
+async function RolloutBadge() {
+  const { active, latestVersion } = await loadWatchers();
   const pill = rolloutPill({
     activeVersions: active.map((watcher) => watcher.watcherVersion),
     latestVersion,
   });
+  return pill ? <RolloutPill pill={pill} /> : null;
+}
 
-  return (
-    <section
-      aria-labelledby="all-watchers-heading"
-      className="flex flex-col gap-4"
-    >
-      <ListHeading pill={pill ? <RolloutPill pill={pill} /> : null} />
-      <WatchersView activeData={active} deregisteredData={deregistered} />
-    </section>
-  );
+async function AllWatchers() {
+  const { active, deregistered } = await loadWatchers();
+  return <WatchersView activeData={active} deregisteredData={deregistered} />;
 }
