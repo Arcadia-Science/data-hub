@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeptOnPcNote } from "@/components/runs/file-status-indicator";
 import { RunTimestamps } from "@/components/runs/run-timestamps";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -252,6 +252,17 @@ describe("deriveLocalCopy", () => {
 });
 
 describe("the run page's line", () => {
+  // The line names the year of a date that isn't in the current one, so the
+  // test and the render have to agree on what that is.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   const LINES: [
     label: string,
     overrides: Partial<LocalCopyInput>,

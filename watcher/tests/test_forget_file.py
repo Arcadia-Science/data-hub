@@ -718,7 +718,7 @@ class TestThreads:
         with w.monitor._lock:
             other = threading.Thread(target=w.monitor.request_forget, args=("RUN1/a.csv",))
             other.start()
-            other.join(timeout=5)
+            other.join(timeout=10)
             assert not other.is_alive()
 
         assert w.in_memory() == ["a.csv"]

@@ -130,7 +130,7 @@ describe("a run's PC copy", () => {
   it("counts the files that the run page shows, each once", async () => {
     const instrument = await seedDeletingInstrument();
     const run = await seedRun(instrument);
-    await seedFile(run, "a.nd2", goneAt(3));
+    const lastGone = await seedFile(run, "a.nd2", goneAt(3));
     await seedFile(run, "b.nd2", {
       localState: "not_found",
       localStateAt: daysAgo(4),
@@ -160,10 +160,7 @@ describe("a run's PC copy", () => {
       state: "partly_deleted",
     });
     // When the last of these files left, not when another was kept.
-    const threeDaysAgo = daysAgo(3).getTime();
-    expect(Math.abs((copy.date?.getTime() ?? 0) - threeDaysAgo)).toBeLessThan(
-      60_000
-    );
+    expect(copy.date).toEqual(lastGone.localStateAt);
   });
 
   it("has no exceptions when the only files left are deleted in Data Hub", async () => {

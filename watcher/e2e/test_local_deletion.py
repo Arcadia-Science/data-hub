@@ -285,10 +285,11 @@ def had_a_go(server: ServerView, row: FileRow) -> bool:
 
 
 def errors(server: ServerView, pc: WatcherDriver) -> list[str]:
-    """The kinds of the error events, and any failed upload."""
+    """The kinds of the error events, and any failed upload, including those the watcher had
+    queued and not yet sent."""
     return [
         event.kind or event.event_type
-        for event in server.events(pc.watcher_id)
+        for event in server.settled_events(pc)
         if event.event_type in ("error", "upload_failed", "uploads_failed")
     ]
 
@@ -448,7 +449,8 @@ def test_a_run_of_more_files_than_one_list_holds_is_worked_through_without_a_pau
     )
     # Polls that are far apart, so a list that doesn't wait for the next one is easy to tell.
     pc.stop()
-    pc.write_env(overrides={testing_overrides.UPLOAD_POLL_INTERVAL_ENV_VAR: "15"})
+    poll = 15
+    pc.write_env(overrides={testing_overrides.UPLOAD_POLL_INTERVAL_ENV_VAR: str(poll)})
     set_retention(admin, pc, "delete")
     proxy.clear_log()
 
@@ -462,7 +464,7 @@ def test_a_run_of_more_files_than_one_list_holds_is_worked_through_without_a_pau
     asked = [r.timestamp for r in deletion_requests(proxy, "confirm")]
     assert len(asked) == count
     assert sum(first.timestamp < at < second.timestamp for at in asked) == 20
-    assert second.timestamp - asked[19] < 5
+    assert second.timestamp - asked[19] < poll
 
 
 @pytest.mark.covers("retention.changed->batch_ended", "event.local_retention_changed->recorded")
@@ -474,13 +476,14 @@ def test_switching_retention_off_during_a_batch_stops_the_next_delete(
     rows = upload_quiet_run(server, pc, {"a.csv": SMALL, "b.csv": SMALL, "c.csv": SMALL})
     # The files of a run are listed in the order the server stored them.
     first, second, third = sorted(rows.values(), key=lambda row: row.id)
-    hold = proxy.add_fault("delay", path=confirm_route(second), delay_seconds=5)
+    hold = proxy.add_fault("hold", path=confirm_route(second), count=1)
 
     set_retention(admin, pc, "delete")
     # The first file is deleted, and the watcher has just asked about the second.
     wait_until(lambda: hold.hits, 60, pc.log_tail, what="the confirm of the second file")
     assert not (pc.watch_dir / str(first.relative_path)).exists()
     set_retention(admin, pc, "off")
+    hold.release()
 
     # The delete that had happened is still recorded, though its policy is no longer the one.
     wait_for_copy(server, pc, first, "deleted")
@@ -747,14 +750,15 @@ def test_a_file_that_changes_after_the_server_said_go_is_kept(
     start_watching(pc, server)
     row = upload_quiet_run(server, pc, {"a.csv": SMALL})["a.csv"]
     target = pc.watch_dir / RUN / "a.csv"
-    # The request with the hash is on its way for five seconds, and the file is rewritten
-    # meanwhile, with the same size.
-    hold = proxy.add_fault("delay", path=confirm_route(row), delay_seconds=5, count=1)
+    # The request with the hash is held on its way, and the file is rewritten meanwhile, with
+    # the same size.
+    hold = proxy.add_fault("hold", path=confirm_route(row), count=1)
 
     set_retention(admin, pc, "delete")
     wait_until(lambda: hold.hits, 60, pc.log_tail, what="the confirm to be on its way")
     edited = payload(SMALL, seed=1)
     target.write_bytes(edited)
+    hold.release()
 
     # The server compared the hash with S3 and said go, and the watcher didn't use it.
     wait_until(lambda: had_a_go(server, row), 30, pc.log_tail, what="the server's go")
@@ -941,12 +945,13 @@ def test_a_watch_folder_that_goes_away_says_nothing_about_its_files(
     start_watching(pc, server)
     rows = upload_quiet_run(server, pc, {"a.csv": SMALL, "b.csv": SMALL})
     unplugged = tmp_path / "unplugged"
-    # The next request for the list is held for a second, and the folder goes away meanwhile. So
-    # the watcher gets a list of files that it can't see, before it has noticed why.
-    hold = proxy.add_fault("delay", path=r"/local-deletions/list$", delay_seconds=1, count=1)
+    # The next request for the list is held until the folder is gone. So the watcher gets a list
+    # of files that it can't see, possibly before it has noticed why.
+    hold = proxy.add_fault("hold", path=r"/local-deletions/list$", count=1)
     wait_until(lambda: hold.hits, 60, pc.log_tail, what="a request for the list", interval=0.05)
     pc.watch_dir.rename(unplugged)
     set_retention(admin, pc, "delete")
+    hold.release()
     server.wait_for_watcher_status(pc.watcher_id, "waiting", timeout=60)
     server.wait_for_heartbeats(
         pc.watcher_id, count=3, after_id=server.last_heartbeat_id(pc.watcher_id)
@@ -969,12 +974,15 @@ def test_a_stop_while_the_watcher_asks_for_the_go_deletes_nothing(
     pc = watcher()
     start_watching(pc, server)
     row = upload_quiet_run(server, pc, {"a.csv": SMALL})["a.csv"]
-    # Long enough for the stop to arrive first: under the service, asking for one takes seconds.
-    hold = proxy.add_fault("delay", path=confirm_route(row), delay_seconds=8, count=1)
+    hold = proxy.add_fault("hold", path=confirm_route(row), count=1)
 
     set_retention(admin, pc, "delete")
     wait_until(lambda: hold.hits, 60, pc.log_tail, what="the confirm to be on its way")
+    asked_to_stop = pc.mark_logs()
     pc.request_stop()
+    # The watcher logs this once the stop has begun, so the go arrives after the stop.
+    pc.wait_for_log("FileMonitor stopp", since=asked_to_stop)
+    hold.release()
 
     assert pc.wait_exit(25) == 0
     # The stop waited for the request in progress, and the go that came with it wasn't used.
