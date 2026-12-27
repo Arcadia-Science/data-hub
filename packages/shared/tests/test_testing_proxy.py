@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from collections.abc import Generator, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, cast, get_args
 from urllib.parse import urlsplit
@@ -643,7 +643,7 @@ def test_add_fault_rejects_bad_arguments(proxy: FaultProxy, kwargs: dict[str, An
 def test_add_fault_accepts_every_mode_in_the_fault_mode_type(proxy: FaultProxy) -> None:
     modes = get_args(FaultMode)
 
-    assert set(modes) == {"status", "delay", "reset", "drop_response"}
+    assert set(modes) == {"status", "delay", "hold", "reset", "drop_response"}
     for mode in modes:
         assert proxy.add_fault(mode).mode == mode
 
@@ -1091,3 +1091,44 @@ def test_wait_for_request_notices_the_upstream_status_arriving(
 
     assert done.fault_mode == "delay"
     assert time.monotonic() - started < 5, "the wait should end as soon as the answer arrives"
+
+
+def test_hold_fault_keeps_each_request_until_the_test_releases_it(
+    proxy: FaultProxy, upstream: _FakeUpstream
+) -> None:
+    held = proxy.add_fault("hold")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(requests.get, f"{proxy.base_url}/first", timeout=30)
+        proxy.wait_for_request(lambda r: r.path == "/first", timeout=10)
+        second = pool.submit(requests.get, f"{proxy.base_url}/second", timeout=30)
+        proxy.wait_for_request(lambda r: r.path == "/second", timeout=10)
+        assert upstream.received == []
+
+        # One release lets one request through.
+        held.release()
+        done, _ = wait([first, second], timeout=10, return_when=FIRST_COMPLETED)
+        assert len(done) == 1
+        assert len(upstream.received) == 1
+
+        # Removing the rule lets the rest through.
+        proxy.remove_fault(held)
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10).status_code == 200
+
+    assert [(r.fault_mode, r.upstream_status) for r in proxy.requests] == [("hold", 200)] * 2
+
+
+def test_a_held_request_is_not_forwarded_once_the_proxy_has_gone_down(
+    proxy: FaultProxy, upstream: _FakeUpstream
+) -> None:
+    proxy.add_fault("hold")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        held = pool.submit(requests.get, f"{proxy.base_url}/echo", timeout=30)
+        proxy.wait_for_request(lambda r: r.fault_mode == "hold", timeout=10)
+        proxy.go_down()
+        with pytest.raises(requests.ConnectionError):
+            held.result(timeout=10)
+
+    assert upstream.received == []

@@ -39,7 +39,7 @@ from e2e_support.factory import WatcherFactory
 from e2e_support.files import SMALL, write_file, write_run
 from e2e_support.proxy_helpers import stopped_heartbeats
 from e2e_support.server import ServerView, WatcherRow
-from e2e_support.waiting import wait_until
+from e2e_support.waiting import seen_to_exist, wait_until
 
 pytestmark = pytest.mark.e2e
 
@@ -201,17 +201,19 @@ def test_mandatory_release_installs_and_restarts_into_the_new_version(
     files = write_run(watch_dir, "RUN001", {"a.csv": SMALL})
     server.wait_for_uploaded(instrument_id, "RUN001", "RUN001/a.csv", content=files["a.csv"])
 
-    admin.set_release(bumped_version, mandatory=True).raise_for_status()
+    # The next start removes the marker, so look for it from before the update.
+    with seen_to_exist(upgrade_marker(pc)) as marker_seen:
+        admin.set_release(bumped_version, mandatory=True).raise_for_status()
 
-    # The update starts at the next check, gates or not.
-    started = server.wait_for_event(pc.watcher_id, event_type="update_started")
-    assert started.details["current_version"] == current_version
-    assert started.details["target_version"] == bumped_version
-    assert started.details["mandatory"] is True
-    assert started.details["install_method"] == "uv-tool"
-    wait_for_wheel_request(pc, package_index, bumped_version)
-    assert any(p.startswith("/simple/data-hub-watcher/") for p in package_index.requested_paths)
-    assert upgrade_marker(pc).exists()
+        # The update starts at the next check, gates or not.
+        started = server.wait_for_event(pc.watcher_id, event_type="update_started")
+        assert started.details["current_version"] == current_version
+        assert started.details["target_version"] == bumped_version
+        assert started.details["mandatory"] is True
+        assert started.details["install_method"] == "uv-tool"
+        wait_for_wheel_request(pc, package_index, bumped_version)
+        assert any(p.startswith("/simple/data-hub-watcher/") for p in package_index.requested_paths)
+        wait_until(marker_seen.is_set, 30, pc.log_tail, what="the in-progress marker")
 
     # Installed, and the watcher is started again. The server saw it stop first.
     pc.await_upgrade_restart(pc.install_timeout_seconds)
@@ -473,7 +475,9 @@ def test_non_mandatory_release_waits_for_quiet_uploads_then_installs(
     # Once it is quiet it installs, after as many quiet heartbeats as the gate needs.
     started = server.wait_for_event(pc.watcher_id, event_type="update_started", timeout=60)
     assert started.details["mandatory"] is False
-    heartbeats = [b for b in server.heartbeats(pc.watcher_id) if b.created_at <= started.created_at]
+    # Both times are the watcher's own. The event reaches the server a tick later or more,
+    # and the heartbeats of that time are not part of the gate.
+    heartbeats = [b for b in server.heartbeats(pc.watcher_id) if b.timestamp <= started.timestamp]
     last_busy = max(b.id for b in heartbeats if (b.files_uploaded_since_last or 0) > 0)
     quiet = [b for b in heartbeats if b.id > last_busy]
     assert len(quiet) >= quiet_needed, (
@@ -600,6 +604,7 @@ def test_no_update_when_the_server_has_no_release(
 def test_failed_install_is_reported_and_the_watcher_keeps_running_until_it_can_retry(
     watcher: WatcherFactory,
     server: ServerView,
+    proxy: FaultProxy,
     admin: Admin,
     package_index: LocalPackageIndex,
     bumped_wheel: Path,
@@ -614,10 +619,14 @@ def test_failed_install_is_reported_and_the_watcher_keeps_running_until_it_can_r
     # A 404 makes uv give up at once, where it would retry a 5xx.
     package_index.set_project_unavailable("data-hub-watcher", 404)
     package_index.clear_requested_paths()
+    # The update checks are held, and one is let through, so no second attempt can start
+    # while the test looks at what the first one left.
+    checks = proxy.add_fault("hold", path=r"/update-check")
     pc.start()
     server.wait_for_watcher_status(pc.watcher_id, "watching")
 
     admin.set_release(bumped_version, mandatory=True).raise_for_status()
+    checks.release()
     failed = server.wait_for_event(pc.watcher_id, event_type="update_failed", timeout=90)
     assert failed.details["current_version"] == current_version
     assert failed.details["target_version"] == bumped_version
@@ -634,6 +643,7 @@ def test_failed_install_is_reported_and_the_watcher_keeps_running_until_it_can_r
     assert pc.is_running()
     assert pc.installed_version() == current_version
     assert not upgrade_marker(pc).exists()
+    proxy.remove_fault(checks)
     server.wait_for_heartbeats(
         pc.watcher_id, count=2, after_id=server.last_heartbeat_id(pc.watcher_id)
     )
