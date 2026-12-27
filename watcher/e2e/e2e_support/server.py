@@ -677,6 +677,30 @@ class ServerView:
             timeout=timeout,
         )[0]
 
+    def wait_for_revision_applied(
+        self, watcher_id: str, revision: int, timeout: float = 30.0
+    ) -> EventRow:
+        """Wait for the event the server stores when the watcher applied ``revision``.
+
+        Every watcher applies revision 1, the settings ``init`` sent, so the oldest
+        ``config_revision_applied`` event is usually not the one a test looks for.
+        """
+
+        def matching() -> EventRow | None:
+            for event in self.events(
+                watcher_id, event_type="config_synced", kind="config_revision_applied"
+            ):
+                if event.details.get("revision") == revision:
+                    return event
+            return None
+
+        return wait_until(
+            matching,
+            timeout,
+            lambda: self.dump(watcher_id),
+            what=f"the server to record revision {revision} as applied",
+        )
+
     def wait_for_run(self, instrument_id: str, run_id: str, timeout: float = 30.0) -> RunRow:
         """Wait until the server has a run with this name and return it."""
         return wait_until(

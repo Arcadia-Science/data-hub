@@ -29,11 +29,12 @@ from data_hub_watcher.models import (
     HeartbeatResponse,
     InstrumentConfig,
     RunDetectionConfig,
-    WatcherConfig,
+    RunningConfig,
 )
 from data_hub_watcher.monitor import FileMonitor
+from data_hub_watcher.remote_config import settings_dict
 from data_hub_watcher.runtime import WatcherSupervisor
-from data_hub_watcher.state import StateDB
+from data_hub_watcher.state import AppliedConfig, StateDB
 
 WATCHER_ID = "w-test"
 
@@ -95,7 +96,8 @@ class _Env:
         self.supervisors: list[WatcherSupervisor] = []
 
     def supervisor(self) -> WatcherSupervisor:
-        cfg = WatcherConfig(
+        """A supervisor that has run before: Data Hub's revision 1 has its settings."""
+        cfg = RunningConfig(
             version=1,
             environment="staging",
             api_base_urls={"staging": "https://staging.example.test/api/v1"},
@@ -110,10 +112,16 @@ class _Env:
                 run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
             ),
         )
-        save_config(cfg, self.config_path)
+        save_config(cfg.connection(), self.config_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        db = StateDB(self.db_path)
+        try:
+            db.record_applied_config(AppliedConfig(WATCHER_ID, 1, settings_dict(cfg.instrument)))
+        finally:
+            db.close()
         sup = WatcherSupervisor(
             client=self.client,
-            cfg=cfg,
+            cfg=cfg.connection(),
             config_path=self.config_path,
             db_path=self.db_path,
             config_dir=self.tmp_path,
@@ -417,9 +425,9 @@ class TestWaitingWatcher:
 
 
 @pytest.fixture
-def builds(monkeypatch: pytest.MonkeyPatch) -> list[WatcherConfig]:
+def builds(monkeypatch: pytest.MonkeyPatch) -> list[RunningConfig]:
     """One entry for every runtime that `WatcherSupervisor` builds from now on."""
-    built: list[WatcherConfig] = []
+    built: list[RunningConfig] = []
     original = runtime.build_runtime
 
     def spy(*args: Any, **kwargs: Any) -> Any:
@@ -456,15 +464,14 @@ class TestARebuildThatOverlapsIt:
     """
 
     def test_a_config_rebuild_builds_no_runtime(
-        self, env: _Env, monkeypatch: pytest.MonkeyPatch, builds: list[WatcherConfig]
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch, builds: list[RunningConfig]
     ) -> None:
         sup = env.supervisor()
         sup.start()
         assert len(builds) == 1
         _arrives_while_the_loops_stop(monkeypatch, env, sup)
-        pushes = env.client.push_config.call_count
 
-        applied = sup._apply(_revision(1, env.watch_dir, stability_period_seconds=7))
+        applied = sup._apply(_revision(2, env.watch_dir, stability_period_seconds=7))
 
         assert applied is False
         assert sup.deregistered_event.is_set()
@@ -472,11 +479,10 @@ class TestARebuildThatOverlapsIt:
         assert len(builds) == 1
         assert sup.rt is None
         assert sup._waiting is None
-        # The revision is not recorded or reported as applied, and the config is not pushed:
-        # nothing runs it, and the server would answer each with the same 404.
-        assert sup.applied_revision is None
+        # The revision is not recorded or reported as applied: nothing runs it, and the
+        # server would answer with the same 404.
+        assert sup.applied_revision == 1
         env.client.report_config_revision_result.assert_not_called()
-        assert env.client.push_config.call_count == pushes
 
     def test_the_watcher_then_stops_without_sending_anything(
         self, env: _Env, monkeypatch: pytest.MonkeyPatch
@@ -484,7 +490,7 @@ class TestARebuildThatOverlapsIt:
         sup = env.supervisor()
         sup.start()
         _arrives_while_the_loops_stop(monkeypatch, env, sup)
-        sup._apply(_revision(1, env.watch_dir, stability_period_seconds=7))
+        sup._apply(_revision(2, env.watch_dir, stability_period_seconds=7))
         assert sup.poll(timeout=0) is True
         heartbeats = env.client.send_heartbeat.call_count
         events = env.client.send_events.call_count
@@ -496,7 +502,7 @@ class TestARebuildThatOverlapsIt:
         assert "stopped" not in env.heartbeat_statuses()
 
     def test_a_waiting_watcher_whose_folder_came_back_builds_no_runtime(
-        self, env: _Env, monkeypatch: pytest.MonkeyPatch, builds: list[WatcherConfig]
+        self, env: _Env, monkeypatch: pytest.MonkeyPatch, builds: list[RunningConfig]
     ) -> None:
         sup = _waiting_supervisor(env)
         _bring_the_folder_back(env)
@@ -533,7 +539,7 @@ class TestARebuildThatOverlapsIt:
         assert env.client.send_heartbeat.call_count == heartbeats
 
     def test_nothing_is_built_once_it_has_been_deregistered(
-        self, env: _Env, builds: list[WatcherConfig]
+        self, env: _Env, builds: list[RunningConfig]
     ) -> None:
         sup = env.supervisor()
         sup.start()
@@ -551,7 +557,7 @@ class TestARebuildThatOverlapsIt:
         assert env.client.send_heartbeat.call_count == heartbeats
 
     def test_a_waiting_watcher_that_is_stopping_does_not_start_watching(
-        self, env: _Env, builds: list[WatcherConfig]
+        self, env: _Env, builds: list[RunningConfig]
     ) -> None:
         sup = _waiting_supervisor(env)
         env.client.send_heartbeat.side_effect = _deregistered()
@@ -575,7 +581,7 @@ class TestTheFolderChecksOfADeregisteredWatcher:
     """
 
     def test_a_running_watcher_is_not_moved_to_the_waiting_state(
-        self, env: _Env, builds: list[WatcherConfig]
+        self, env: _Env, builds: list[RunningConfig]
     ) -> None:
         sup = env.supervisor()
         sup.start()
@@ -592,7 +598,7 @@ class TestTheFolderChecksOfADeregisteredWatcher:
         assert sup._waiting is None
         assert len(builds) == built
 
-    def test_a_blind_runtime_is_not_rebuilt(self, env: _Env, builds: list[WatcherConfig]) -> None:
+    def test_a_blind_runtime_is_not_rebuilt(self, env: _Env, builds: list[RunningConfig]) -> None:
         sup = env.supervisor()
         sup.start()
         rt = sup.rt
@@ -608,7 +614,7 @@ class TestTheFolderChecksOfADeregisteredWatcher:
         assert len(builds) == built
 
     def test_a_waiting_watcher_whose_folder_is_back_does_not_start_watching(
-        self, env: _Env, builds: list[WatcherConfig]
+        self, env: _Env, builds: list[RunningConfig]
     ) -> None:
         sup = _waiting_supervisor(env)
         _bring_the_folder_back(env)
@@ -704,7 +710,7 @@ class TestTheCountSurvivesStateChanges:
         _tick(sup, DEREGISTERED_HEARTBEAT_THRESHOLD - 1)
         assert not sup.deregistered_event.is_set()
 
-        applied = sup._apply(_revision(1, env.watch_dir, stability_period_seconds=7))
+        applied = sup._apply(_revision(2, env.watch_dir, stability_period_seconds=7))
 
         # The new runtime's start-up heartbeat is the third reply in a row, and the revision
         # is not recorded as applied.

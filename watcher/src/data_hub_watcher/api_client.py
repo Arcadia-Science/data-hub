@@ -22,6 +22,7 @@ from data_hub_watcher.constants import (
 from data_hub_watcher.models import (
     ApiErrorDetail,
     ConfigChecksumResponse,
+    ConfigRevisionListResponse,
     ConfigRevisionResponse,
     EventsResponse,
     FileResponse,
@@ -30,6 +31,7 @@ from data_hub_watcher.models import (
     InstrumentResponse,
     MultipartCompleteResponse,
     MultipartPartUrlsResponse,
+    PcConfigRevisionCreated,
     PresignedUploadResponse,
     RegisterWatcherResponse,
     RunDetailResponse,
@@ -53,6 +55,7 @@ class ApiError(Exception):
         detail: ApiErrorDetail | None = None,
         *,
         read_timed_out: bool = False,
+        reply_cut_off: bool = False,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -61,10 +64,13 @@ class ApiError(Exception):
         # True when the request was sent and no answer came back in time. The server may
         # have acted on it, so replaying a request that isn't safe to repeat can do it twice.
         self.read_timed_out = read_timed_out
+        # True when the server had started to answer and the rest of the reply was lost or
+        # garbled, so the server has most likely acted on the request.
+        self.reply_cut_off = reply_cut_off
 
     @property
     def is_transient(self) -> bool:
-        """True when no response came back (status 0) or the server returned a 5xx.
+        """True when no usable response came back (status 0) or the server returned a 5xx.
 
         A 4xx needs someone to fix the cause, and replaying it would fail the same way.
         """
@@ -99,6 +105,18 @@ def is_run_deleted(exc: BaseException) -> TypeGuard[ApiError]:
         return False
     details = exc.detail.details
     return details is not None and details.get("reason") == RUN_DELETED_REASON
+
+
+# `error.details.reason` of the 409 that `POST …/config-revisions/from-pc` returns when the
+# base revision isn't the latest any more.
+STALE_REVISION_REASON = "stale_revision"
+
+
+def is_stale_revision(exc: ApiError) -> bool:
+    """True for the 409 a new revision gets when someone saved another one first."""
+    if exc.status_code != 409 or exc.detail is None or exc.detail.details is None:
+        return False
+    return exc.detail.details.get("reason") == STALE_REVISION_REASON
 
 
 def is_route_missing(exc: ApiError) -> bool:
@@ -283,6 +301,14 @@ class DataHubClient:
         except requests.Timeout as exc:
             # Only a read timeout is left: the request was sent.
             raise ApiError(f"Request timed out: {exc}", read_timed_out=True) from exc
+        except (
+            requests.exceptions.ChunkedEncodingError,
+            requests.exceptions.ContentDecodingError,
+        ) as exc:
+            # `requests` reads the body before it returns, so this is a reply that broke off.
+            raise ApiError(f"The reply was cut off: {exc}", reply_cut_off=True) from exc
+        except requests.RequestException as exc:
+            raise ApiError(f"Request failed: {type(exc).__name__}: {exc}") from exc
 
         if not resp.ok:
             self._handle_error(resp)
@@ -336,6 +362,16 @@ class DataHubClient:
         resp = self._request("GET", f"/watchers/{watcher_id}")
         return WatcherResponse.model_validate(resp.json())
 
+    def get_watcher_status(self, watcher_id: str) -> str | None:
+        """The watcher's status as the watcher list shows it (`GET /watchers/{id}`).
+
+        `watching`, `waiting`, `stopped`, `stale` or `registered`, or `None` when the reply
+        has none.
+        """
+        body = self._request("GET", f"/watchers/{watcher_id}").json()
+        status = body.get("status") if isinstance(body, dict) else None
+        return status if isinstance(status, str) else None
+
     def push_config(
         self,
         watcher_id: str,
@@ -345,13 +381,14 @@ class DataHubClient:
         based_on_revision: int | None = None,
         modified_at: datetime | None = None,
     ) -> ConfigChecksumResponse:
-        """Push the local config YAML.
+        """Push the local config YAML (watchers before 1.5.0).
 
-        *based_on_revision* is the highest config revision this watcher had
-        applied when the file was written, and *modified_at* is the file's
-        modification time. The server uses both to decide whether an edit made
-        on the PC while offline wins over a pending change from the web app.
-        Older servers ignore both fields.
+        Watcher 1.5.0 pushes only once, when it moves the settings out of an old
+        `config.yaml` (see `WatcherSupervisor.start`). *based_on_revision* is the
+        highest config revision this watcher had applied when the file was written,
+        and *modified_at* is the file's modification time. The server uses both to
+        decide whether an edit made on the PC while offline wins over a pending change
+        from the web app. Older servers ignore both fields.
         """
         payload: dict[str, Any] = {"config_yaml": config_yaml, "config_checksum": checksum}
         if based_on_revision is not None:
@@ -376,6 +413,31 @@ class DataHubClient:
                 return None
             raise
         return ConfigRevisionResponse.model_validate(resp.json())
+
+    def list_config_revisions(
+        self, watcher_id: str, *, limit: int | None = None
+    ) -> list[ConfigRevisionResponse]:
+        """The watcher's config revisions, newest first (`watchers:read`)."""
+        params = {"limit": limit} if limit is not None else None
+        resp = self._request("GET", f"/watchers/{watcher_id}/config-revisions", params=params)
+        return ConfigRevisionListResponse.model_validate(resp.json()).data
+
+    def create_pc_config_revision(
+        self, watcher_id: str, base_revision: int | None, settings: dict[str, Any]
+    ) -> PcConfigRevisionCreated:
+        """Send settings changed on this PC as a new pending `pc` revision.
+
+        *base_revision* is the latest revision when the change started, or `None`
+        when the watcher has none. A stale base gets a 409 with
+        `details.reason: stale_revision`, and settings Data Hub refuses get a 400.
+        Needs the watcher's own token (`watchers:report`).
+        """
+        resp = self._request(
+            "POST",
+            f"/watchers/{watcher_id}/config-revisions/from-pc",
+            json={"base_revision": base_revision, "settings": settings},
+        )
+        return PcConfigRevisionCreated.model_validate(resp.json())
 
     def report_config_revision_result(
         self,
@@ -408,6 +470,8 @@ class DataHubClient:
     def get_config_checksum(self, watcher_id: str) -> ConfigChecksumResponse | None:
         """Return the remote checksum, or `None` if no config has been pushed.
 
+        Watcher 1.5.0 asks only when it moves the settings out of an old `config.yaml`.
+
         A 404 is expected for newly registered watchers that haven't pushed
         config yet — it is not an error condition.
         """
@@ -439,10 +503,21 @@ class DataHubClient:
         *,
         timeout: tuple[float, float] | None = None,
     ) -> EventsResponse:
-        """Send events. *timeout* replaces the client's, for a last batch sent in a hurry."""
-        resp = self._request(
-            "POST", f"/watchers/{watcher_id}/events", json={"events": events}, timeout=timeout
-        )
+        """Send events. *timeout* replaces the client's, for a last batch sent in a hurry.
+
+        A reply that was cut off raises the `requests` error, not an `ApiError`. The events
+        route answers once it has stored the batch and can't recognise a repeat, so
+        `EventReporter` must not send the batch again, as it does after an `ApiError` with no
+        response.
+        """
+        try:
+            resp = self._request(
+                "POST", f"/watchers/{watcher_id}/events", json={"events": events}, timeout=timeout
+            )
+        except ApiError as exc:
+            if exc.reply_cut_off and exc.__cause__ is not None:
+                raise exc.__cause__ from None
+            raise
         return EventsResponse.model_validate(resp.json())
 
     def get_update_info(self, watcher_id: str) -> WatcherUpdateInfoResponse:

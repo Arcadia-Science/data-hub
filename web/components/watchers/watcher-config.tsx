@@ -92,7 +92,7 @@ export function WatcherConfig({
   // A past watcher will never pick a change up or restart, so a notice about
   // one would mislead. Its history still shows every revision's state.
   const notice = isPast ? null : noticeFor(state);
-  const refused = runsRefusedSettings(state);
+  const refused = runsRefusedSettings(state, watcher.statusReason);
   const pickupTime = changePickupTime(watcher.effectiveStatus);
 
   return (

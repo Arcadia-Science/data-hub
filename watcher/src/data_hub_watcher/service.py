@@ -838,11 +838,11 @@ def _run_service_loop(
         target=_request_stop_when_stopped, name="service-stop-wake", daemon=True
     ).start()
 
-    # Syncs the config (failures surface as kind=config_sync_failed in the
-    # dashboard), applies a config revision saved in Data Hub while the
-    # service was down, then starts watching. If the watch folder is missing
-    # it starts in the waiting state instead of exiting, so the SCM doesn't
-    # restart-loop and a fix from the web app can still reach this PC.
+    # Settles the settings (it moves them out of an old config.yaml once, and
+    # applies a config revision saved in Data Hub while the service was down),
+    # then starts watching. If the watch folder is missing, or there are no
+    # settings yet, it starts in the waiting state instead of exiting, so the
+    # SCM doesn't restart-loop and a fix can still reach this PC.
     supervisor.start()
 
     if stop_event.is_set():

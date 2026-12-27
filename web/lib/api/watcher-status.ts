@@ -26,6 +26,32 @@ export const RESTART_STOP_REASONS = [
 
 export type RestartStopReason = (typeof RESTART_STOP_REASONS)[number];
 
+// The `status_reason` on the `waiting` heartbeats of a watcher that has no
+// settings, on the PC or in Data Hub, so it waits for someone to run
+// `data-hub-watcher config edit` on the instrument PC. Watcher 1.5.0 and later
+// send it. Must match the watcher's `NO_SETTINGS_STATUS_REASON`.
+export const NO_SETTINGS_STATUS_REASON = "no_settings";
+
+export function isNoSettingsReason(
+  reason: string | null | undefined
+): reason is typeof NO_SETTINGS_STATUS_REASON {
+  return reason === NO_SETTINGS_STATUS_REASON;
+}
+
+// The `status_reason` on the `waiting` heartbeats of a watcher that has
+// settings, on the PC or in Data Hub, but couldn't load them. It tries again at
+// each heartbeat, so this normally clears by itself. Watcher 1.5.0 and later
+// send it. Every `waiting` reason other than this one and `no_settings` is the
+// watcher's own words about its watch folder. Must match the watcher's
+// `SETTINGS_UNAVAILABLE_STATUS_REASON`.
+export const SETTINGS_UNAVAILABLE_STATUS_REASON = "settings_unavailable";
+
+export function isSettingsUnavailableReason(
+  reason: string | null | undefined
+): reason is typeof SETTINGS_UNAVAILABLE_STATUS_REASON {
+  return reason === SETTINGS_UNAVAILABLE_STATUS_REASON;
+}
+
 export function isRestartStopReason(
   reason: string | null | undefined
 ): reason is RestartStopReason {

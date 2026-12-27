@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from data_hub_watcher.config_io import load_config
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
+from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
 from e2e_support import drivers, windows_scm
 from e2e_support.drivers import CliResult, ToolInstall
 from e2e_support.service_driver import (
@@ -821,18 +821,12 @@ class FakeMachine:
 
 
 def make_config(tmp_path: Path) -> WatcherConfig:
-    (tmp_path / "watch").mkdir(exist_ok=True)
     return WatcherConfig(
         version=1,
         environment="production",
         api_base_urls={"production": "http://127.0.0.1:1/api/v1"},
         watcher_ids={"production": "w-1"},
-        instrument=InstrumentConfig(
-            id="inst-one",
-            watch_directory=tmp_path / "watch",
-            file_patterns=["*.csv"],
-            run_detection=RunDetectionConfig(pattern=r"^([^/]+)/", recursive=True),
-        ),
+        instrument=InstrumentIdentity(id="inst-one"),
     )
 
 

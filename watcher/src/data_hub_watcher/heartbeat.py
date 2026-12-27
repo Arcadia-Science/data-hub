@@ -152,8 +152,8 @@ class HeartbeatLoop:
         interval_seconds: int,
         event_reporter: EventReporter,
         instrument_id: str,
-        watch_directory: str,
-        upload_mode: str,
+        watch_directory: str | None,
+        upload_mode: str | None,
         counters: WatcherCounters | None = None,
         on_tick: Callable[[], None] | None = None,
         status: str = "watching",
@@ -453,14 +453,17 @@ class HeartbeatLoop:
             "status": status,
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "instrument_id": self._instrument_id,
-            "watch_directory": self._watch_directory,
-            "upload_mode": self._upload_mode,
             "watcher_version": WATCHER_VERSION,
             "files_uploaded_since_last_heartbeat": counts.files_uploaded,
             "runs_reported_since_last_heartbeat": counts.runs_reported,
             "errors_since_last_heartbeat": counts.errors,
             "uptime_seconds": int(time.monotonic() - self._start_time),
         }
+        # Both are left out while the watcher waits for its first settings (watcher 1.5.0).
+        if self._watch_directory is not None:
+            payload["watch_directory"] = self._watch_directory
+        if self._upload_mode is not None:
+            payload["upload_mode"] = self._upload_mode
         if status == "waiting" and self._status_reason:
             # The server caps `status_reason` at 500 characters.
             payload["status_reason"] = self._status_reason[:500]

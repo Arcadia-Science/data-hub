@@ -26,6 +26,7 @@ from data_hub_watcher.constants import (
     DEFAULT_CHECK_INTERVAL_TICKS,
     DEFAULT_IDLE_TICKS_REQUIRED,
     DEFAULT_INDEX_URL,
+    DEFAULT_STABILITY_PERIOD_SECONDS,
     UPGRADE_HANDOFF_TIMEOUT_SECONDS,
 )
 from data_hub_watcher.events import EventReporter, EventType
@@ -33,6 +34,7 @@ from data_hub_watcher.heartbeat import HeartbeatLoop, WatcherCounters
 from data_hub_watcher.models import (
     InstrumentConfig,
     RunDetectionConfig,
+    RunningConfig,
     WatcherConfig,
     WatcherUpdateInfoResponse,
 )
@@ -72,7 +74,7 @@ def _make_config(
     *,
     environment: str = "staging",
     stability_period_seconds: int = 5,
-) -> WatcherConfig:
+) -> RunningConfig:
     watch_dir = tmp_path / "data"
     watch_dir.mkdir()
     (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
@@ -84,7 +86,7 @@ def _make_config(
         stability_period_seconds=stability_period_seconds,
         run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
     )
-    return WatcherConfig(
+    return RunningConfig(
         version=1,
         environment=environment,  # ty: ignore[invalid-argument-type]
         api_base_urls={environment: "https://example.test/api/v1"}
@@ -126,7 +128,7 @@ def _inline_executor(fn: Callable[[], None]) -> None:
 def _make_updater(
     tmp_path: Path,
     *,
-    cfg: WatcherConfig | None = None,
+    cfg: RunningConfig | WatcherConfig | None = None,
     client: MagicMock | None = None,
     upgrade_runner: Any = None,
     updater_cfg: UpdaterConfig | None = None,
@@ -2112,3 +2114,17 @@ class TestIdleCheckAfterAnOutage:
         h.updater.on_tick()
 
         assert h.updater._idle_ticks == 0
+
+
+class TestUpdaterWithoutSettings:
+    """A watcher with no settings yet (watcher 1.5.0) still checks for updates."""
+
+    def test_a_run_counts_as_quiet_after_the_default_stability_period(self, tmp_path: Path) -> None:
+        # The settings' own stability period doesn't count: the updater gets only the
+        # connection fields.
+        connection = _make_config(tmp_path, stability_period_seconds=30).connection()
+        without_settings = _make_updater(tmp_path, cfg=connection, updater_cfg=UpdaterConfig())
+
+        assert without_settings.updater._min_run_age_seconds == float(
+            DEFAULT_STABILITY_PERIOD_SECONDS * UpdaterConfig().run_quiet_multiplier
+        )

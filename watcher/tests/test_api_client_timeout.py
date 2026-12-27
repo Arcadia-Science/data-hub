@@ -15,6 +15,7 @@ import requests
 
 from data_hub_watcher.api_client import DEFAULT_TIMEOUT, ApiError, DataHubClient, timeout_until
 from data_hub_watcher.constants import SYSTEM_SHUTDOWN_HTTP_TIMEOUT
+from data_hub_watcher.events import EventReporter
 
 
 def _client_answering(body: dict[str, object]) -> tuple[DataHubClient, MagicMock]:
@@ -127,3 +128,45 @@ class TestReadTimeoutIsMarked:
 
         assert raised.value.read_timed_out is False
         assert raised.value.status_code == 503
+
+
+class TestEveryRequestErrorIsAnApiError:
+    @pytest.mark.parametrize(
+        ("error", "cut_off"),
+        [
+            (requests.exceptions.ChunkedEncodingError("broke off"), True),
+            (requests.exceptions.ContentDecodingError("not gzip"), True),
+            (requests.TooManyRedirects("redirect loop"), False),
+        ],
+        ids=["chunked", "garbled", "redirects"],
+    )
+    def test_it_counts_as_no_usable_response(self, error: Exception, cut_off: bool) -> None:
+        client = TestReadTimeoutIsMarked._client_failing_with(error)
+
+        with pytest.raises(ApiError) as raised:
+            client.list_config_revisions("w-1")
+
+        assert raised.value.is_transient
+        assert raised.value.read_timed_out is False
+        assert raised.value.reply_cut_off is cut_off
+
+    def test_events_whose_reply_was_cut_off_are_not_sent_again(self) -> None:
+        # Data Hub stored them before it answered, and it can't recognise a repeat.
+        client, request = _client_answering({})
+        request.side_effect = requests.exceptions.ChunkedEncodingError("broke off")
+        reporter = EventReporter(client, "w-1")
+        reporter.report_error("test", "one event")
+
+        reporter.flush()
+
+        assert request.call_count == 1
+
+
+class TestWatcherStatus:
+    @pytest.mark.parametrize(
+        ("body", "status"), [({"id": "w-1", "status": "stopped"}, "stopped"), ({"id": "w-1"}, None)]
+    )
+    def test_it_is_read_from_the_watcher(self, body: dict[str, object], status: str | None) -> None:
+        client, _request = _client_answering(body)
+
+        assert client.get_watcher_status("w-1") == status
