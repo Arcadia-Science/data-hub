@@ -133,6 +133,28 @@ export function watcherKeepsSettingsOnServer(
   return isAtLeast(watcherVersion, WATCHER_FEATURES.settingsFromServer);
 }
 
+/**
+ * Whether the watcher runs its newest applied revision, and not the
+ * `config.yaml` it last pushed (see `runningConfigFields`). True from 1.5.0,
+ * except for a watcher that runs settings Data Hub refused: it reports no
+ * revision, and the file it pushed when it moved its settings to Data Hub is
+ * what it runs.
+ */
+export function watcherRunsAppliedRevision(watcher: {
+  appliedConfigRevision: number | null;
+  configYaml: string | null;
+  watcherVersion: string | null;
+}): boolean {
+  if (!watcherKeepsSettingsOnServer(watcher.watcherVersion)) {
+    return false;
+  }
+  const refused =
+    watcher.appliedConfigRevision === null &&
+    watcher.configYaml !== null &&
+    !readSettingsFromYaml(watcher.configYaml).ok;
+  return !refused;
+}
+
 // ---------------------------------------------------------------------------
 // Reads
 // ---------------------------------------------------------------------------
@@ -302,9 +324,9 @@ async function getNewestAppliedRevision(
 
 /**
  * What `GET /watchers/:id/config-revisions/latest` returns: the newest
- * pending revision, else the highest one. When the web wins an offline
- * conflict, the PC edit is stored as a higher `superseded` revision above the
- * pending web change, and the watcher must still get the web change.
+ * pending revision, else the highest one. When a pending change wins an offline
+ * conflict, the edited file is stored as a higher `superseded` revision above
+ * it, and the watcher must still get the pending change.
  */
 export async function getRevisionForWatcher(
   watcherId: string
@@ -487,9 +509,10 @@ async function moveRevision(
  * Stores a change as a new pending revision, from an admin (`web_save`) or
  * from the instrument PC (`pc_save`). `baseRevision` must be the latest
  * revision number, or null when there is none, so two people editing at once
- * can't overwrite each other unseen. A change equal to the current settings
- * is refused (see `noChangesBaseline`). Any older pending revision is
- * superseded, so only the newest change reaches the watcher.
+ * can't overwrite each other unseen. An admin's change equal to the current
+ * settings is refused (see `noChangesBaseline`), and so is a change from the PC
+ * equal to the one still waiting. Any older pending revision is superseded, so
+ * only the newest change reaches the watcher.
  */
 async function createPendingConfigRevision(opts: {
   watcherId: string;
@@ -547,14 +570,19 @@ async function createPendingConfigRevision(opts: {
     const intended = latest
       ? await getIntendedConfigRevision(opts.watcherId, tx)
       : null;
-    // A change from the PC isn't compared with the pushed YAML: when there
-    // is no revision yet, the watcher is sending the settings Data Hub should
-    // record, even if they match what an older version once pushed.
-    const baseline = noChangesBaseline(
-      current,
-      intended,
-      fromPc ? null : parseSettingsFromYaml(watcher.configYaml)
-    );
+    // A change from the PC is compared only with one that is still waiting. The
+    // watcher can run settings Data Hub refused or never got, and then going
+    // back to the newest applied revision is a real change. With no revision
+    // yet, it sends the settings Data Hub should record, even if they match
+    // what an older version once pushed.
+    const waiting = intended?.status === "pending" ? intended.settings : null;
+    const baseline = fromPc
+      ? waiting
+      : noChangesBaseline(
+          current,
+          intended,
+          parseSettingsFromYaml(watcher.configYaml)
+        );
     if (baseline && settingsEqual(baseline, opts.settings)) {
       return {
         ok: false,
@@ -689,17 +717,14 @@ export async function recordWatcherConfigPush(opts: {
         applied = intended.revision;
       }
       next = latest.revision;
-    } else if (
-      intended.status === "pending" &&
-      intended.source === "web" &&
-      intended.revision > basedOn
-    ) {
-      // The PC file changed while a web change waited. If the settings Data
-      // Hub edits are still the ones the watcher last applied, only other
-      // fields (such as `initial_scan`) or nothing at all changed, so there
-      // is no conflict: the pending change stays and the watcher applies it
-      // next. Otherwise it's an offline conflict, and the newer edit wins
-      // while the other stays in history.
+    } else if (intended.status === "pending" && intended.revision > basedOn) {
+      // The PC file changed while a change the watcher hasn't run waited: one
+      // saved in Data Hub, or one sent from the PC with `config edit`. If the
+      // settings Data Hub edits are still the ones the watcher last applied,
+      // only other fields (such as `initial_scan`) or nothing at all changed,
+      // so there is no conflict: the pending change stays and the watcher
+      // applies it next. Otherwise it's an offline conflict, and the newer
+      // edit wins while the other stays in history.
       const lastApplied = await getNewestAppliedRevision(opts.watcherId, tx);
       const pcIsNewer =
         opts.modifiedAt !== null &&
@@ -712,25 +737,30 @@ export async function recordWatcherConfigPush(opts: {
         await hasRecordedPcEdit(tx, opts.watcherId, intended.revision, pushed)
       ) {
         // The same offline edit was pushed before (the watcher restarted
-        // before applying the web change). It's already in the history.
+        // before applying the pending change). It's already in the history.
         next = latest.revision;
       } else {
-        // The web change is newer and stays pending. Keep the PC edit as
-        // history. `GET …/config-revisions/latest` serves the pending
+        // The pending change is newer and stays pending. Keep the edited file
+        // as history. `GET …/config-revisions/latest` serves the pending
         // revision ahead of this higher superseded one.
+        const winner =
+          intended.source === "pc"
+            ? "change made on the PC with config edit"
+            : "change from Data Hub";
         await insertRevision(tx, {
           watcherId: opts.watcherId,
           revision: next,
           event: "legacy_push",
           status: "superseded",
-          statusReason: `Edited on the instrument PC while offline. The newer change from Data Hub (revision ${intended.revision}) wins.`,
+          statusReason: `Edited on the instrument PC while offline. The newer ${winner} (revision ${intended.revision}) wins.`,
           settings: pushed,
           actor: opts.tokenActor,
         });
       }
     } else {
-      // A pending revision the watcher has already moved past was applied
-      // before this edit, even if its result call never arrived.
+      // The edit is based on the pending revision or a later one, so the
+      // watcher applied that revision before it, even if its result call never
+      // arrived.
       if (intended.status === "pending") {
         await moveRevision(tx, opts.watcherId, intended.revision, {
           from: "pending",
@@ -965,8 +995,8 @@ const watchersColumn = (column: AnyPgColumn) =>
 
 // Status of the watcher's current config revision: the newest one that
 // wasn't superseded. A pending change can sit below a higher superseded PC
-// edit (when Data Hub wins an offline conflict), so this skips superseded
-// rows rather than reading the highest revision.
+// edit (when the pending change wins an offline conflict), so this skips
+// superseded rows rather than reading the highest revision.
 export const currentRevisionStatusSql = sql<ConfigRevisionStatus | null>`(
   select ${watcherConfigRevisions.status}
   from ${watcherConfigRevisions}
@@ -990,23 +1020,9 @@ export const pcEditAwaitingRestartSql = sql<boolean>`coalesce((
   limit 1
 ), false)`;
 
-// The settings of the watcher's intended revision (see
-// `getIntendedConfigRevision`): the newest pending or applied one. Null when
-// it has none, for example a watcher that only ever pushed YAML Data Hub
-// couldn't read. Stored JSON; read it with `settingsFromStored`. For what the
-// watcher runs now, use `runningRevisionSettingsSql`.
-export const intendedRevisionSettingsSql = sql<unknown>`(
-  select ${watcherConfigRevisions.settings}
-  from ${watcherConfigRevisions}
-  where ${watcherConfigRevisions.watcherId} = ${watchersColumn(watchers.id)}
-    and ${watcherConfigRevisions.status} in ('pending', 'applied')
-  order by ${watcherConfigRevisions.revision} desc
-  limit 1
-)`;
-
 // The stored settings of the watcher's newest applied revision and of its
 // pending one, as one object. `runningConfigFields` picks what the watcher
-// runs from them.
+// runs from them and the pushed `config.yaml`.
 const newestSettingsWithStatus = (status: "applied" | "pending") => sql`(
   select ${watcherConfigRevisions.settings}
   from ${watcherConfigRevisions}

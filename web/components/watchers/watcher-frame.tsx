@@ -20,7 +20,10 @@ import { WatcherPageMenu } from "@/components/watchers/watcher-page-menu";
 import { WatcherStatusBadge } from "@/components/watchers/watcher-status-badge";
 import { WatcherSummaryStrip } from "@/components/watchers/watcher-summary-strip";
 import { runningConfigFields } from "@/lib/api/watcher-config/from-yaml";
-import { getRunningRevisionSettings } from "@/lib/api/watcher-config/revisions";
+import {
+  getRunningRevisionSettings,
+  watcherRunsAppliedRevision,
+} from "@/lib/api/watcher-config/revisions";
 import { getViewerTimeZone } from "@/lib/viewer-timezone";
 import type { WatcherPageData } from "@/lib/watchers/load-page";
 import { describeDeregistration } from "@/lib/watchers/registrations";
@@ -159,7 +162,8 @@ export async function WatcherFrame({
   const uploadMode = watcher
     ? runningConfigFields(
         await getRunningRevisionSettings(watcher.id),
-        watcher.configYaml
+        watcher.configYaml,
+        watcherRunsAppliedRevision(watcher)
       ).uploadMode
     : null;
   // The sub-tab links keep `?watcher=` when the URL had it.

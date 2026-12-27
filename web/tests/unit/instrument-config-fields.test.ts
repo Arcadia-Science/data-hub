@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   readInstrumentConfigFields,
   runningConfigFields,
-  watcherConfigFields,
+  startingConfigFields,
 } from "@/lib/api/watcher-config/from-yaml";
+import { watcherRunsAppliedRevision } from "@/lib/api/watcher-config/revisions";
 import type { WatcherConfigSettings } from "@/lib/api/watcher-config/settings";
 
 function config(runDetectionLines: string[]): string {
@@ -55,44 +56,98 @@ describe("readInstrumentConfigFields run detection", () => {
   });
 });
 
-describe("watcherConfigFields", () => {
-  const revisionSettings: WatcherConfigSettings = {
-    watch_directory: "E:\\FromRevision",
+function settings(
+  watchDirectory: string,
+  uploadMode: "auto" | "manual"
+): WatcherConfigSettings {
+  return {
+    watch_directory: watchDirectory,
     file_patterns: ["*.tif"],
-    run_detection: { pattern: "^(RUN\\d+)", recursive: true },
-    upload_mode: "manual",
+    run_detection: { pattern: "^(RUN\\d+)", recursive: false },
+    upload_mode: uploadMode,
     stability_period_seconds: 5,
     max_stability_wait_seconds: 300,
     upload_parallelism: 4,
   };
-  const yaml = [
-    "instrument:",
-    "  watch_directory: 'D:\\FromYaml'",
-    "  file_patterns: ['*.csv']",
-    "  run_detection:",
-    "    pattern: '^([^_]+)'",
-  ].join("\n");
+}
 
-  it("reads the revision's settings, not the pushed YAML", () => {
-    expect(watcherConfigFields(revisionSettings, yaml)).toEqual({
-      watchDirectory: "E:\\FromRevision",
-      filePatterns: ["*.tif"],
-      runDetection: { pattern: "^(RUN\\d+)" },
-      uploadMode: "manual",
-    });
-  });
+const applied = settings("D:\\Applied", "auto");
+const pending = settings("D:\\Pending", "manual");
+const yaml = [
+  "instrument:",
+  "  watch_directory: 'D:\\FromYaml'",
+  "  file_patterns: ['*.csv']",
+  "  run_detection:",
+  "    pattern: '^(?P<run>[^_]+)'",
+].join("\n");
 
-  it("falls back to the pushed YAML for a watcher with no revision", () => {
-    expect(watcherConfigFields(null, yaml)).toEqual({
+describe("runningConfigFields before 1.5.0, or with no known version", () => {
+  const folder = (
+    revisions: { applied: unknown; pending: unknown } | null,
+    configYaml: string | null
+  ) => runningConfigFields(revisions, configYaml, false).watchDirectory;
+
+  it("shows the pushed YAML, not a first change still waiting for the watcher", () => {
+    expect(
+      runningConfigFields({ applied: null, pending }, yaml, false)
+    ).toEqual({
       watchDirectory: "D:\\FromYaml",
       filePatterns: ["*.csv"],
-      runDetection: { pattern: "^([^_]+)" },
+      runDetection: { pattern: "^(?P<run>[^_]+)" },
       uploadMode: "auto",
     });
   });
 
-  it("gives empty fields with neither", () => {
-    expect(watcherConfigFields(null, null)).toEqual({
+  it("shows the pushed YAML, not an older applied revision", () => {
+    expect(folder({ applied, pending: null }, yaml)).toBe("D:\\FromYaml");
+    expect(folder({ applied, pending }, yaml)).toBe("D:\\FromYaml");
+  });
+
+  it.each([
+    ["no YAML", null],
+    ["YAML that can't be parsed", "instrument: ["],
+    ["YAML with no instrument section", "version: 1"],
+    ["an instrument section that is a list", "instrument: [a]"],
+  ])(
+    "falls back to the applied, then the pending revision with %s",
+    (_label, configYaml) => {
+      expect(folder({ applied, pending }, configYaml)).toBe("D:\\Applied");
+      expect(folder({ applied: null, pending }, configYaml)).toBe(
+        "D:\\Pending"
+      );
+    }
+  );
+});
+
+describe("runningConfigFields from 1.5.0", () => {
+  const folder = (
+    revisions: { applied: unknown; pending: unknown } | null,
+    configYaml: string | null
+  ) => runningConfigFields(revisions, configYaml, true).watchDirectory;
+
+  it("shows the applied settings, not the old YAML or a change still waiting", () => {
+    expect(runningConfigFields({ applied, pending }, yaml, true)).toEqual({
+      watchDirectory: "D:\\Applied",
+      filePatterns: ["*.tif"],
+      runDetection: { pattern: "^(RUN\\d+)" },
+      uploadMode: "auto",
+    });
+  });
+
+  it("shows the YAML when none were applied, even with a change waiting", () => {
+    expect(folder({ applied: null, pending }, yaml)).toBe("D:\\FromYaml");
+    expect(folder(null, yaml)).toBe("D:\\FromYaml");
+  });
+
+  it("shows the pending settings when there is nothing else, as after init", () => {
+    expect(folder({ applied: null, pending }, null)).toBe("D:\\Pending");
+    expect(folder({ applied: null, pending }, "version: 1")).toBe(
+      "D:\\Pending"
+    );
+  });
+
+  it("gives empty fields with nothing at all", () => {
+    expect(runningConfigFields(null, null, true)).toEqual({
       watchDirectory: null,
       filePatterns: [],
       runDetection: null,
@@ -101,40 +156,55 @@ describe("watcherConfigFields", () => {
   });
 });
 
-describe("runningConfigFields", () => {
-  const settings = (
-    watchDirectory: string,
-    uploadMode: "auto" | "manual"
-  ): WatcherConfigSettings => ({
-    watch_directory: watchDirectory,
-    file_patterns: ["*.csv"],
-    run_detection: { pattern: "^([^_]+)", recursive: false },
-    upload_mode: uploadMode,
-    stability_period_seconds: 5,
-    max_stability_wait_seconds: 300,
-    upload_parallelism: 4,
-  });
-  const applied = settings("D:\\Applied", "auto");
-  const pending = settings("D:\\Pending", "manual");
-  const yaml = "instrument:\n  watch_directory: 'D:\\FromYaml'\n";
-
-  it("shows the applied settings, not a change still waiting for the watcher", () => {
-    expect(runningConfigFields({ applied, pending }, yaml)).toMatchObject({
-      watchDirectory: "D:\\Applied",
-      uploadMode: "auto",
+describe("watcherRunsAppliedRevision", () => {
+  // `yaml` has a run pattern that Data Hub refuses.
+  const readable = yaml.replace("?P<run>", "");
+  const runsRevision = (
+    watcherVersion: string | null,
+    appliedConfigRevision: number | null,
+    configYaml: string | null
+  ) =>
+    watcherRunsAppliedRevision({
+      appliedConfigRevision,
+      configYaml,
+      watcherVersion,
     });
+
+  it("is false before 1.5.0, or with no known version", () => {
+    expect(runsRevision("1.4.8", 3, readable)).toBe(false);
+    expect(runsRevision(null, null, readable)).toBe(false);
   });
 
-  it("shows the pending settings when none were applied, as after init on 1.5.0", () => {
-    expect(runningConfigFields({ applied: null, pending }, yaml)).toMatchObject(
-      { watchDirectory: "D:\\Pending", uploadMode: "manual" }
+  it("is true from 1.5.0", () => {
+    expect(runsRevision("1.5.0", 3, readable)).toBe(true);
+    expect(runsRevision("1.5.0", 3, yaml)).toBe(true);
+    // Before its first start, or while it waits for settings.
+    expect(runsRevision("1.5.0", null, null)).toBe(true);
+    expect(runsRevision("1.5.0", null, readable)).toBe(true);
+  });
+
+  it("is false for a watcher that runs settings Data Hub refused", () => {
+    expect(runsRevision("1.5.0", null, yaml)).toBe(false);
+  });
+});
+
+describe("startingConfigFields", () => {
+  it.each([true, false])(
+    "shows the pending settings first (runs its applied revision: %s)",
+    (runsAppliedRevision) => {
+      expect(
+        startingConfigFields({ applied, pending }, yaml, runsAppliedRevision)
+      ).toMatchObject({ watchDirectory: "D:\\Pending", uploadMode: "manual" });
+    }
+  );
+
+  it("shows what the watcher runs when nothing is pending", () => {
+    const revisions = { applied, pending: null };
+    expect(startingConfigFields(revisions, yaml, false).watchDirectory).toBe(
+      "D:\\FromYaml"
     );
-  });
-
-  it("falls back to the pushed YAML with neither", () => {
-    expect(
-      runningConfigFields({ applied: null, pending: null }, yaml).watchDirectory
-    ).toBe("D:\\FromYaml");
-    expect(runningConfigFields(null, yaml).watchDirectory).toBe("D:\\FromYaml");
+    expect(startingConfigFields(revisions, yaml, true).watchDirectory).toBe(
+      "D:\\Applied"
+    );
   });
 });

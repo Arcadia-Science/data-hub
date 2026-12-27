@@ -129,6 +129,24 @@ function fieldsFromInstrument(instrument: unknown): InstrumentConfigFields {
   return fields;
 }
 
+// The `instrument` section of a watcher's `config.yaml`, or null when the YAML
+// is missing, can't be parsed, or has no such section.
+function readInstrumentSection(
+  configYaml: string | null
+): Record<string, unknown> | null {
+  if (!configYaml) {
+    return null;
+  }
+  let doc: unknown;
+  try {
+    doc = YAML.parse(configYaml);
+  } catch {
+    return null;
+  }
+  const instrument = isRecord(doc) ? doc.instrument : null;
+  return isRecord(instrument) && !Array.isArray(instrument) ? instrument : null;
+}
+
 /**
  * The folder, file patterns, run detection and upload mode in a watcher's
  * `config.yaml`, for showing an instrument's state. Unlike `readSettingsFromYaml`
@@ -140,33 +158,7 @@ function fieldsFromInstrument(instrument: unknown): InstrumentConfigFields {
 export function readInstrumentConfigFields(
   configYaml: string | null
 ): InstrumentConfigFields {
-  if (!configYaml) {
-    return fieldsFromInstrument(null);
-  }
-  let doc: unknown;
-  try {
-    doc = YAML.parse(configYaml);
-  } catch {
-    return fieldsFromInstrument(null);
-  }
-  return fieldsFromInstrument(isRecord(doc) ? doc.instrument : null);
-}
-
-/**
- * The same fields from a config revision's stored settings. Only without a
- * revision does it fall back to the `config.yaml` the watcher pushed: watcher
- * 1.5.0 and later stop pushing, so that copy goes stale. The caller picks the
- * revision: `runningConfigFields` for what the watcher runs, and the review
- * of a pending instrument the intended one (`intendedRevisionSettingsSql`),
- * for what the watcher will start with.
- */
-export function watcherConfigFields(
-  revisionSettings: unknown,
-  configYaml: string | null
-): InstrumentConfigFields {
-  return revisionSettings
-    ? fieldsFromInstrument(revisionSettings)
-    : readInstrumentConfigFields(configYaml);
+  return fieldsFromInstrument(readInstrumentSection(configYaml));
 }
 
 /**
@@ -180,21 +172,52 @@ export interface RunningRevisionSettings {
 }
 
 /**
- * The fields of the settings the watcher runs, for showing an instrument:
- * its newest applied revision's, else its pending revision's, else the
- * `config.yaml` it pushed. A change waiting for the watcher doesn't show
- * until the watcher applies it (the settings state says it's pending). The
- * pending revision counts only when none was applied, because a watcher set
- * up with `init` on 1.5.0 has revision 1 pending until its first start.
+ * The fields of the settings the watcher runs, for showing an instrument.
+ * `runsAppliedRevision` is `watcherRunsAppliedRevision` of the watcher, and
+ * decides which copy to trust first:
+ *
+ * - Before 1.5.0, or with no known version, the watcher runs its `config.yaml`
+ *   and pushes every edit of it. The pushed file wins, even over an applied
+ *   revision, because an edit Data Hub can't turn into settings is stored
+ *   without a revision.
+ * - From 1.5.0 the watcher runs revisions and stops pushing the file, so the
+ *   newest applied revision wins and the pushed file is only the fallback. The
+ *   exception is a watcher that runs settings Data Hub refused, which are in
+ *   the file it pushed last.
+ *
+ * A file without a readable `instrument` section is skipped. A change waiting
+ * for the watcher doesn't show until the watcher applies it (the settings state
+ * says it's pending), so the pending revision counts only when there is
+ * nothing else, as for a watcher set up with `init` on 1.5.0 before its first
+ * start.
  */
 export function runningConfigFields(
   revisionSettings: RunningRevisionSettings | null,
-  configYaml: string | null
+  configYaml: string | null,
+  runsAppliedRevision: boolean
 ): InstrumentConfigFields {
-  return watcherConfigFields(
-    revisionSettings?.applied ?? revisionSettings?.pending ?? null,
-    configYaml
-  );
+  const applied = revisionSettings?.applied ?? null;
+  const pushed = readInstrumentSection(configYaml);
+  const running = runsAppliedRevision
+    ? (applied ?? pushed)
+    : (pushed ?? applied);
+  return fieldsFromInstrument(running ?? revisionSettings?.pending ?? null);
+}
+
+/**
+ * The fields of the settings the watcher will start with, for the review of a
+ * pending instrument: the pending revision's when there is one, because the
+ * watcher applies it at its start, else the ones it runs
+ * (`runningConfigFields`).
+ */
+export function startingConfigFields(
+  revisionSettings: RunningRevisionSettings | null,
+  configYaml: string | null,
+  runsAppliedRevision: boolean
+): InstrumentConfigFields {
+  return revisionSettings?.pending
+    ? fieldsFromInstrument(revisionSettings.pending)
+    : runningConfigFields(revisionSettings, configYaml, runsAppliedRevision);
 }
 
 /**

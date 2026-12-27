@@ -21,6 +21,20 @@ const WATCHER_SCOPES = [
   "instruments:write",
 ] as const;
 
+// A settings change from the instrument PC, based on no earlier revision.
+const PC_CHANGE = {
+  base_revision: null,
+  settings: {
+    watch_directory: "/data/plate",
+    file_patterns: ["*.csv"],
+    run_detection: { pattern: "^([^_]+)", recursive: false },
+    upload_mode: "auto",
+    stability_period_seconds: 5,
+    max_stability_wait_seconds: 300,
+    upload_parallelism: 4,
+  },
+};
+
 describe("Watcher PAT binding", () => {
   let tokenA: string;
   let tokenIdA: string;
@@ -259,6 +273,49 @@ describe("Watcher PAT binding", () => {
       });
       expect(again.status).toBe(200);
     });
+
+    // A claim through this route also allows a settings change, on purpose
+    // (see the comment in the route).
+    it("a settings change from the PC claims the null binding; another token is denied", async () => {
+      const path = `/api/v1/watchers/${tofuWatcherId}/config-revisions/from-pc`;
+      const claim = await api(path, {
+        method: "POST",
+        token: tokenA,
+        body: PC_CHANGE,
+      });
+      expect(claim.status).toBe(201);
+
+      const db = getTestDb();
+      const [bound] = await db
+        .select({ registeredByToken: watchers.registeredByToken })
+        .from(watchers)
+        .where(eq(watchers.id, tofuWatcherId));
+      expect(bound?.registeredByToken).toBe(tokenIdA);
+
+      const next = {
+        base_revision: 1,
+        settings: { ...PC_CHANGE.settings, upload_mode: "manual" },
+      };
+      const denied = await api(path, {
+        method: "POST",
+        token: tokenB,
+        body: next,
+      });
+      expect(denied.status).toBe(403);
+      const deniedHeartbeat = await api(
+        `/api/v1/watchers/${tofuWatcherId}/heartbeat`,
+        { method: "POST", token: tokenB, body: { status: "watching" } }
+      );
+      expect(deniedHeartbeat.status).toBe(403);
+
+      // The claimant can keep changing the settings.
+      const again = await api(path, {
+        method: "POST",
+        token: tokenA,
+        body: next,
+      });
+      expect(again.status).toBe(201);
+    });
   });
 
   describe("binding to a revoked token", () => {
@@ -293,6 +350,42 @@ describe("Watcher PAT binding", () => {
         })
         .returning({ id: watchers.id });
       watcherId = row.id;
+    });
+
+    async function changeSettings(token: string) {
+      return await api(
+        `/api/v1/watchers/${watcherId}/config-revisions/from-pc`,
+        { method: "POST", token, body: PC_CHANGE }
+      );
+    }
+
+    it("refuses a settings change from every other token while the bound token is active", async () => {
+      expect((await changeSettings(otherToken)).status).toBe(403);
+      const [row] = await getTestDb()
+        .select({
+          registeredByToken: watchers.registeredByToken,
+          configRevision: watchers.configRevision,
+        })
+        .from(watchers)
+        .where(eq(watchers.id, watcherId));
+      expect(row).toEqual({
+        registeredByToken: boundTokenId,
+        configRevision: null,
+      });
+    });
+
+    it("lets another token claim it with a settings change once the bound token is revoked", async () => {
+      const db = getTestDb();
+      await db
+        .update(personalAccessTokens)
+        .set({ revokedAt: new Date() })
+        .where(eq(personalAccessTokens.id, boundTokenId));
+      expect((await changeSettings(otherToken)).status).toBe(201);
+      const [row] = await db
+        .select({ registeredByToken: watchers.registeredByToken })
+        .from(watchers)
+        .where(eq(watchers.id, watcherId));
+      expect(row?.registeredByToken).toBe(otherTokenId);
     });
 
     async function heartbeat(token: string) {

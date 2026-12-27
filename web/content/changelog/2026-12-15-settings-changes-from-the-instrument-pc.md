@@ -7,6 +7,6 @@ Data Hub is getting ready for watcher 1.5.0, which keeps a watcher's settings on
 
 On a watcher's **Settings** tab, a pending change sent from the PC says it came from "Someone at the instrument PC". For a watcher on 1.5.0 or later, the tab no longer shows the raw `config.yaml`, because that copy stops being updated.
 
-Instrument pages, instrument API responses and the instrument tools now take a watcher's folder, file patterns and upload mode from the settings revision the watcher runs instead of the `config.yaml` it last pushed.
+For a watcher on 1.5.0 or later, instrument pages, instrument API responses and the instrument tools take the folder, file patterns and upload mode from the settings revision the watcher runs, instead of the `config.yaml` it last pushed.
 
 The REST API has a new route for watcher 1.5.0, `POST /watchers/{watcherId}/config-revisions/from-pc`. Only the watcher's own token can call it. The `config_yaml` and `config_checksum` fields of `GET /watchers/{watcherId}` are deprecated: read the settings from `GET /watchers/{watcherId}/config-revisions` instead. In the `get_watcher` tool, `configYaml` and `configChecksum` are deprecated, and the new `appliedConfigRevisionDetail` gives the settings the watcher runs. The deprecated fields will be removed once every watcher runs 1.5.0 or later.

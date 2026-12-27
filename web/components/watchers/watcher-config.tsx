@@ -15,6 +15,7 @@ import { SettingValue } from "@/components/watchers/setting-value";
 import { WatcherConfigHistory } from "@/components/watchers/watcher-config-history";
 import {
   ConfigStateNotice,
+  RefusedSettingsCallout,
   UnreadableConfigCallout,
 } from "@/components/watchers/watcher-config-status";
 import { WatcherYamlDisclosure } from "@/components/watchers/watcher-yaml-disclosure";
@@ -26,6 +27,7 @@ import type { WatcherDetail } from "@/lib/api/watchers";
 import {
   changePickupTime,
   configNoticeKind,
+  runsRefusedSettings,
 } from "@/lib/watchers/config-notice";
 import { currentSettingsRows } from "@/lib/watchers/current-settings";
 
@@ -41,7 +43,14 @@ function noticeFor(state: WatcherConfigState) {
 }
 
 /** What Current settings says when there are no settings to show. */
-function noSettingsText(state: WatcherConfigState, configYaml: string | null) {
+function noSettingsText(
+  state: WatcherConfigState,
+  configYaml: string | null,
+  refused: boolean
+) {
+  if (refused) {
+    return "Data Hub can't show the settings this watcher runs, because it refused them.";
+  }
   if (state.settingsOnServer) {
     return "The watcher hasn't applied any settings yet.";
   }
@@ -57,8 +66,9 @@ function noSettingsText(state: WatcherConfigState, configYaml: string | null) {
  * watcher, gets no form and no Restore. Watcher 1.5.0 and later keep their
  * settings only in revisions and stop pushing `config.yaml`, so for them the
  * tab leaves out the raw YAML an older version pushed and the callout about
- * reading it. Until such a watcher applies a revision, Current settings still
- * shows the settings in that YAML.
+ * reading it. When such a watcher runs settings Data Hub refused, another
+ * callout says so. Until such a watcher applies a revision, Current settings
+ * still shows the settings in that YAML, if Data Hub can read them.
  */
 export function WatcherConfig({
   watcher,
@@ -82,6 +92,7 @@ export function WatcherConfig({
   // A past watcher will never pick a change up or restart, so a notice about
   // one would mislead. Its history still shows every revision's state.
   const notice = isPast ? null : noticeFor(state);
+  const refused = runsRefusedSettings(state);
   const pickupTime = changePickupTime(watcher.effectiveStatus);
 
   return (
@@ -92,6 +103,9 @@ export function WatcherConfig({
           problem={state.reportedProblem}
         />
       )}
+      {refused && !isPast ? (
+        <RefusedSettingsCallout problem={state.reportedProblem} />
+      ) : null}
       {notice ? (
         <ConfigStateNotice
           kind={notice.kind}
@@ -146,7 +160,7 @@ export function WatcherConfig({
             </dl>
           ) : (
             <EmptyState icon={FileText} size="compact">
-              {noSettingsText(state, watcher.configYaml)}
+              {noSettingsText(state, watcher.configYaml, refused)}
             </EmptyState>
           )}
         </CardContent>

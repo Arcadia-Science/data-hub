@@ -196,3 +196,28 @@ export function UnreadableConfigCallout({
     </Alert>
   );
 }
+
+/**
+ * Says that the watcher (1.5.0 and later) runs settings Data Hub refused, and
+ * why. Such a watcher no longer reads its settings from `config.yaml`, so the
+ * fix is `config edit`, not the file. See `runsRefusedSettings`.
+ */
+export function RefusedSettingsCallout({
+  problem,
+}: {
+  problem: string | null;
+}) {
+  return (
+    <Alert>
+      <CircleAlert />
+      <AlertTitle>Data Hub refused the settings this watcher runs</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        <span className="break-words font-mono text-xs">{problem}</span>
+        <span>
+          Run <code>data-hub-watcher config edit</code> on the instrument PC to
+          fix them.
+        </span>
+      </AlertDescription>
+    </Alert>
+  );
+}
