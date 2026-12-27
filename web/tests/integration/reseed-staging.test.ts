@@ -27,6 +27,7 @@ import {
   dumpEverything,
   dumpKeptRows,
   emptyLabTables,
+  SIGN_IN_TABLES,
   seedStagingLikeDatabase,
   UNKNOWN_INSTRUMENT,
 } from "@/tests/integration/staging-like-database";
@@ -173,7 +174,7 @@ describe("replacing the lab rows", () => {
     });
   });
 
-  it("gives the made-up teammates no way in, and nobody a new token", async () => {
+  it("gives nobody made up a way in, and nobody a new token", async () => {
     const db = getTestDb();
     const tokensBefore = await db.select().from(schema.personalAccessTokens);
 
@@ -183,21 +184,24 @@ describe("replacing the lab rows", () => {
       .select()
       .from(schema.users)
       .where(like(schema.users.email, "%@example.com"));
-    expect(madeUp).toHaveLength(25);
+    // The 25 teammates, and Alice from an earlier seed.
+    expect(madeUp).toHaveLength(26);
     expect(madeUp.filter(({ isAdmin }) => isAdmin)).toEqual([]);
     expect(madeUp.find(({ id }) => id === people.bob.userId)?.name).toBe(
       "Bob Young"
     );
-    const accounts = await db
-      .select()
-      .from(schema.accounts)
-      .where(
-        inArray(
-          schema.accounts.userId,
-          madeUp.map(({ id }) => id)
-        )
+    const ids = new Set(madeUp.map(({ id }) => id));
+    const everything = await dumpEverything(db);
+    for (const table of SIGN_IN_TABLES) {
+      const owners = everything[table]?.map(
+        (row) => (row as { userId: string }).userId
       );
-    expect(accounts).toEqual([]);
+      expect(owners, table).toContain(people.person.userId);
+      expect(
+        owners?.filter((id) => ids.has(id)),
+        table
+      ).toEqual([]);
+    }
     expect(await db.select().from(schema.personalAccessTokens)).toEqual(
       tokensBefore
     );
@@ -326,7 +330,7 @@ describe("the checks before a reseed", () => {
       );
     const before = await dumpEverything(db);
 
-    // Bob is still an admin, but he is made up.
+    // Bob and Alice are still admins, but they are made up.
     await expect(replaceLabRows(db, target())).rejects.toThrow("no admin");
     expect(await dumpEverything(db)).toEqual(before);
   });

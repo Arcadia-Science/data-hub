@@ -179,7 +179,7 @@ describe("uploadExamples", () => {
   });
 
   it.each([
-    ["another file", { file_id: 8 }, "doesn't use this database"],
+    ["another file", { file_id: 8 }, "Another reseed has replaced this one"],
     ["another bucket", { s3_bucket: "other" }, "in another bucket"],
   ])("refuses an answer about %s", async (_what, change, reason) => {
     const fetchMock = answerWith(() => Response.json({ ...ANSWER, ...change }));

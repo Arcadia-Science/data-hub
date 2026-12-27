@@ -35,7 +35,8 @@ export const TABLE_ROLES: Readonly<Record<string, "lab" | "kept">> = {
   watcher_heartbeats: "lab",
   watchers: "lab",
 
-  // Accounts and sign-in. The seed adds its made-up teammates to `user`.
+  // Accounts and sign-in. The seed adds its made-up teammates to `user`, and
+  // removes the sign-ins and assistant tokens of everyone made up.
   account: "kept",
   jwks: "kept",
   session: "kept",

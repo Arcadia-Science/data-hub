@@ -6,7 +6,13 @@ import { getTableName, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 // biome-ignore lint/performance/noNamespaceImport: tests need the full schema module for Db typing
 import * as schema from "@/lib/db/schema";
-import { clearAll, seedDevUser, seedMcpResource } from "@/lib/db/seed";
+import {
+  clearAll,
+  SEED_ADMIN_EMAIL,
+  SEED_ADMIN_NAME,
+  seedDevUser,
+  seedMcpResource,
+} from "@/lib/db/seed";
 import { schemaTables, TABLE_ROLES } from "@/scripts/reseed-staging/lab-rows";
 
 type Db = NodePgDatabase<typeof schema>;
@@ -42,6 +48,15 @@ export async function seedStagingLikeDatabase(db: Db, origin: string) {
     isAdmin: true,
     name: "Robert",
   });
+  // The local seed's admin. The staging seed doesn't add her.
+  const alice = await seedDevUser(db, {
+    email: SEED_ADMIN_EMAIL,
+    isAdmin: true,
+    name: SEED_ADMIN_NAME,
+  });
+  for (const { userId } of [person, bob, alice]) {
+    await connectAssistant(db, userId);
+  }
 
   await db.insert(schema.slackChannelConfig).values({
     updatedBy: admin.userId,
@@ -94,6 +109,33 @@ export async function seedStagingLikeDatabase(db: Db, origin: string) {
     await addLabRows(db, instrumentId, person.userId, admin.tokenId);
   }
   return { admin, bob, person, secondAdmin };
+}
+
+// A session, and the tokens of an AI assistant that was connected in it.
+async function connectAssistant(db: Db, userId: string): Promise<void> {
+  const createdAt = new Date();
+  const expiresAt = new Date(createdAt.getTime() + 24 * 60 * 60_000);
+  const id = crypto.randomUUID();
+  await db
+    .insert(schema.sessions)
+    .values({ expiresAt, id, token: `session-${id}`, userId });
+  await db
+    .insert(schema.oauthClients)
+    .values({ clientId: id, id, redirectUris: [] });
+  const grant = {
+    clientId: id,
+    createdAt,
+    expiresAt,
+    scopes: ["read", "offline_access"],
+    sessionId: id,
+    userId,
+  };
+  await db
+    .insert(schema.oauthRefreshTokens)
+    .values({ ...grant, id, token: `refresh-${id}` });
+  await db
+    .insert(schema.oauthAccessTokens)
+    .values({ ...grant, id, refreshId: id, token: `access-${id}` });
 }
 
 // At least one row in every lab table, pointing at each other, at a person and
@@ -203,6 +245,14 @@ async function addLabRows(
 
 type Rows = Record<string, unknown[]>;
 
+/** The kept tables whose rows let a person in. */
+export const SIGN_IN_TABLES = [
+  "account",
+  "oauth_access_token",
+  "oauth_refresh_token",
+  "session",
+];
+
 async function dump(db: Db, wanted: (table: string) => boolean): Promise<Rows> {
   const rows: Rows = {};
   for (const table of schemaTables()) {
@@ -224,8 +274,8 @@ export function dumpEverything(db: Db): Promise<Rows> {
 
 /**
  * The rows a reseed must not change: the kept tables, without the made-up
- * people, the sign-in rows that belong to them, and the choices for the
- * instrument that goes.
+ * people, the sign-ins and assistant tokens that belong to them, and the
+ * choices for the instrument that goes.
  */
 export async function dumpKeptRows(db: Db): Promise<Rows> {
   const kept = await dump(db, (table) => TABLE_ROLES[table] === "kept");
@@ -240,7 +290,9 @@ export async function dumpKeptRows(db: Db): Promise<Rows> {
     );
   };
   without("user", "id", madeUp);
-  without("account", "userId", madeUp);
+  for (const table of SIGN_IN_TABLES) {
+    without(table, "userId", madeUp);
+  }
   without(
     "instrument_notification_subscriptions",
     "instrument_id",

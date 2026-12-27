@@ -174,7 +174,7 @@ async function uploadExample(
   };
   if (answer.file_id !== file.id) {
     throw new ReseedError(
-      "The app answered for another file, so it doesn't use this database."
+      "The app answered for another file. Another reseed has replaced this one, or the app uses another database."
     );
   }
   // A processing run left over from an earlier reseed got to this file first.

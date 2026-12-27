@@ -20,6 +20,7 @@ import {
   getTableName,
   inArray,
   isTable,
+  like,
   sql,
 } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -3331,9 +3332,29 @@ export async function seedTeammates(
 // because nobody can own an `example.com` address.
 export const MADE_UP_EMAIL_DOMAIN = "@example.com";
 
+// Takes every way in from everyone made up, Alice and anyone else an earlier
+// seed left included: admin rights, sessions, sign-ins, and the tokens of the AI
+// assistants they connected. Those tokens can outlive the session they came from.
+async function removeMadeUpAccess(db: Db): Promise<void> {
+  const isMadeUp = like(schema.users.email, `%${MADE_UP_EMAIL_DOMAIN}`);
+  const ids = db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(isMadeUp);
+  await db.update(schema.users).set({ isAdmin: false }).where(isMadeUp);
+  await db.delete(schema.sessions).where(inArray(schema.sessions.userId, ids));
+  await db.delete(schema.accounts).where(inArray(schema.accounts.userId, ids));
+  await db
+    .delete(schema.oauthAccessTokens)
+    .where(inArray(schema.oauthAccessTokens.userId, ids));
+  await db
+    .delete(schema.oauthRefreshTokens)
+    .where(inArray(schema.oauthRefreshTokens.userId, ids));
+}
+
 // The teammates on staging. They have comments and runs there, but nobody can
 // sign in as one, and none is an admin. Their rows stay between seeds, so they
-// are found by email. If one has an account or a session, it is removed.
+// are found by email.
 export async function seedTeammatesWithoutAccess(
   db: Db
 ): Promise<SeededTeammate[]> {
@@ -3350,16 +3371,14 @@ export async function seedTeammatesWithoutAccess(
     )
     .onConflictDoUpdate({
       target: schema.users.email,
-      set: { name: sql`excluded.name`, isAdmin: false },
+      set: { name: sql`excluded.name` },
     })
     .returning({
       id: schema.users.id,
       name: schema.users.name,
       email: schema.users.email,
     });
-  const ids = rows.map((row) => row.id);
-  await db.delete(schema.sessions).where(inArray(schema.sessions.userId, ids));
-  await db.delete(schema.accounts).where(inArray(schema.accounts.userId, ids));
+  await removeMadeUpAccess(db);
 
   // Comments name people by their place in the presets.
   const byEmail = new Map(rows.map((row) => [row.email, row] as const));

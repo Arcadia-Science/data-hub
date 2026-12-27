@@ -69,12 +69,17 @@ What stays and what goes:
 - **Stays:** accounts, sessions, connected AI assistants, access tokens, Slack and Linear settings, notification preferences, and the watcher version setting. People also keep their alert choices for instruments that the seed has.
 - **Goes:** every run, file, comment, watcher and lab notebook, everyone's in-app notifications, and any instrument that the seed doesn't have. The seed's own instruments go back to how a new one starts, so a retirement or a setting for deleting uploaded files is undone.
 
+A real watcher that reports to staging has to be registered again afterwards. Its access token stays, but until then the token isn't limited to its own instrument, because that limit comes from the deleted registration.
+
+Nothing runs the seeded watchers, so within minutes their instruments read as offline. Where staging's `instrument-offline-alerts` schedule is on, people who kept their alerts for those instruments are told so about half an hour after each reseed, in the bell and on Slack if they turned that on. Which deployments run it is under [Web application](#web-application-vercel).
+
 `TABLE_ROLES` in [web/scripts/reseed-staging/lab-rows.ts](../../web/scripts/reseed-staging/lab-rows.ts) lists every table as one or the other. A unit test fails when a new table isn't in it.
 
 How the data differs from local:
 
 - The real admins on staging share what belongs to Alice locally: some runs, comments and lab notebooks, and a set of notifications each. With no real admin the reseed refuses to run, so sign in as one first.
-- The made-up teammates (`@example.com`) are there, but nobody can sign in as one. They have no password and no token, and none is an admin. If one of them has a sign-in from an earlier seed, it is removed.
+- The made-up teammates (`@example.com`) are there, but nobody can sign in as one. They have no password and no token, and none is an admin. If an earlier seed left anyone made up with admin rights, a sign-in or a connected AI assistant, Alice included, the reseed takes those away. An access token that an earlier seed made stays, like every other access token, and works until an admin revokes it under **Settings → Access tokens**.
+- Each instrument with example files keeps one failed run and one unprocessed run, as it does locally. The files that make them so are never uploaded to staging, so previewing, downloading or reprocessing one of those files fails.
 - Nobody gets a new alert subscription. The pending instrument's watcher has no token.
 - There is one more instrument, Windows Test PC, with no watcher and no runs.
 
