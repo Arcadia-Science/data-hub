@@ -96,6 +96,8 @@ Open the [watcher’s page](/docs/manage-watchers#the-watcher-page) and choose t
 
 <Step>
 Choose **Edit** on that card. The first time, the dialog opens with **Dry run** and 30 days already filled in.
+
+![The Delete from the instrument PC dialog as it first opens, with Dry run chosen, 30 days filled in, and the preview of what is due right away](/images/delete-from-pc-dialog.webp)
 </Step>
 
 <Step>
@@ -135,12 +137,12 @@ Every change that leaves the setting on **Delete** asks this question, even if y
 
 While **Dry run** or **Delete** is chosen, the dialog counts what **Delete** would do right away with the number of days you entered:
 
-- What is due, such as “12 runs are due right away: 340 files, 51.90 GB.”, or “Nothing is due right away.”
+- What is due, such as “12 runs are due right away: 340 files, 10.19 GB.”, or “Nothing is due right away.”
 - Files that “would stay because they aren’t uploaded”
 - Files that “would be skipped because Data Hub doesn’t know which folder they came from”
 - Files that “would be skipped because the watch folder has changed since the upload”
 
-The last three count only files in runs that are due, and each appears only when there are such files. If the watcher hasn’t reported its watch folder yet, the preview says so and counts nothing as due.
+The last three count only files in runs that are due, and each appears only when there are such files. Files whose upload failed because they weren’t on the PC aren’t counted. If the watcher hasn’t reported its watch folder yet, the preview says so and counts nothing as due.
 
 The preview doesn’t check the files themselves, so the watcher may keep some that the preview counts as due.
 
@@ -159,6 +161,8 @@ In **Delete** mode, it shows:
 - **Deleted**: files the watcher deleted, and the space that freed
 - **Kept on the PC now**: files that are on the PC because the watcher kept them, counted by reason
 - **Not found**: files that were already gone when the watcher looked for them
+
+![The Delete from the instrument PC card in Delete mode, with who last changed the setting and how many files were deleted, kept on the PC, and not found](/images/delete-from-pc-card.webp)
 
 The totals count from the last time the setting changed, which **Last changed** shows. Changing the mode or the number of days starts them again from zero, and saving the same setting again changes nothing. **Kept on the PC now** is different: it counts every kept file that is still there, whatever the setting was when the watcher kept it. A dry run shows it too when files were kept earlier, and checks those files again like any other.
 

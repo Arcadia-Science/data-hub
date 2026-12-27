@@ -168,7 +168,7 @@ export const localRetentionPreview = z
     bytes_due: z.number().int(),
     files_not_uploaded: z.number().int().openapi({
       description:
-        "Files of quiet runs that would stay because they aren't uploaded.",
+        "Files of quiet runs that would stay because they aren't uploaded. Files whose upload failed because they weren't on the PC don't count.",
     }),
     files_folder_unknown: z.number().int().openapi({
       description:

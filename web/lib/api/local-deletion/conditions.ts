@@ -28,6 +28,7 @@ import {
   IN_S3_FILE_STATUSES,
   PRE_UPLOAD_FILE_STATUSES,
 } from "@/lib/runs/file-buckets";
+import type { UploadFailureReason } from "@/lib/runs/upload-failure";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -58,6 +59,27 @@ export const uploadedByWatcherSql = and(
   foundByWatcherSql,
   isNotNull(files.relativePath),
   inArray(files.status, [...IN_S3_FILE_STATUSES])
+);
+
+// An upload fails for one of these reasons when the watcher finds nothing at the
+// file's path.
+const MISSING_ON_PC_REASONS = [
+  "folder_missing",
+  "file_missing",
+] as const satisfies readonly UploadFailureReason[];
+
+/**
+ * A file that stays on the PC because it isn't uploaded, for a query over
+ * `foundByWatcherSql` files. Leaves out a file whose upload failed because it
+ * wasn't on the PC.
+ */
+export const staysNotUploadedSql = and(
+  inArray(files.status, [...PRE_UPLOAD_FILE_STATUSES]),
+  isNull(files.localState),
+  or(
+    isNull(files.uploadFailureReason),
+    notInArray(files.uploadFailureReason, [...MISSING_ON_PC_REASONS])
+  )
 );
 
 /**

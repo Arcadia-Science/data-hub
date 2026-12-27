@@ -181,7 +181,7 @@ export const setLocalRetentionOutputSchema = z.object({
         .number()
         .int()
         .describe(
-          "Files of quiet runs that would stay because they aren't uploaded."
+          "Files of quiet runs that would stay because they aren't uploaded. Files whose upload failed because they weren't on the PC don't count."
         ),
       filesFolderUnknown: z
         .number()

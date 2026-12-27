@@ -2,21 +2,12 @@
 // instrument PC. The due date and the folder come from the same code the
 // watcher's list uses, so a page can't promise a date the list doesn't keep.
 
-import {
-  and,
-  eq,
-  inArray,
-  isNull,
-  ne,
-  notInArray,
-  or,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, type SQL, sql } from "drizzle-orm";
 import {
   dueDate,
   foundByWatcherSql,
   runLastActivitySql,
+  staysNotUploadedSql,
   uploadedByWatcherSql,
 } from "@/lib/api/local-deletion/conditions";
 import { localFolderFrom } from "@/lib/api/local-deletion/local-folder";
@@ -25,19 +16,8 @@ import { WATCHER_FEATURES } from "@/lib/api/watcher-compat";
 import { isAtLeast } from "@/lib/api/watcher-versions";
 import { db } from "@/lib/db";
 import { files, instruments, watchers } from "@/lib/db/schema";
-import {
-  IN_S3_FILE_STATUSES,
-  PRE_UPLOAD_FILE_STATUSES,
-} from "@/lib/runs/file-buckets";
+import { IN_S3_FILE_STATUSES } from "@/lib/runs/file-buckets";
 import { deriveLocalCopy, type LocalCopy } from "@/lib/runs/local-copy";
-import type { UploadFailureReason } from "@/lib/runs/upload-failure";
-
-// An upload fails for one of these reasons when the watcher finds nothing at the
-// file's path, so the file isn't one that stays on the PC.
-const MISSING_ON_PC_REASONS = [
-  "folder_missing",
-  "file_missing",
-] as const satisfies readonly UploadFailureReason[];
 
 // Counts files that aren't deleted in Data Hub, the ones the run page shows.
 function countWhere(condition: SQL | undefined): SQL<number> {
@@ -80,16 +60,7 @@ export async function getRunLocalCopy(
       filesDeleted: countWhere(eq(files.localState, "deleted")),
       filesKept: countWhere(eq(files.localState, "kept")),
       filesNotFound: countWhere(eq(files.localState, "not_found")),
-      filesNotUploaded: countWhere(
-        and(
-          inArray(files.status, [...PRE_UPLOAD_FILE_STATUSES]),
-          isNull(files.localState),
-          or(
-            isNull(files.uploadFailureReason),
-            notInArray(files.uploadFailureReason, [...MISSING_ON_PC_REASONS])
-          )
-        )
-      ),
+      filesNotUploaded: countWhere(staysNotUploadedSql),
       lastActivityAt: runLastActivitySql,
       leftAt:
         sql<Date | null>`max(${files.localStateAt}) filter (where ${files.deletedAt} is null and not ${onPcSql})`.mapWith(

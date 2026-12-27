@@ -11,9 +11,13 @@ import type { Page } from "playwright";
 import { personalAccessTokens } from "@/lib/db/schema";
 import {
   addPendingUploadRun,
+  addQuietRuns,
   insertConsentClient,
   pendingUploadRunPath,
+  RETENTION_PATH,
   removePendingUploadRun,
+  removeQuietRuns,
+  setCanDeleteFromPc,
   setRunDeleted,
   setWaitingRunFiles,
   WAITING_RUN,
@@ -87,6 +91,15 @@ const PLACEHOLDER_TOKEN = `dhub_${"0123456789abcdef".repeat(4)}`;
 
 const waitFor = (page: Page, text: string | RegExp) =>
   page.getByText(text).first().waitFor();
+
+// The "Delete from the instrument PC" card on a watcher's Settings tab. It is
+// below the current settings, so its shots need a taller window.
+const RETENTION_PAGE = { height: 1500 } as const;
+
+const retentionCard = (page: Page) =>
+  page
+    .locator('[data-slot="card"]')
+    .filter({ hasText: "Delete from the instrument PC" });
 
 const connectLinear = (world: World) => world.ensureLinearConnected();
 
@@ -352,6 +365,8 @@ export const SHOTS: Shot[] = [
     pages: ["manage-watchers"],
     path: "/instruments/instantraman/watcher/settings",
     viewport: { height: 2000 },
+    prepare: (world) => setCanDeleteFromPc(world, "instantraman", true),
+    cleanup: (world) => setCanDeleteFromPc(world, "instantraman", false),
     ready: (page) => waitFor(page, "Current settings"),
   },
   {
@@ -521,6 +536,31 @@ export const SHOTS: Shot[] = [
   },
 
   // These change data, so they run last and undo it.
+  {
+    name: "delete-from-pc-dialog",
+    pages: ["delete-files-from-instrument-pcs"],
+    path: RETENTION_PATH,
+    viewport: RETENTION_PAGE,
+    closeup: (page) => page.getByRole("dialog"),
+    prepare: (world) => addQuietRuns(world, { deleted: false }),
+    cleanup: removeQuietRuns,
+    ready: (page) => retentionCard(page).waitFor(),
+    steps: async ({ page }) => {
+      await retentionCard(page).getByRole("button", { name: "Edit" }).click();
+      // The preview is counted after the dialog opens.
+      await waitFor(page, /due right away: /);
+    },
+  },
+  {
+    name: "delete-from-pc-card",
+    pages: ["delete-files-from-instrument-pcs"],
+    path: RETENTION_PATH,
+    viewport: RETENTION_PAGE,
+    closeup: retentionCard,
+    prepare: (world) => addQuietRuns(world, { deleted: true }),
+    cleanup: removeQuietRuns,
+    ready: (page) => waitFor(page, "Kept on the PC now"),
+  },
   {
     name: "manual-upload",
     pages: ["manage-watchers", "browse-runs"],

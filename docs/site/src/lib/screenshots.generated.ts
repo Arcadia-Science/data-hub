@@ -74,6 +74,10 @@ import changelogDialogLight from "../../public/images/changelog-dialog.webp";
 import changelogDialogDark from "../../public/images/changelog-dialog.dark.webp";
 import mcpConsentLight from "../../public/images/mcp-consent.webp";
 import mcpConsentDark from "../../public/images/mcp-consent.dark.webp";
+import deleteFromPcDialogLight from "../../public/images/delete-from-pc-dialog.webp";
+import deleteFromPcDialogDark from "../../public/images/delete-from-pc-dialog.dark.webp";
+import deleteFromPcCardLight from "../../public/images/delete-from-pc-card.webp";
+import deleteFromPcCardDark from "../../public/images/delete-from-pc-card.dark.webp";
 import manualUploadLight from "../../public/images/manual-upload.webp";
 import manualUploadDark from "../../public/images/manual-upload.dark.webp";
 import runOfflineNoticeLight from "../../public/images/run-offline-notice.webp";
@@ -315,6 +319,18 @@ export const screenshots: Record<string, Screenshot> = {
     dark: mcpConsentDark,
     kind: "window",
     light: mcpConsentLight,
+  },
+  "delete-from-pc-dialog": {
+    address: "datahub.example.com/instruments/hina-microscope/watcher/settings",
+    dark: deleteFromPcDialogDark,
+    kind: "closeup",
+    light: deleteFromPcDialogLight,
+  },
+  "delete-from-pc-card": {
+    address: "datahub.example.com/instruments/hina-microscope/watcher/settings",
+    dark: deleteFromPcCardDark,
+    kind: "closeup",
+    light: deleteFromPcCardLight,
   },
   "manual-upload": {
     address: "datahub.example.com/instruments/hina-microscope/runs/20260316_101845_330",

@@ -989,7 +989,7 @@
                     "type": "integer",
                     "minimum": -9007199254740991,
                     "maximum": 9007199254740991,
-                    "description": "Files of quiet runs that would stay because they aren't uploaded."
+                    "description": "Files of quiet runs that would stay because they aren't uploaded. Files whose upload failed because they weren't on the PC don't count."
                   },
                   "filesFolderUnknown": {
                     "type": "integer",

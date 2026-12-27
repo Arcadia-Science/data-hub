@@ -2,29 +2,19 @@
 // that changes the setting. It counts with the conditions the list uses, without
 // asking S3 about any file, so a few of the files it calls due can still be kept.
 
-import {
-  and,
-  count,
-  countDistinct,
-  eq,
-  inArray,
-  isNull,
-  not,
-  sql,
-} from "drizzle-orm";
+import { and, count, countDistinct, eq, isNull, not, sql } from "drizzle-orm";
 import {
   dueCutoff,
   foundByWatcherSql,
   mayBeTriedSql,
   runActiveSinceSql,
+  staysNotUploadedSql,
   uploadedByWatcherSql,
   waitingUploadAtPathSql,
 } from "@/lib/api/local-deletion/conditions";
 import { localFolderFrom } from "@/lib/api/local-deletion/local-folder";
-import { onPcSql } from "@/lib/api/local-deletion/local-state";
 import { db } from "@/lib/db";
 import { files, instrumentRuns, instruments, watchers } from "@/lib/db/schema";
-import { PRE_UPLOAD_FILE_STATUSES } from "@/lib/runs/file-buckets";
 
 export interface RetentionPreview {
   bytesDue: number;
@@ -66,13 +56,13 @@ export async function previewRetention(
   const folder = localFolderFrom(instrument.watchDirectory);
 
   // Each file counts once, so the conditions are the branches of one `case`.
-  // Files that match none are left alone for another reason: gone from the PC,
+  // Files that match none are left alone for another reason: not on the PC,
   // or at the path of a file that is waiting to upload. Kept files are due,
   // because saving the setting starts a new version, and each gets another try.
   const saved = { updatedAt: now, version: instrument.version + 1 };
   const mayBeTried = and(uploadedByWatcherSql, mayBeTriedSql(saved, now));
   const group = sql<PreviewGroup | null>`case
-    when ${and(inArray(files.status, [...PRE_UPLOAD_FILE_STATUSES]), onPcSql)} then 'not_uploaded'
+    when ${staysNotUploadedSql} then 'not_uploaded'
     when not coalesce(${mayBeTried}, false) then null
     when ${files.localFolder} is null then 'folder_unknown'
     when ${files.localFolder} is distinct from ${folder}::text then 'folder_changed'

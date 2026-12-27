@@ -475,10 +475,28 @@ describe("the preview", () => {
       sizeBytes: 50_000,
     });
     await seedWaitingFile(run, "waiting.nd2");
+    // The watcher found this one, and couldn't send it.
+    const failed = {
+      status: "upload_failed" as const,
+      uploadFailedAt: daysAgo(39),
+    };
+    await seedWaitingFile(run, "failed.nd2", {
+      ...failed,
+      uploadFailureReason: "upload_error",
+    });
     await seedFile(run, "unknown.nd2", { localFolder: null });
     await seedFile(run, "moved.nd2", { localFolder: "e:\\earlier" });
     await seedFile(run, "moved-too.nd2", { localFolder: "e:\\earlier" });
-    // Nothing would happen to these.
+    // Nothing would happen to these. The first two weren't on the PC when the
+    // watcher went to upload them.
+    await seedWaitingFile(run, "missing.nd2", {
+      ...failed,
+      uploadFailureReason: "file_missing",
+    });
+    await seedWaitingFile(run, "renamed/missing.nd2", {
+      ...failed,
+      uploadFailureReason: "folder_missing",
+    });
     await seedFile(run, "plot.png", { category: "processed" });
     await seedFile(run, "gone.nd2", {
       localState: "deleted",
@@ -497,7 +515,7 @@ describe("the preview", () => {
       runs_due: 1,
       files_due: 5,
       bytes_due: 55_230,
-      files_not_uploaded: 1,
+      files_not_uploaded: 2,
       files_folder_unknown: 1,
       files_folder_changed: 2,
     });
