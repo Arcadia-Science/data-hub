@@ -1,9 +1,9 @@
-// Shared seed builders used by both the local dev seed script
-// (`scripts/seed-database.ts` → `npm run db:seed`) and the integration test
-// helpers (`tests/integration/helpers.ts`). Centralizing them in `lib/`
-// keeps the token-generation logic, instrument catalog, and TRUNCATE list
-// in sync between the two consumers — adding a new table to the schema
-// only requires updating this file.
+// Shared seed builders used by the local dev seed script
+// (`scripts/seed-database.ts` → `npm run db:seed`), the staging reseed
+// (`scripts/reseed-staging/`), and the integration test helpers
+// (`tests/integration/helpers.ts`). Centralizing them in `lib/` keeps the
+// token-generation logic, instrument catalog, and TRUNCATE list in sync
+// between them.
 //
 // The functions are intentionally minimal and deterministic: no Faker, no
 // randomness beyond UUIDs / token bytes. Bug reports against a seeded
@@ -14,7 +14,14 @@ import { copyFile, mkdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { hashPassword } from "better-auth/crypto";
-import { eq, getTableName, isTable, sql } from "drizzle-orm";
+import {
+  eq,
+  getTableColumns,
+  getTableName,
+  inArray,
+  isTable,
+  sql,
+} from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { SCOPE_PRESETS } from "@/lib/api/scope-catalog";
 import { readSettingsFromYaml } from "@/lib/api/watcher-config/from-yaml";
@@ -287,7 +294,12 @@ export interface SeededRunPlan {
   lambdaOnly?: boolean;
   // Moves every run's acquisition time back by this many days.
   olderByDays?: number;
+  // How many runs to seed. Defaults to `RUNS_PER_INSTRUMENT`.
+  runs?: number;
 }
+
+// The runs each active instrument gets, unless its `runPlan` says otherwise.
+export const RUNS_PER_INSTRUMENT = 8;
 
 export interface SeededInstrument {
   // Watcher config YAML snapped from production, with `{{WATCHER_ID}}`
@@ -764,17 +776,54 @@ export const SEED_INSTRUMENTS: readonly SeededInstrument[] = [
   },
 ];
 
+// The instruments on staging: the ones above, and one for a Windows test
+// machine to register a watcher against. It starts with no watcher and no runs.
+export const STAGING_INSTRUMENTS: readonly SeededInstrument[] = [
+  ...SEED_INSTRUMENTS,
+  {
+    id: "windows-test-pc",
+    displayName: "Windows Test PC",
+    instrumentType: "generic",
+    status: "active",
+    runPlan: { runs: 0 },
+    watcherStatus: "none",
+  },
+];
+
+function instrumentRows(instruments: readonly SeededInstrument[]) {
+  return instruments.map(({ id, displayName, instrumentType, status }) => ({
+    id,
+    displayName,
+    instrumentType,
+    status,
+  }));
+}
+
 export async function seedInstruments(db: Db): Promise<SeededInstrument[]> {
-  const rows = SEED_INSTRUMENTS.map(
-    ({ id, displayName, instrumentType, status }) => ({
-      id,
-      displayName,
-      instrumentType,
-      status,
-    })
-  );
-  await db.insert(schema.instruments).values(rows);
+  await db.insert(schema.instruments).values(instrumentRows(SEED_INSTRUMENTS));
   return [...SEED_INSTRUMENTS];
+}
+
+// Gives each instrument the row a new insert would make, without deleting the
+// row that is there, so the alert choices that point at it stay. Every column
+// except the ID is written, so nothing set since the last seed is left over.
+export async function resetInstruments(
+  db: Db,
+  instruments: readonly SeededInstrument[]
+): Promise<void> {
+  const { id: _id, ...columns } = getTableColumns(schema.instruments);
+  await db
+    .insert(schema.instruments)
+    .values(instrumentRows(instruments))
+    .onConflictDoUpdate({
+      target: schema.instruments.id,
+      set: Object.fromEntries(
+        Object.entries(columns).map(([key, column]) => [
+          key,
+          sql`excluded.${sql.identifier(column.name)}`,
+        ])
+      ),
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -1921,11 +1970,27 @@ function seedAcquiredAtSchedule(now: Date = new Date()): Date[] {
   ];
 }
 
+export interface SeedFileStorage {
+  // `stored`: the example files are finished, and their bytes are copied into
+  // `LOCAL_S3_MIRROR` when it is set. `awaiting_upload`: they are `detected`,
+  // for the caller to upload once the rows are committed. Either way, each
+  // instrument's failed run and unprocessed run keep their statuses.
+  exampleFiles: "stored" | "awaiting_upload";
+  // The bucket that the rows of stored files name.
+  rawBucket: string;
+}
+
+const LOCAL_FILE_STORAGE: SeedFileStorage = {
+  exampleFiles: "stored",
+  rawBucket: RAW_BUCKET,
+};
+
 export async function seedRuns(
   db: Db,
   instrumentId: string,
-  count = 8,
-  plan: SeededRunPlan = {}
+  count = RUNS_PER_INSTRUMENT,
+  plan: SeededRunPlan = {},
+  storage: SeedFileStorage = LOCAL_FILE_STORAGE
 ): Promise<SeededRun[]> {
   if (count <= 0) {
     return [];
@@ -1997,17 +2062,30 @@ export async function seedRuns(
         }
         return files.map((file, fileIdx) => {
           const status = seedFileStatus(runIdx, fileIdx);
-          return {
+          const common = {
             instrumentRunId: run.id,
             relativePath: file.filename,
-            s3Bucket: RAW_BUCKET,
-            s3Key: `${run.instrumentId}/${run.runId}/${file.filename}`,
             filename: file.filename,
             contentType: file.contentType,
             sizeBytes: fixtureSizeByName.get(file.filename) ?? 1024,
             category: "raw" as const,
-            status,
             metadata: { seeded: true },
+          };
+          if (
+            storage.exampleFiles === "awaiting_upload" &&
+            status === "completed"
+          ) {
+            return {
+              ...common,
+              status: "detected" as const,
+              detectedAt: new Date(),
+            };
+          }
+          return {
+            ...common,
+            s3Bucket: storage.rawBucket,
+            s3Key: `${run.instrumentId}/${run.runId}/${file.filename}`,
+            status,
             errorMessage:
               status === "failed" ? "Seeded failure for UI exercise" : null,
             uploadedAt: status === "failed" ? null : new Date(),
@@ -2030,7 +2108,7 @@ export async function seedRuns(
           return {
             instrumentRunId: run.id,
             relativePath: spec.filename,
-            s3Bucket: RAW_BUCKET,
+            s3Bucket: storage.rawBucket,
             s3Key: `${run.instrumentId}/${run.runId}/${spec.filename}`,
             filename: spec.filename,
             contentType: spec.contentType,
@@ -2059,7 +2137,7 @@ export async function seedRuns(
   // The web app's local-mirror route then serves them when the dashboard
   // requests `/api/v1/files/<id>/download`.
   const mirrorRoot = process.env.LOCAL_S3_MIRROR;
-  if (mirrorRoot && fixture) {
+  if (mirrorRoot && fixture && storage.exampleFiles === "stored") {
     await Promise.all(
       runs.flatMap((run, runIdx) =>
         fixtureForRun(runIdx).map(async (file) => {
@@ -2091,6 +2169,9 @@ export async function seedRuns(
 export interface WatcherScenarioOptions {
   adminId: string;
   instruments: SeededInstrument[];
+  // Whether to add the token that the pending instrument's watcher registered
+  // with. Without it the watcher names no token.
+  pendingWatcherToken: boolean;
   runs: SeededRun[];
   teammates: SeededTeammate[];
   watchers: SeededWatcher[];
@@ -2719,21 +2800,37 @@ export async function seedWatcherScenarios(
     ],
   });
 
-  await seedPendingWatcherToken(
-    db,
-    options.adminId,
-    watcherOf("seed-pending-instrument"),
-    now
-  );
+  if (options.pendingWatcherToken) {
+    await seedPendingWatcherToken(
+      db,
+      options.adminId,
+      watcherOf("seed-pending-instrument"),
+      now
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
 // Run comments + attributions
 // ---------------------------------------------------------------------------
 
-export interface SeedCommentAuthor {
+export interface SeedPerson {
   id: string;
   name: string;
+}
+
+// Some seeded comments open by asking Alice something. Where she isn't one of
+// the people the seed writes for, they ask nobody by name.
+export function addressComment(
+  body: string,
+  owners: readonly SeedPerson[]
+): string {
+  if (owners.some((owner) => owner.name === SEED_ADMIN_NAME)) {
+    return body;
+  }
+  return body.replace(/^@Alice (?:— )?(\S)/, (_match, first: string) =>
+    first.toUpperCase()
+  );
 }
 
 interface CommentThreadBeat {
@@ -2744,8 +2841,8 @@ interface CommentThreadBeat {
 }
 
 // Curated multi-turn threads so run pages look like a real lab workspace
-// rather than "Seeded comment N". Indices into the authors array passed to
-// `seedRunComments` (0 = Alice / admin). Threads are keyed by instrument so
+// rather than "Seeded comment N". Author 0 is the run's owner (Alice locally),
+// and author N is teammate N, counted from 1. Threads are keyed by instrument so
 // docs screenshots don't show gel talk on a TapeStation run.
 const COMMENT_THREADS_BY_INSTRUMENT: Record<string, CommentThreadBeat[][]> = {
   "azure-600-gel-doc": [
@@ -2962,12 +3059,14 @@ const GENERIC_COMMENT_THREADS: CommentThreadBeat[][] = [
   ],
 ];
 
+// The owners take turns, one run each. Locally Alice owns every run.
 export async function seedRunComments(
   db: Db,
   runs: SeededRun[],
-  authors: SeedCommentAuthor[]
+  people: { owners: SeedPerson[]; teammates: SeedPerson[] }
 ): Promise<void> {
-  if (runs.length === 0 || authors.length === 0) {
+  const { owners, teammates } = people;
+  if (runs.length === 0 || owners.length === 0) {
     return;
   }
 
@@ -2985,6 +3084,7 @@ export async function seedRunComments(
   for (const [runIndex, run] of runs.entries()) {
     const idxOnInstrument = instrumentRunIdx.get(run.instrumentId) ?? 0;
     instrumentRunIdx.set(run.instrumentId, idxOnInstrument + 1);
+    const authors = [pick(owners, runIndex), ...teammates];
 
     // Rich threads on every third run; everyone else gets a short note so
     // the comments column isn't empty in list views.
@@ -2998,7 +3098,7 @@ export async function seedRunComments(
         rows.push({
           runId: run.id,
           userId: author.id,
-          body: beat.body,
+          body: addressComment(beat.body, owners),
           createdAt: new Date(now - beat.hoursAgo * HOUR_MS),
         });
       }
@@ -3026,7 +3126,8 @@ export async function seedRunComments(
   const lastYearNoon = new Date(yesterdayNoon);
   lastYearNoon.setUTCFullYear(lastYearNoon.getUTCFullYear() - 1);
   const [anchorRun] = runs;
-  const anchorAuthor = authors[1 % authors.length];
+  const [firstOwner] = owners;
+  const anchorAuthor = teammates[0] ?? firstOwner;
   rows.push(
     {
       runId: anchorRun.id,
@@ -3036,7 +3137,7 @@ export async function seedRunComments(
     },
     {
       runId: anchorRun.id,
-      userId: authors[0].id,
+      userId: firstOwner.id,
       body: "Archived note from last year's calibration. Kept for the QC binder.",
       createdAt: lastYearNoon,
     }
@@ -3226,6 +3327,51 @@ export async function seedTeammates(
   return rows.map((r) => ({ id: r.id, name: r.name, email: r.email }));
 }
 
+// Every made-up person's email ends with this, and no real account's does,
+// because nobody can own an `example.com` address.
+export const MADE_UP_EMAIL_DOMAIN = "@example.com";
+
+// The teammates on staging. They have comments and runs there, but nobody can
+// sign in as one, and none is an admin. Their rows stay between seeds, so they
+// are found by email. If one has an account or a session, it is removed.
+export async function seedTeammatesWithoutAccess(
+  db: Db
+): Promise<SeededTeammate[]> {
+  const rows = await db
+    .insert(schema.users)
+    .values(
+      TEAMMATE_PRESETS.map((preset) => ({
+        id: crypto.randomUUID(),
+        name: preset.name,
+        email: preset.email,
+        emailVerified: true,
+        isAdmin: false,
+      }))
+    )
+    .onConflictDoUpdate({
+      target: schema.users.email,
+      set: { name: sql`excluded.name`, isAdmin: false },
+    })
+    .returning({
+      id: schema.users.id,
+      name: schema.users.name,
+      email: schema.users.email,
+    });
+  const ids = rows.map((row) => row.id);
+  await db.delete(schema.sessions).where(inArray(schema.sessions.userId, ids));
+  await db.delete(schema.accounts).where(inArray(schema.accounts.userId, ids));
+
+  // Comments name people by their place in the presets.
+  const byEmail = new Map(rows.map((row) => [row.email, row] as const));
+  return TEAMMATE_PRESETS.map((preset) => {
+    const row = byEmail.get(preset.email);
+    if (!row) {
+      throw new Error("A seeded teammate has no user row");
+    }
+    return row;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Per-(user, instrument) `run_created` subscriptions. Seeded so the
 // /settings/notifications form renders with a believable mix of enabled +
@@ -3264,9 +3410,9 @@ export async function seedInstrumentSubscriptions(
 //   - Older: one already-read `comment_participated` row so a weekday
 //     heading (not Today/Yesterday) appears below.
 //
-// All notifications target a single recipient (the admin user). Comments
-// authored by the teammates are inserted here as well so the popover can
-// surface their body preview without depending on `seedRunComments`
+// Each recipient gets the same notifications. Locally Alice is the only one.
+// Comments authored by the teammates are inserted here as well so the popover
+// can surface their body preview without depending on `seedRunComments`
 // having already inserted teammate comments.
 // ---------------------------------------------------------------------------
 
@@ -3278,13 +3424,13 @@ export interface SeededNotifications {
 export async function seedNotifications(
   db: Db,
   input: {
-    recipientUserId: string;
+    recipients: SeedPerson[];
     runs: SeededRun[];
     teammates: SeededTeammate[];
   }
 ): Promise<SeededNotifications> {
-  const { recipientUserId, runs, teammates } = input;
-  if (runs.length === 0 || teammates.length === 0) {
+  const { recipients, runs, teammates } = input;
+  if (recipients.length === 0 || runs.length === 0 || teammates.length === 0) {
     return { total: 0, unread: 0 };
   }
 
@@ -3311,7 +3457,7 @@ export async function seedNotifications(
   const instrumentIds = [...runsByInstrument.keys()];
 
   type NotifInsert = typeof schema.notifications.$inferInsert;
-  const notifRows: NotifInsert[] = [];
+  const perRecipient: Omit<NotifInsert, "userId">[] = [];
 
   // -------------------------------------------------------------------------
   // Teammate-authored comments + matching `comment_attributed` rows.
@@ -3340,15 +3486,14 @@ export async function seedNotifications(
     id: crypto.randomUUID(),
     runId: run.id,
     userId: primaryTeammate.id,
-    body: todayCommentBodies[i],
+    body: addressComment(todayCommentBodies[i], recipients),
     // Both ~20h ago — same actor + same day mirrors the design mock.
     createdAt: new Date(now.getTime() - (20 - i * 0.25) * HOUR),
   }));
   await db.insert(schema.runComments).values(todayComments);
 
   for (const comment of todayComments) {
-    notifRows.push({
-      userId: recipientUserId,
+    perRecipient.push({
       type: "comment_attributed",
       runId: comment.runId,
       commentId: comment.id ?? null,
@@ -3387,8 +3532,7 @@ export async function seedNotifications(
       // and undotted run rows; the rest are already read.
       const markRead =
         batch.instrumentId === "spectramax-id5-plate-reader" && i >= 2;
-      notifRows.push({
-        userId: recipientUserId,
+      perRecipient.push({
         type: "run_created",
         runId: run.id,
         createdAt: new Date(
@@ -3418,8 +3562,7 @@ export async function seedNotifications(
   };
   await db.insert(schema.runComments).values([earlierReply]);
 
-  notifRows.push({
-    userId: recipientUserId,
+  perRecipient.push({
     type: "comment_participated",
     runId: earlierTarget.id,
     commentId: earlierReply.id ?? null,
@@ -3430,6 +3573,9 @@ export async function seedNotifications(
     readAt: new Date(startOfToday.getTime() - 2 * DAY),
   });
 
+  const notifRows = recipients.flatMap((recipient) =>
+    perRecipient.map((row) => ({ ...row, userId: recipient.id }))
+  );
   await db.insert(schema.notifications).values(notifRows);
 
   const unread = notifRows.filter(
@@ -3446,7 +3592,8 @@ export async function seedNotifications(
 export async function seedArchiveJobs(
   db: Db,
   runs: SeededRun[],
-  createdBy?: string
+  createdBy?: string,
+  archivesBucket = ARCHIVES_BUCKET
 ): Promise<void> {
   if (runs.length === 0) {
     return;
@@ -3458,7 +3605,7 @@ export async function seedArchiveJobs(
     return {
       instrumentRunId: run.id,
       fingerprint: `seed-fingerprint-${run.runId}`,
-      archiveBucket: status === "ready" ? ARCHIVES_BUCKET : null,
+      archiveBucket: status === "ready" ? archivesBucket : null,
       archiveKey:
         status === "ready"
           ? `runs/${run.instrumentId}/${run.runId}/archive.zip`

@@ -14,6 +14,7 @@
     "db:process-fixtures": "tsx scripts/process-seeded-fixtures.ts",
     "db:push": "drizzle-kit push",
     "db:reseed": "npm run db:reset && npm run db:push && npm run db:seed",
+    "db:reseed-staging": "tsx scripts/reseed-staging/run.ts",
     "db:reset": "tsx scripts/reset-database.ts",
     "db:seed": "tsx scripts/seed-database.ts",
     "db:studio": "drizzle-kit studio",

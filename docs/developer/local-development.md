@@ -282,12 +282,13 @@ A screenshot the script can't take, such as the Claude desktop app in `mcp.png`,
 ## Where the seed lives
 
 - [web/lib/db/seed.ts](../../web/lib/db/seed.ts) — shared builder functions (`seedDevUser`, `seedInstruments`, `seedRuns`, etc.) plus a schema-driven `clearAll()`.
-- [web/scripts/seed-workspace.ts](../../web/scripts/seed-workspace.ts) — the full seeded workspace, shared by `npm run db:seed` and the docs screenshots.
+- [web/scripts/seed-workspace.ts](../../web/scripts/seed-workspace.ts) — the full seeded workspace, shared by `npm run db:seed` and the docs screenshots, and the variant for staging.
 - [web/scripts/seed-database.ts](../../web/scripts/seed-database.ts) — the entry point that `npm run db:seed` runs.
 - [web/scripts/process-fixtures.ts](../../web/scripts/process-fixtures.ts) — shared probe/spawn logic for the post-seed handler step.
 - [web/scripts/process-seeded-fixtures.ts](../../web/scripts/process-seeded-fixtures.ts) — `npm run db:process-fixtures` entry point for re-running the handler step on demand.
+- [web/scripts/reseed-staging/](../../web/scripts/reseed-staging/) — puts the same data on staging without touching accounts or settings. Only the `Reseed staging` workflow runs it (see [CI and deployment](ci-and-deployment.md#reseed-staging-reseed-stagingyml)).
 
-The same builders back the integration test harness in [web/tests/integration/helpers.ts](../../web/tests/integration/helpers.ts), so any new table added to `web/lib/db/schema.ts` is automatically included in `clearAll()` and only needs a new builder function if you want it populated by the dev seed.
+The same builders back the integration test harness in [web/tests/integration/helpers.ts](../../web/tests/integration/helpers.ts), so any new table added to `web/lib/db/schema.ts` is automatically included in `clearAll()`. It needs a new builder function only if you want the dev seed to fill it, and always an entry in `TABLE_ROLES` ([web/scripts/reseed-staging/lab-rows.ts](../../web/scripts/reseed-staging/lab-rows.ts)), which says whether a staging reseed empties it.
 
 ## Cross-links
 

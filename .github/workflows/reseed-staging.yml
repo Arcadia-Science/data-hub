@@ -1,0 +1,70 @@
+name: Reseed staging
+
+# Replaces staging's runs, watchers and instruments with the data that local
+# development has. Accounts, access tokens and settings stay. Run it from the
+# Actions tab. See "Reseed staging" in docs/developer/ci-and-deployment.md.
+#
+# This repository is public, and so is this log. The script prints counts, table
+# names and names that the seed made up. For an error it prints the code and the
+# table, never the message, which can hold emails and tokens.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: This deletes every run on staging for good. Type "staging" to go on.
+        type: string
+        required: true
+      count-only:
+        description: Count the rows it would delete, and change nothing.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One at a time. A run that is cut off while it uploads files leaves staging
+# without some of them, so a new run waits for the one before it.
+concurrency:
+  group: reseed-staging
+  cancel-in-progress: false
+
+jobs:
+  reseed:
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+
+    steps:
+      # Always the staging branch, whichever branch the run was started from,
+      # because the seed has to match the schema that staging's database has.
+      - uses: actions/checkout@v6
+        with:
+          ref: staging
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install packages
+        run: npm ci
+        working-directory: web
+
+      - name: Reseed
+        working-directory: web
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATA_HUB_API_URL: ${{ secrets.DATA_HUB_API_URL }}
+          S3_RAW_DATA_BUCKET: arcadia-data-hub-raw-staging
+          S3_ARCHIVES_BUCKET: arcadia-data-hub-archives-staging
+          TARGET: ${{ inputs.target }}
+          COUNT_ONLY: ${{ inputs.count-only }}
+          # The seed places runs on "today", "yesterday" and "this week" in this
+          # time zone.
+          TZ: America/Los_Angeles
+        run: |
+          args=(--target "$TARGET")
+          if [ "$COUNT_ONLY" = "true" ]; then
+            args+=(--count-only)
+          fi
+          npm run db:reseed-staging -- "${args[@]}"
