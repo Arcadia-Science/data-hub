@@ -107,24 +107,38 @@ const waitingRun = alias(instrumentRuns, "waiting_run");
  * Whether another file record of the instrument has this file's path, is still
  * on the PC and isn't uploaded yet. Both records stand for the one file on the
  * PC, so deleting it would lose the bytes the other one still needs.
+ *
+ * Case doesn't matter, because on Windows it doesn't make another path. A run
+ * folder renamed only in case is reported as a new run, and its files are still
+ * the ones the old run's records stand for. On a PC where case does matter, this
+ * can only keep a file.
+ *
+ * The expression is the one in `idx_files_waiting_upload_path`. Postgres doesn't
+ * use the statistics of a partial index, so it overestimates how many files
+ * share a path. That's why the instrument is a subquery and not a join: given a
+ * join, Postgres can start from the instrument's runs and read all their files
+ * that aren't uploaded.
  */
 export function waitingUploadAtPathSql(instrumentId: string): SQL<boolean> {
+  const instrumentOfWaiting = db
+    .select({ id: waitingRun.instrumentId })
+    .from(waitingRun)
+    .where(eq(waitingRun.id, waiting.instrumentRunId));
   return anyRowSql(
     db
       .select({ one: sql`1` })
       .from(waiting)
-      .innerJoin(waitingRun, eq(waitingRun.id, waiting.instrumentRunId))
       .where(
         and(
-          eq(waitingRun.instrumentId, instrumentId),
-          eq(waiting.relativePath, files.relativePath),
+          sql`lower(${waiting.relativePath}) = lower(${files.relativePath})`,
           ne(waiting.id, files.id),
           isNull(waiting.deletedAt),
           or(
             isNull(waiting.localState),
             notInArray(waiting.localState, [...GONE_LOCAL_STATES])
           ),
-          inArray(waiting.status, [...PRE_UPLOAD_FILE_STATUSES])
+          inArray(waiting.status, [...PRE_UPLOAD_FILE_STATUSES]),
+          sql`${instrumentOfWaiting} = ${instrumentId}`
         )
       )
       .limit(1)

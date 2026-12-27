@@ -257,9 +257,13 @@ describe("a run's last activity", () => {
       "a processed file",
       {
         category: "processed" as const,
-        detectedAt: null,
+        detectedAt: daysAgo(5),
         uploadedAt: daysAgo(5),
       },
+    ],
+    [
+      "a raw file that no watcher found",
+      { detectedAt: null, uploadedAt: daysAgo(5) },
     ],
     [
       "a file that was deleted from the PC",

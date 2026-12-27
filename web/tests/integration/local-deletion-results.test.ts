@@ -269,6 +269,18 @@ describe("kept", () => {
     expect(await countedFiles(instrument.watcherId)).toMatchObject({ kept: 1 });
   });
 
+  it("is dropped for a file that isn't uploaded", async () => {
+    const instrument = await seedInstrument(token);
+    const file = await seedWaitingFile(await seedRun(instrument), "a.nd2", {
+      localFolder: STORED_FOLDER,
+    });
+
+    await reportResults(instrument, [result(file.id, "kept")]);
+
+    expect(await readFile(file.id)).toEqual(file);
+    expect(await outcomeEvents(instrument)).toEqual([]);
+  });
+
   it("needs a reason the watcher can give", async () => {
     const instrument = await seedInstrument(token);
     const file = await seedFile(await seedRun(instrument), "a.nd2");
@@ -431,6 +443,27 @@ describe("a dry run", () => {
 
     expect(
       await reportResults(instrument, [result(file.id, "not_found", dryRun)])
+    ).toEqual([file.id]);
+
+    expect(await readFile(file.id)).toEqual(file);
+    expect(await outcomeEvents(instrument)).toEqual([]);
+  });
+
+  it.each([
+    ["in another folder", {}, { watch_directory: "E:\\Moved" }],
+    [
+      "that is gone already",
+      { localState: "deleted" as const, localStateAt: daysAgo(1) },
+      {},
+    ],
+  ])("doesn't count a file %s as not found", async (_, values, overrides) => {
+    const instrument = await seedInstrument(token, { mode: "dry_run" });
+    const file = await seedFile(await seedRun(instrument), "a.nd2", values);
+
+    expect(
+      await reportResults(instrument, [
+        result(file.id, "not_found", { ...dryRun, ...overrides }),
+      ])
     ).toEqual([file.id]);
 
     expect(await readFile(file.id)).toEqual(file);

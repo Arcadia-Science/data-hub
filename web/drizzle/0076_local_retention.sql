@@ -12,7 +12,7 @@ ALTER TYPE "public"."watcher_event_type" ADD VALUE 'local_retention_changed';-->
 -- The second covers files that aren't uploaded yet. Each build reads the files
 -- table once, and writes to the table wait until the transaction ends.
 CREATE INDEX "idx_files_local_copies" ON "files" USING btree ("instrument_run_id","local_folder",coalesce("local_checked_version", 0)) WHERE "files"."local_folder" is not null and ("files"."local_state" is null or "files"."local_retry_after" is not null);--> statement-breakpoint
-CREATE INDEX "idx_files_waiting_upload_path" ON "files" USING btree ("relative_path") WHERE "files"."status" in ('detected', 'upload_requested', 'upload_failed') and "files"."deleted_at" is null;--> statement-breakpoint
+CREATE INDEX "idx_files_waiting_upload_path" ON "files" USING btree (lower("relative_path")) WHERE "files"."status" in ('detected', 'upload_requested', 'upload_failed') and "files"."deleted_at" is null;--> statement-breakpoint
 -- Names a running total among a watcher's events, so each has one row. Every
 -- existing event is NULL here, so the index starts out empty. Its build reads
 -- the table once, and the lock that adding the column takes makes reads and

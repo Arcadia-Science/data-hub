@@ -752,9 +752,9 @@
           "name": "idx_files_waiting_upload_path",
           "columns": [
             {
-              "expression": "relative_path",
-              "isExpression": false,
+              "expression": "lower(\"relative_path\")",
               "asc": true,
+              "isExpression": true,
               "nulls": "last"
             }
           ],

@@ -1180,11 +1180,11 @@ export const files = pgTable(
       .where(
         sql`${file.localFolder} is not null and (${file.localState} is null or ${file.localRetryAfter} is not null)`
       ),
-    // Files that aren't uploaded yet, by path. A copy on the PC isn't deleted
-    // while another file record for its path still needs it
+    // Files that aren't uploaded yet, by path in lower case. A copy on the PC
+    // isn't deleted while another file record for its path still needs it
     // (`waitingUploadAtPathSql` in `lib/api/local-deletion/conditions.ts`).
     index("idx_files_waiting_upload_path")
-      .on(file.relativePath)
+      .on(sql`lower(${file.relativePath})`)
       .where(
         sql`${file.status} in ('detected', 'upload_requested', 'upload_failed') and ${file.deletedAt} is null`
       ),

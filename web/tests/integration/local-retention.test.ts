@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { localRetention, localRetentionPreview } from "@/lib/api/openapi";
@@ -328,6 +329,27 @@ describe("a watcher that registers", () => {
       localRetentionVersion: 7,
     });
     expect(await changes(replaced)).toEqual([]);
+  });
+
+  it("lowers a change to Delete that is being saved as it registers", async () => {
+    const instrument = await seedInstrument(watcherToken, { mode: "dry_run" });
+    let replacing: ReturnType<typeof replaceWatcher> | undefined;
+
+    await getTestDb().transaction(async (tx) => {
+      await tx
+        .update(instruments)
+        .set({ localRetentionMode: "delete", localRetentionVersion: 8 })
+        .where(eq(instruments.id, instrument.id));
+      replacing = replaceWatcher(instrument);
+      // Time for a registration that doesn't wait for the change to finish.
+      await Promise.race([replacing, sleep(500)]);
+    });
+    await replacing;
+
+    expect(await readInstrument(instrument.id)).toMatchObject({
+      localRetentionMode: "dry_run",
+      localRetentionVersion: 9,
+    });
   });
 
   it("changes nothing when it is refused", async () => {

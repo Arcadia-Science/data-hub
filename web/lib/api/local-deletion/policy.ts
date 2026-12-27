@@ -187,6 +187,10 @@ export async function stepDownForNewWatcher(
   tx: DbExecutor,
   opts: { actor: ActorRef; instrumentId: string; watcherId: string }
 ): Promise<void> {
+  // Waits for a change that is being saved. The update alone would look for
+  // `delete` in the setting as it was before that change, and leave the new
+  // watcher with the `delete` it brings.
+  await readRetentionPolicy(tx, opts.instrumentId, { lock: true });
   const [lowered] = await tx
     .update(instruments)
     .set({

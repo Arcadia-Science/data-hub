@@ -1,9 +1,11 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   type HeadObjectCommandOutput,
   NotFound,
   S3Client,
   S3ServiceException,
 } from "@aws-sdk/client-s3";
+import { eq } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -17,6 +19,7 @@ import {
 } from "vitest";
 import { confirmLocalDeletion } from "@/lib/api/local-deletion/confirm";
 import { WATCHER_VERSION_HEADER } from "@/lib/api/watcher-compat";
+import { files, instruments } from "@/lib/db/schema";
 import { closeTestDb, getTestDb, resetDb, seedTestUser } from "./helpers";
 import {
   breakObject,
@@ -48,6 +51,10 @@ import {
 
 const GO = { go: true, dry_run: false, reason: null };
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+type Tx = Parameters<
+  Parameters<ReturnType<typeof getTestDb>["transaction"]>[0]
+>[0];
 
 let token = "";
 
@@ -381,6 +388,45 @@ describe("what S3 answers", () => {
     await expectNothingRecorded(seeded);
   });
 
+  // The second round of checks holds the setting and the file, so a change that
+  // is being saved right then counts. Without that, the check reads what was
+  // there before it and gives a go.
+  it.each([
+    [
+      "the setting",
+      (tx: Tx, { instrument }: Confirmable) =>
+        tx
+          .update(instruments)
+          .set({ localRetentionMode: "off", localRetentionVersion: 8 })
+          .where(eq(instruments.id, instrument.id)),
+    ],
+    [
+      "the file",
+      (tx: Tx, { file }: Confirmable) =>
+        tx
+          .update(files)
+          .set({ localState: "deleted", localStateAt: new Date() })
+          .where(eq(files.id, file.id)),
+    ],
+  ])("waits for a change to %s that is being saved", async (_, change) => {
+    const seeded = await seedConfirmable();
+    answerWith({
+      ChecksumCRC64NVME: seeded.local.crc64nvme,
+      ContentLength: seeded.local.size_bytes,
+    });
+    let answer: ReturnType<typeof confirm> | undefined;
+
+    await getTestDb().transaction(async (tx) => {
+      await change(tx, seeded);
+      answer = confirm(seeded);
+      // Time for a check that doesn't wait to finish.
+      await Promise.race([answer, sleep(500)]);
+    });
+
+    expect(await answer).toMatchObject({ go: false, reason: "policy_changed" });
+    expect((await readFile(seeded.file.id)).localConfirmedAt).toBeNull();
+  });
+
   it("gives no go when another record starts to wait while S3 answers", async () => {
     const seeded = await seedConfirmable();
     const other = await seedRun(seeded.instrument, { quietDays: 2 });
@@ -427,6 +473,23 @@ describe("another record at the same path", () => {
       ...values,
     });
 
+    expect(
+      await requestConfirm(instrument, file.id, confirmBody(local))
+    ).toEqual({ go: false, dry_run: false, reason: "waiting_upload" });
+    await expectNothingRecorded(seeded);
+  });
+
+  // A run folder renamed only in case is a new run to the watcher, and on
+  // Windows both paths open the one file.
+  it("refuses while its path differs only in case", async () => {
+    const seeded = await seedConfirmable();
+    const { file, instrument, local } = seeded;
+    const other = await seedRun(instrument, { quietDays: 1 });
+    await seedWaitingFile(other, "a.nd2", {
+      relativePath: file.relativePath?.toUpperCase(),
+    });
+
+    expect((await requestList(instrument)).files).toEqual([]);
     expect(
       await requestConfirm(instrument, file.id, confirmBody(local))
     ).toEqual({ go: false, dry_run: false, reason: "waiting_upload" });
@@ -690,7 +753,7 @@ describe("why a watcher only does dry runs", () => {
   async function storedReason(watcherId: string) {
     const row = await getTestDb().query.watchers.findFirst({
       columns: { localDryRunReason: true },
-      where: (watcher, { eq }) => eq(watcher.id, watcherId),
+      where: (watcher) => eq(watcher.id, watcherId),
     });
     return row?.localDryRunReason;
   }
