@@ -28,7 +28,6 @@ import { TEST_RAW_BUCKET } from "@/tests/integration/test-buckets";
 export const FOLDER = "D:\\Lab Data";
 export const STORED_FOLDER = "d:\\lab data";
 
-const MIRROR_ROOT = "/tmp/data-hub-integration-s3";
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
 
@@ -216,7 +215,12 @@ export async function fingerprint(content: string): Promise<Fingerprint> {
 }
 
 function objectPath(file: FileRecord): string {
-  return path.join(MIRROR_ROOT, file.s3Bucket ?? "", file.s3Key ?? "");
+  // The test server's S3 stand-in, which global setup creates for each run.
+  const root = process.env.__TEST_S3_MIRROR;
+  if (!root) {
+    throw new Error("__TEST_S3_MIRROR not set — global setup failed?");
+  }
+  return path.join(root, file.s3Bucket ?? "", file.s3Key ?? "");
 }
 
 /** Stores the file's object in the test server's S3 stand-in. */
@@ -225,8 +229,8 @@ export async function putObject(
   content: string
 ): Promise<Fingerprint> {
   const target = objectPath(file);
-  // The stand-in's folder outlives a test run, and `breakObject` may have left a
-  // folder here.
+  // Another test file can have used the same key, and `breakObject` may have
+  // left a folder here.
   await rm(target, { force: true, recursive: true });
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, content);
