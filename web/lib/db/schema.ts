@@ -124,6 +124,32 @@ export const uploadFailureReasonEnum = pgEnum("upload_failure_reason", [
   "unsafe_path",
 ]);
 
+// What happened to the copy of a file on the instrument PC. The moves between
+// these are in `lib/api/local-deletion/transitions.ts`.
+export const fileLocalStateEnum = pgEnum("file_local_state", [
+  // The watcher deleted it, after the server confirmed the same bytes in S3.
+  "deleted",
+  // The watcher looked for it and it wasn't there.
+  "not_found",
+  // It was due to be deleted and was left alone. The reason is in
+  // `local_kept_reason`.
+  "kept",
+]);
+
+// Why a file was left on the instrument PC (`files.local_state = 'kept'`).
+export const fileLocalKeptReasonEnum = pgEnum("file_local_kept_reason", [
+  // It isn't the same as the copy in S3 any more.
+  "changed",
+  // Another program had it open.
+  "locked",
+  // It is marked read-only.
+  "read_only",
+  // Its path leaves the watch folder or goes through a link.
+  "unsafe_path",
+  // S3 couldn't confirm that it holds the file.
+  "s3_unverified",
+]);
+
 export const archiveJobStatusEnum = pgEnum("archive_job_status", [
   "pending",
   "building",
@@ -492,6 +518,10 @@ export const watchers = pgTable(
     // (`system_shutdown` or `auto_update`). NULL otherwise, including for any
     // other stop.
     statusReason: text("status_reason"),
+    // The watch folder the watcher runs, as its last heartbeat gave it. For
+    // display only. Kept when a heartbeat doesn't name a folder, and NULL until
+    // one does.
+    runningWatchDirectory: text("running_watch_directory"),
     // Highest revision number in `watcher_config_revisions` for this
     // watcher. NULL until the first revision exists.
     configRevision: integer("config_revision"),
@@ -796,16 +826,18 @@ export const files = pgTable(
     // `20260325_data_file_1.csv` or `20260325_testing/data_file_1.csv`). For
     // Lambda-created files this is set to `filename` so both writers dedup
     // against the same `(instrument_run_id, relative_path)` partial unique
-    // index, which covers active rows only. A dismissed row keeps its path
-    // while a different file reported there gets a row of its own. May be NULL
-    // for very old rows predating that contract.
+    // index, which covers active rows whose file is on the instrument PC. A
+    // dismissed row, or one whose file is gone from the PC (`local_state`),
+    // keeps its path while a different file reported there gets a row of its
+    // own. May be NULL for very old rows predating that contract.
     relativePath: text("relative_path"),
     // NULL until the file is uploaded to S3.
     s3Bucket: text("s3_bucket"),
     // NULL until the file is uploaded to S3.
     s3Key: text("s3_key"),
     // Stored name, also used in the S3 key. A 1.1.0 watcher reporting the
-    // same name from another folder gets a `~<hash>` suffix.
+    // same name from another folder gets a `~<hash>` suffix, and so does a
+    // different file at the path of one that is gone from the instrument PC.
     filename: text("filename").notNull(),
     // MIME type.
     contentType: text("content_type"),
@@ -947,6 +979,39 @@ export const files = pgTable(
       (): AnyPgColumn => files.id,
       { onDelete: "set null" }
     ),
+    // The watch folder the uploaded bytes were read from, as the watcher gave
+    // it with its upload request. Stored in the form `normalizeWatchPath`
+    // returns (`localFolderFrom` in `lib/api/local-deletion/local-folder.ts`),
+    // so two folders are the same when the text is equal. NULL means unknown.
+    localFolder: text("local_folder"),
+    // What happened to the copy on the instrument PC. NULL means nobody has
+    // checked since the file was last reported, so it doesn't promise that the
+    // file is there. A `deleted` or `not_found` file is gone from the PC and
+    // holds its path only against the same file (`run-file-identity.ts`). It is
+    // still an active file in Data Hub, with its name and its S3 object.
+    localState: fileLocalStateEnum("local_state"),
+    // Why the file was left on the PC. Set exactly when `local_state` is `kept`.
+    localKeptReason: fileLocalKeptReasonEnum("local_kept_reason"),
+    // When `local_state` last changed, including back to NULL because the same
+    // file was found on the PC again.
+    localStateAt: timestamp("local_state_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
+    // When a `kept` file may be tried again. NULL means it isn't retried.
+    localRetryAfter: timestamp("local_retry_after", {
+      withTimezone: true,
+      mode: "date",
+    }),
+    // When the server last told the watcher to delete the copy on the PC.
+    // Cleared when the same file is found there again.
+    localConfirmedAt: timestamp("local_confirmed_at", {
+      withTimezone: true,
+      mode: "date",
+    }),
+    // The version of the instrument's retention setting that the file was last
+    // checked against in a dry run.
+    localCheckedVersion: integer("local_checked_version"),
   },
   (file) => [
     check(
@@ -958,16 +1023,22 @@ export const files = pgTable(
     index("idx_files_source_file_id")
       .on(file.sourceFileId)
       .where(sql`${file.sourceFileId} is not null`),
-    // Paths are unique per active row within a run, like filenames below. A
-    // dismissed file (`deleted_at` set) gives up its path, so a different
-    // file that a watcher later finds there can be stored.
-    uniqueIndex("uq_files_active_instrument_run_id_relative_path")
+    // Paths are unique within a run among the active rows whose file is on the
+    // instrument PC. A dismissed file (`deleted_at` set) gives up its path, and
+    // so does one that is gone from the PC, so a different file that a watcher
+    // later finds there can be stored. `onPcSql` in
+    // `lib/api/local-deletion/local-state.ts` is the same rule for queries. The
+    // null check is needed: `not in` is null for a null state, and an index
+    // leaves out a row whose condition is null.
+    uniqueIndex("uq_files_on_pc_instrument_run_id_relative_path")
       .on(file.instrumentRunId, file.relativePath)
       .where(
-        sql`${file.relativePath} is not null and ${file.deletedAt} is null`
+        sql`${file.relativePath} is not null and ${file.deletedAt} is null and (${file.localState} is null or ${file.localState} not in ('deleted', 'not_found'))`
       ),
     // Shared dedup key between watcher and Lambda writers: filenames are
-    // unique per active row within a run. The watcher's request-upload-url
+    // unique per active row within a run. That includes a row whose file is
+    // gone from the instrument PC, because its S3 key is built from the name.
+    // The watcher's request-upload-url
     // already keys lookups on (instrument_run_id, filename); this index
     // enforces uniqueness so the Lambda path cannot insert a parallel row
     // when the watcher has already reported a detected file.
@@ -1015,6 +1086,22 @@ export const files = pgTable(
     check(
       "files_upload_requester_has_request",
       sql`${file.uploadRequestedBy} is null or ${file.uploadRequestedAt} is not null`
+    ),
+    // A reason belongs to a `kept` file, and every `kept` file has one. These
+    // compare with `is not distinct from`, because a check whose result is null
+    // passes.
+    check(
+      "files_local_kept_reason_matches_state",
+      sql`(${file.localState} is not distinct from 'kept') = (${file.localKeptReason} is not null)`
+    ),
+    check(
+      "files_local_state_has_time",
+      sql`${file.localState} is null or ${file.localStateAt} is not null`
+    ),
+    // Only a file that was left on the PC is tried again.
+    check(
+      "files_local_retry_is_for_kept",
+      sql`${file.localRetryAfter} is null or ${file.localState} is not distinct from 'kept'`
     ),
     // Trigram GIN index backing the case-insensitive `ilike '%…%'` filename
     // match used by global search and the per-run files table. Scoped to

@@ -224,6 +224,36 @@ describe("Watchers API", () => {
     watcherHeartbeatAck.parse(data);
   });
 
+  it("POST /api/v1/watchers/:id/heartbeat stores the folder the watcher runs", async () => {
+    const folderAfter = async (body: Record<string, unknown>) => {
+      const res = await api(`/api/v1/watchers/${watcherId}/heartbeat`, {
+        method: "POST",
+        token,
+        body: { status: "watching", ...body },
+      });
+      expect(res.status).toBe(200);
+      const [row] = await getTestDb()
+        .select({ folder: watchers.runningWatchDirectory })
+        .from(watchers)
+        .where(eq(watchers.id, watcherId));
+      return row.folder;
+    };
+
+    expect(await folderAfter({})).toBeNull();
+    // Stored as the watcher gave it, for display.
+    expect(await folderAfter({ watch_directory: "D:\\Scans\\" })).toBe(
+      "D:\\Scans\\"
+    );
+    // A heartbeat that names no folder, or a value that isn't one, leaves it.
+    expect(await folderAfter({})).toBe("D:\\Scans\\");
+    for (const bad of ["", null, 7, { a: 1 }, "D:\\Scans\u0000"]) {
+      expect(await folderAfter({ watch_directory: bad })).toBe("D:\\Scans\\");
+    }
+    expect(await folderAfter({ watch_directory: "E:\\Scans" })).toBe(
+      "E:\\Scans"
+    );
+  });
+
   it("POST /api/v1/watchers/:id/heartbeat rejects missing status", async () => {
     const res = await api(`/api/v1/watchers/${watcherId}/heartbeat`, {
       method: "POST",

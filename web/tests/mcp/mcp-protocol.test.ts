@@ -206,6 +206,8 @@ const {
       deletedAt: null,
       deletedBy: null,
       deletedByToken: null,
+      localFolder: "d:\\scans",
+      localState: "deleted",
     },
     MOCK_RUN_LIST_ROW: runListRow,
     mockRunDetail: buildRunDetail,
@@ -1859,6 +1861,10 @@ describe("MCP Protocol (in-memory)", () => {
     expectStructuredMatchesText(result);
     const parsed = parseText(result.content) as { id: number };
     expect(parsed.id).toBe(42);
+    // The copy on the instrument PC is not in the output.
+    expect(
+      Object.keys(parsed).filter((name) => name.startsWith("local"))
+    ).toEqual([]);
   });
 
   it("get_file returns a deleted file, saying when and by whom", async () => {

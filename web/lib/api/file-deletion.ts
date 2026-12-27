@@ -24,6 +24,8 @@ import { type ActorRef, actorColumns } from "@/lib/api/actor";
 import { RUN_DELETED_REASON } from "@/lib/api/errors";
 import { folderSql, isSidecarSql } from "@/lib/api/file-link-sql";
 import type { FileRow } from "@/lib/api/files";
+import { onPcSql } from "@/lib/api/local-deletion/local-state";
+import { isGoneFromPc } from "@/lib/api/local-deletion/transitions";
 import { touchRuns } from "@/lib/api/touch-runs";
 import { revertPendingUploadRequests } from "@/lib/api/watchers";
 import { type DbExecutor, db } from "@/lib/db";
@@ -628,8 +630,12 @@ interface HeldBy {
 }
 
 // The file of `file`'s run that a restore would collide with:
-// - an active file with its name or its path. The partial unique indexes on
-//   the filename and the path of active rows forbid two.
+// - an active file with its name. The partial unique index on the filename of
+//   active rows forbids two.
+// - an active file with its path, when both files are on the instrument PC, as
+//   far as Data Hub knows. The path index covers only those, so a file that is
+//   gone from the PC comes back beside the file that has its path now, and the
+//   other way round.
 // - for a file that never reached storage, a deleted file whose stored object
 //   has its name. The restored file would upload under the same S3 key and
 //   overwrite that object, which a deleted file's object never is. The
@@ -639,11 +645,18 @@ async function findHolder(
   executor: DbExecutor,
   file: FileRow
 ): Promise<HeldBy | null> {
-  const sameName = [eq(files.filename, file.filename)];
-  if (file.relativePath !== null) {
-    sameName.push(eq(files.relativePath, file.relativePath));
+  const holds = [
+    and(isNull(files.deletedAt), eq(files.filename, file.filename)),
+  ];
+  if (file.relativePath !== null && !isGoneFromPc(file.localState)) {
+    holds.push(
+      and(
+        isNull(files.deletedAt),
+        onPcSql,
+        eq(files.relativePath, file.relativePath)
+      )
+    );
   }
-  const holds = [and(isNull(files.deletedAt), or(...sameName))];
   if (file.s3Key === null) {
     holds.push(
       and(
@@ -735,7 +748,8 @@ async function restoreOne(tx: Tx, file: FileRow): Promise<RestoreFileResult> {
  * - A file that isn't deleted succeeds with `alreadyApplied`.
  * - A file whose name or path an active file of its run now holds is refused
  *   (409, `details.reason: "path_in_use"`), naming that file in
- *   `details.held_by`. The partial unique indexes make the same call if another
+ *   `details.held_by`. A file that is gone from the instrument PC holds only its
+ *   name. The partial unique indexes make the same call if another
  *   request gets there first. So is a file that never reached storage when a
  *   deleted file's stored object has its name, because its upload would
  *   overwrite that object.
