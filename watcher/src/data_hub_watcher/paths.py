@@ -40,6 +40,9 @@ def locate_exactly(watch_dir: Path, relative: str) -> Path | None:
     symlink or a junction, even one that leads back into the folder. A watch folder that is a
     link now, and wasn't when the settings were loaded (`InstrumentConfig` resolves it), gives
     ``None`` for every file. The file doesn't have to exist.
+
+    Raises the `OSError` of a path that can't be looked at, such as one in a folder that denies
+    access or on a share that dropped for a moment. That says nothing about where it leads.
     """
     if sys.platform == "win32" and ":" in relative:
         # A drive, or an alternate data stream of a file.
@@ -54,7 +57,7 @@ def locate_exactly(watch_dir: Path, relative: str) -> Path | None:
                 return path
             if is_link(step):
                 return None
-    except (OSError, RuntimeError, ValueError):
+    except (RuntimeError, ValueError):
         # A loop of links, or a character that no path can have.
         return None
     return None

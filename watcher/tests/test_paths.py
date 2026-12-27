@@ -1,6 +1,8 @@
 """`paths.locate_exactly`: which relative paths may name a file that is about to be deleted."""
 
 from __future__ import annotations
+import errno
+import os
 import sys
 from pathlib import Path
 
@@ -11,6 +13,10 @@ from data_hub_watcher.paths import locate_exactly, resolve_within
 
 needs_symlinks = pytest.mark.skipif(
     sys.platform == "win32", reason="symlinks need privileges on Windows"
+)
+needs_permissions = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="POSIX permissions, which root and Windows don't go by",
 )
 
 
@@ -46,6 +52,30 @@ def test_an_absolute_path_is_refused(watch_dir: Path, tmp_path: Path) -> None:
 
 def test_a_path_that_no_file_can_have_is_refused(watch_dir: Path) -> None:
     assert locate_exactly(watch_dir, "run_a/img\0.tif") is None
+
+
+class TestAPathThatCantBeLookedAt:
+    """It raises, because `None` would say that the path leads somewhere else."""
+
+    @needs_permissions
+    def test_in_a_folder_that_denies_access(self, watch_dir: Path) -> None:
+        (watch_dir / "run_a").chmod(0o000)
+        try:
+            with pytest.raises(PermissionError):
+                locate_exactly(watch_dir, "run_a/img.tif")
+        finally:
+            (watch_dir / "run_a").chmod(0o755)
+
+    @pytest.mark.parametrize("name", ["resolve", "is_symlink"])
+    def test_on_a_share_that_dropped(
+        self, watch_dir: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        def fail(self: Path, *args: object, **kwargs: object) -> None:
+            raise OSError(errno.EIO, "the network name is no longer available")
+
+        monkeypatch.setattr(Path, name, fail)
+        with pytest.raises(OSError, match="network name"):
+            locate_exactly(watch_dir, "run_a/img.tif")
 
 
 @needs_symlinks

@@ -309,6 +309,40 @@ class TestTheCursors:
         assert w.detector._runs["RUN1"].unrecorded is None
 
 
+class TestTheOtherFiles:
+    def test_those_of_other_runs_stay(self, start: StartWatcher, watch_dir: Path) -> None:
+        w = start()
+        paths = [_write(watch_dir, f"{run}/a.csv") for run in ("RUN1", "RUN2", "RUN3")]
+        w.arrive(*paths)
+        paths[1].unlink()
+
+        w.forget("RUN2/a.csv")
+        for run in ("RUN1", "RUN2", "RUN3"):
+            w.arrive(_write(watch_dir, f"{run}/b.csv"))
+
+        assert w.in_memory("RUN1") == w.in_memory("RUN3") == ["a.csv", "b.csv"]
+        assert w.in_memory("RUN2") == ["b.csv"]
+        assert w.monitor._forget_requests == {}
+        assert w.patched() == [["b.csv"]] * 3
+        assert w.uploads == [["a.csv"]] * 3 + [["b.csv"]] * 3
+
+    def test_those_of_a_run_the_server_never_accepted_are_still_reported(
+        self, start: StartWatcher, watch_dir: Path
+    ) -> None:
+        w = start()
+        w.client.report_run.side_effect = UNAVAILABLE
+        path = _write(watch_dir, "RUN1/a.csv")
+        w.arrive(path, _write(watch_dir, "RUN1/b.csv"))
+        w.client.reset_mock(side_effect=True)
+        path.unlink()
+
+        w.forget("RUN1/a.csv")
+        w.retry_now()
+
+        assert w.posted() == [["b.csv"]]
+        assert w.uploads == [["b.csv"]]
+
+
 class TestTheOnlyFileOfItsRun:
     def test_the_next_file_of_a_reported_run_updates_it(
         self, start: StartWatcher, watch_dir: Path

@@ -497,6 +497,18 @@ class TestOneFileChanges:
         assert lab.check(file) is Ending.OUTCOME_SAVED
         assert lab.outcomes == [(file.file_id, "not_found", None, False)]
 
+    @needs_permissions
+    def test_a_folder_that_denies_access_since_the_confirm(self, lab: Lab) -> None:
+        file = lab.add("run_a/img.tif")
+        folder = lab.watch_dir / "run_a"
+        lab.server.during_confirm = lambda: folder.chmod(0o000)
+        try:
+            assert lab.check(file) is Ending.CHANGED
+        finally:
+            folder.chmod(0o755)
+        assert (lab.intents, lab.outcomes) == ([], [])
+        assert (folder / "img.tif").exists()
+
     @needs_symlinks
     def test_a_folder_on_the_way_that_becomes_a_link_during_the_confirm(
         self, lab: Lab, tmp_path: Path
@@ -716,6 +728,35 @@ class TestOneFileCantBeUsed:
         assert lab.outcomes == [(file.file_id, "kept", "locked", False)]
         assert lab.server.confirms == []
 
+    @needs_permissions
+    def test_a_file_in_a_folder_that_denies_access_is_locked(self, lab: Lab) -> None:
+        # Not `unsafe_path`: Data Hub would list the file again only once the setting changes.
+        file = lab.add("run_a/img.tif")
+        folder = lab.watch_dir / "run_a"
+        folder.chmod(0o000)
+        try:
+            lab.check(file)
+        finally:
+            folder.chmod(0o755)
+
+        assert lab.outcomes == [(file.file_id, "kept", "locked", False)]
+        assert lab.server.confirms == []
+        assert (folder / "img.tif").exists()
+
+    def test_a_file_that_cant_be_looked_at_is_not_missing(
+        self, lab: Lab, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        file = lab.add("run_a/img.tif")
+        path = lab.watch_dir / "run_a" / "img.tif"
+
+        def fail(_path: Path, cancel: Any = None) -> tuple[str, str]:
+            _raise_on(monkeypatch, "lstat", path, OSError(errno.EIO, "the share dropped"))
+            raise OSError(errno.EIO, "the share dropped")
+
+        monkeypatch.setattr(local_deletion, "file_digests", fail)
+        lab.check(file)
+        assert lab.outcomes == [(file.file_id, "kept", "locked", False)]
+
     @pytest.mark.parametrize(
         "error",
         [PermissionError(errno.EACCES, "sharing violation"), OSError(errno.EIO, "bad sector")],
@@ -819,6 +860,8 @@ class TestTheUploadersHold:
         with lab.uploader._exclusive(lab.watch_dir / "run_a" / "img.tif"):
             assert lab.uploader.has_uploads_in_flight()
             assert lab.check(file) is Ending.CHANGED
+            # The upload still has it, so a second one can't start next to it.
+            assert lab.uploader.has_uploads_in_flight()
         assert lab.on_disk() == {"run_a", "run_a/img.tif"}
         assert (lab.intents, lab.outcomes) == ([], [])
 
@@ -914,17 +957,20 @@ class TestOutsideProduction:
         assert lab.server.confirms[0]["dry_run_reason"] == "environment"
         assert lab.on_disk() == {"run_a", "run_a/img.tif"}
 
-    @pytest.mark.parametrize("environment", ["staging", "preview"])
+    @pytest.mark.parametrize(
+        ("environment", "dry_run"), [("staging", False), ("preview", False), ("production", True)]
+    )
     def test_the_last_look_refuses_on_its_own(
-        self, lab: Lab, monkeypatch: pytest.MonkeyPatch, environment: str
+        self, lab: Lab, environment: str, dry_run: bool
     ) -> None:
-        # The check next to the delete holds even if the one that makes it a dry run is lost.
+        # The check next to the delete holds even if the ones before it are lost: the one that
+        # makes it a dry run outside production, and the one that refuses a go in a dry run.
         lab.environment = environment
         file = lab.add("run_a/img.tif")
-        deleter = lab.deleter()
-        monkeypatch.setattr(deleter, "_refusal", lambda *args: None)
+        path = lab.watch_dir / "run_a" / "img.tif"
+        task = local_deletion._Task(file.file_id, file.relative_path, 7, dry_run, None)
 
-        ending = deleter.check_and_delete(file, mode="delete", policy_version=7)
+        ending = lab.deleter()._delete(task, path, os.lstat(path))
 
         assert ending is Ending.NO_GO
         assert lab.on_disk() == {"run_a", "run_a/img.tif"}
@@ -1091,6 +1137,29 @@ class TestRecovery:
         assert lab.state_db.local_deletion_intents("w-old") == []
         assert lab.state_db.local_deletion_outcomes("w-old") == []
 
+    @needs_symlinks
+    def test_a_file_whose_folder_is_a_link_now_was_not_deleted(
+        self, lab: Lab, tmp_path: Path
+    ) -> None:
+        # Someone moved the run and left a link. What the link leads to says nothing.
+        (tmp_path / "archive").mkdir()
+        (lab.watch_dir / "run_a").symlink_to(tmp_path / "archive", target_is_directory=True)
+        lab.state_db.save_local_deletion_intent(WATCHER, self._intent(lab))
+        lab.deleter().recover()
+        assert (lab.intents, lab.outcomes) == ([], [])
+
+    @needs_permissions
+    def test_a_file_that_cant_be_looked_at_was_not_deleted(self, lab: Lab) -> None:
+        folder = lab.watch_dir / "run_a"
+        folder.mkdir()
+        lab.state_db.save_local_deletion_intent(WATCHER, self._intent(lab))
+        folder.chmod(0o000)
+        try:
+            lab.deleter().recover()
+        finally:
+            folder.chmod(0o755)
+        assert (lab.intents, lab.outcomes) == ([], [])
+
     def test_while_the_folder_is_unavailable_the_intent_is_dropped(self, lab: Lab) -> None:
         lab.state_db.save_local_deletion_intent(WATCHER, self._intent(lab))
         lab.folder_gone = True
@@ -1194,10 +1263,17 @@ class TestWorkerPolls:
         assert lab.forgotten == ["run_a/fine.tif"]
 
     def test_off_does_nothing(self, lab: Lab) -> None:
-        lab.add("run_a/img.tif")
-        lab.server.mode = "off"
-        assert lab.worker()._poll_once() is False
+        file = lab.add("run_a/img.tif")
+        worker = lab.worker()
+        worker._client = MagicMock()
+        # Not even with files on the list, which the server leaves empty in this mode.
+        worker._client.list_local_deletions.return_value = LocalDeletionListResponse(
+            mode="off", policy_version=7, files=[file]
+        )
+        assert worker._poll_once() is False
+        worker._client.list_local_deletions.assert_called_once()
         assert lab.server.confirms == []
+        assert lab.outcomes == []
         assert lab.on_disk() == {"run_a", "run_a/img.tif"}
 
     def test_a_dry_run_reports_no_delete_and_forgets_nothing(self, lab: Lab) -> None:
@@ -1323,6 +1399,22 @@ class TestWorkerAskingAgain:
         assert worker._poll_once() is True
         assert lab.on_disk() == set()
         assert worker._poll_once() is False
+
+    def test_so_is_one_in_which_data_hub_recorded_every_no_go(self, lab: Lab) -> None:
+        # A dry run, which reports nothing itself for the files it would delete.
+        lab.server.mode = "dry_run"
+        for n in range(25):
+            lab.add(f"run_a/{n:02}.tif")
+        worker = lab.worker(interval=60)
+        assert worker._poll_once() is True
+        assert worker._poll_once() is True
+        assert len(lab.server.confirmed) == 25
+        assert worker._poll_once() is False
+
+    @pytest.mark.parametrize("error", [UNREACHABLE, SERVER_ERROR], ids=["unreachable", "error"])
+    def test_a_list_that_fails_waits_for_the_next_poll(self, lab: Lab, error: ApiError) -> None:
+        lab.server.list_error = error
+        assert lab.worker()._poll_once() is False
 
     @pytest.mark.parametrize("reason", ["waiting_upload", "folder_mismatch"])
     def test_a_file_that_settles_nothing_is_not_hashed_at_every_poll(
@@ -1611,6 +1703,29 @@ class TestWorkerThread:
         time.sleep(0.05)
         assert len(lab.server.lists) == lists >= 3
         assert lab.on_disk() == set()
+
+    def test_a_settled_file_that_is_listed_again_later_gets_another_try(self, lab: Lab) -> None:
+        # As a file that was locked is, a day later.
+        file = lab.add("run_a/img.tif")
+        path = lab.watch_dir / "run_a" / "img.tif"
+        path.chmod(0o444)
+        worker = lab.worker(interval=0.01)
+        worker.start()
+        deadline = time.monotonic() + 10
+
+        def wait_for(condition: Callable[[], bool]) -> None:
+            while not condition():
+                assert time.monotonic() < deadline, "timed out"
+                time.sleep(0.01)
+
+        wait_for(lambda: lab.server.reported == [(file.file_id, "kept", "read_only")])
+        lists = len(lab.server.lists)
+        wait_for(lambda: len(lab.server.lists) >= lists + 2)
+        path.chmod(0o644)
+        lab.server.files = [file]
+
+        wait_for(lambda: not path.exists())
+        assert worker.stop(5)
 
     def test_a_server_without_the_routes_ends_it(self, lab: Lab) -> None:
         lab.server.list_error = ApiError("<html>404</html>", status_code=404)

@@ -298,7 +298,11 @@ class LocalDeleter:
             dry_run=mode != _DELETE or environment_only,
             dry_run_reason=_ENVIRONMENT_REASON if environment_only else None,
         )
-        path = locate_exactly(self._watch_dir, task.relative_path)
+        try:
+            path = locate_exactly(self._watch_dir, task.relative_path)
+        except OSError as exc:
+            logger.info("Can't look at %s, so it stays on this PC: %s", task.relative_path, exc)
+            return self._keep(task, LOCAL_KEPT_LOCKED)
         if path is None:
             return self._keep(task, LOCAL_KEPT_UNSAFE_PATH)
         try:
@@ -344,7 +348,10 @@ class LocalDeleter:
 
     def _settle(self, intent: LocalDeletionIntent) -> bool:
         """Turn *intent* into a `deleted` outcome or drop it. Returns whether it was deleted."""
-        path = locate_exactly(self._watch_dir, intent.relative_path)
+        try:
+            path = locate_exactly(self._watch_dir, intent.relative_path)
+        except OSError:
+            path = None
         deleted = (
             intent.watch_directory == str(self._watch_dir)
             and path is not None
@@ -502,9 +509,9 @@ class LocalDeleter:
 
         Returns `None` when there is none. The stop is the last thing it asks about.
         """
-        if locate_exactly(self._watch_dir, task.relative_path) != path:
-            return Ending.CHANGED
         try:
+            if locate_exactly(self._watch_dir, task.relative_path) != path:
+                return Ending.CHANGED
             now = os.lstat(path)
         except OSError:
             return Ending.CHANGED

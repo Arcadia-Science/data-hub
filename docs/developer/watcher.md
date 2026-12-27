@@ -554,7 +554,7 @@ Every request states the watch folder, and so does every upload-URL request. It 
 
 `LocalDeleter.check_and_delete` does the work on one listed file. Each step that finds a doubt keeps the file.
 
-1. **Path.** `locate_exactly` turns the listed path into one inside the watch folder. A path that leaves the folder or goes through a symlink or a junction, and anything that isn't a regular file, is kept as `unsafe_path`.
+1. **Path.** `locate_exactly` turns the listed path into one inside the watch folder. A path that leaves the folder or goes through a symlink or a junction, and anything that isn't a regular file, is kept as `unsafe_path`. A path that can't be looked at, such as one in a folder that denies access, is kept as `locked`.
 2. **Missing file.** A file that isn't there is reported as `not_found`, but only after a look at the watch folder itself. When the folder is gone, doesn't answer, or resolves to another place than it did when the settings were loaded, the poll ends and nothing is reported.
 3. **Read.** The watcher reads the first byte. A file that can't be opened is kept as `locked`. One marked read-only (no write permission for anyone, which on Windows is the read-only attribute) is kept as `read_only`.
 4. **Hash.** The watcher notes the size and the times, hashes the whole file (`file_digests`), and compares the size and the times again. A file that changed meanwhile is left for a later poll.
