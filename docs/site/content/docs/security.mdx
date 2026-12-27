@@ -56,6 +56,7 @@ An **admin** can do everything a member can, and also:
 
 - confirm and update instruments
 - change watcher configs
+- set whether a watcher deletes uploaded files from its instrument PC, and after how many days
 - create and revoke tokens
 - promote and demote other users
 - delete any run comment
@@ -74,6 +75,7 @@ Some actions that change data need the admin role, as well as a scope or instead
 - `GET /api/v1/users` and `PATCH /api/v1/users/:userId`: admins only, from a signed-in session. **Settings → Members** uses these routes.
 - `/api/v1/settings/integrations/*`: admins only, from a signed-in session. **Settings → Integrations** uses these routes.
 - `POST /api/v1/watchers/:watcherId/config-revisions`: a signed-in person must be an admin. A token must list `watchers:admin` explicitly, so older `*` and `watchers:write` tokens get `403`. The MCP `update_watcher_config` tool is admin-only.
+- `PUT /api/v1/instruments/:id/local-retention` and `GET /api/v1/instruments/:id/local-retention/preview`: these set and preview [deleting uploaded files from the instrument PC](/docs/delete-files-from-instrument-pcs). A signed-in person must be an admin. A token must list `watchers:admin` explicitly, and a token that has registered a watcher gets `403` even then. The MCP `set_local_retention` tool is admin-only.
 - `DELETE` on a run comment: admins can delete any comment. Everyone else, tokens included, can delete only their own.
 - `GET /api/v1/feedback`: admins get every report, and members get only the reports they sent.
 
@@ -82,6 +84,10 @@ Some actions that change data need the admin role, as well as a scope or instead
 An admin, or a token that lists `watchers:admin` explicitly, can change a watcher’s watch folder to any folder the watcher’s account can read on the instrument PC. The watcher then uploads matching files from that folder. Grant admin and `watchers:admin` only to people and automation you trust with that access.
 
 Data Hub records every change and who made it, in the **History** on the watcher’s **Settings** tab. Data Hub can’t change the watcher’s environment, API URL, token, or instrument ID.
+
+### Deleting files from an instrument PC [#local-deletion]
+
+An admin, or a token that lists `watchers:admin` explicitly, can have a watcher [delete uploaded files from its instrument PC](/docs/delete-files-from-instrument-pcs). The watcher deletes a file only after Data Hub has compared it with the copy in storage and found an exact match. Each change of the setting, and who made it, shows on the **Activity** tab of the instrument’s current watcher, and the card with the setting shows the last one. A change made while the instrument has no watcher isn’t on the **Activity** tab.
 
 ## How tokens act [#how-tokens-act]
 
@@ -142,7 +148,7 @@ Every personal access token has a list of permission **scopes**. Data Hub reject
 | `files:reprocess` | Run the processing workflow for a file again |
 | `watchers:read` | Read watcher status, heartbeats, and upload queues, and where each instrument’s watcher runs (hostname, operating system, version, watch folder) |
 | `watchers:report` | Register, send heartbeats and events, and push watcher config |
-| `watchers:admin` | Delete watchers and change their config, including which folder on the instrument PC they upload from. Changing config needs this scope listed explicitly; older `*` and `watchers:write` tokens can’t |
+| `watchers:admin` | Delete watchers and change their config, including which folder on the instrument PC they upload from. Set whether a watcher deletes uploaded files from its PC. Changing either needs this scope listed explicitly; older `*` and `watchers:write` tokens can’t |
 | `archive-jobs:read` | Read run-archive job status |
 | `archive-jobs:write` | Update run-archive job status (Lambda callback) |
 | `notifications:create` | Send notifications to people, optionally about a run |

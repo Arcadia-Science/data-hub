@@ -14,4 +14,6 @@ When something else goes wrong on the server, the message says Data Hub hit an u
 
 Connecting needs the `read` scope. Every tool without a `readOnly` annotation also needs `write`. See [MCP overview](/docs/mcp) for sign-in and client setup.
 
+`update_watcher_config` and `set_local_retention` work only for admins. `set_local_retention` sets whether an instrument’s watcher deletes uploaded files from its PC; see [Files deleted from the instrument PC](/docs/mcp#instrument-pc-files), which also covers the fields that describe the copy on the PC.
+
 <McpToolCatalog />

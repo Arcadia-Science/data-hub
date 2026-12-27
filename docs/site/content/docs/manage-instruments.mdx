@@ -109,3 +109,7 @@ Members see no menu on the instrument page. They reach the watcher page through 
 ![Edit instrument window with the display name and instrument type fields](/images/instrument-edit-dialog.webp)
 
 The instrument type decides which processor reads the instrument’s files, including DishCam and Aunty. See [Instrument data preprocessing](/docs/instrument-preprocessing). The instrument ID never changes, because Data Hub uses it in the storage path of every file.
+
+## Free up space on the instrument PC [#free-up-space]
+
+Data Hub keeps every uploaded file, so the copies on the instrument PC don’t have to stay there. With watcher 1.6.0 or later, you can have the watcher delete a run’s uploaded files from the PC once the run has been quiet for a number of days you choose. It’s off by default. The setting is on the **Settings** tab of the instrument’s watcher page, on the **Delete from the instrument PC** card. Choose **Edit** there, and start with a dry run, which counts what would be deleted without deleting anything; see [Delete files from instrument PCs](/docs/delete-files-from-instrument-pcs).

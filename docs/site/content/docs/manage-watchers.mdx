@@ -64,17 +64,18 @@ The instrument’s own badge (**Online**, **Restarting**, **Connecting**, or **O
 
 Each event is a row with a label, a plain message, and when it happened. Run IDs in a message link to the run. Select a row to expand it and see details such as the file’s size, the run, the number of upload parts, and the exact time. Admins also see the raw event as the watcher sent it, which is the most detailed record of what happened on the PC. Members see only the plain version.
 
-The labels are **Started**, **Stopped**, **File uploaded**, **Upload failed**, **Run reported**, **Settings synced**, **Error**, **Update started**, **Update finished**, **Update failed**, **Uploads cancelled**, and **Couldn’t upload**. An event of any other type gets a label made from its name. Some events get a more specific label:
+The labels are **Started**, **Stopped**, **File uploaded**, **Upload failed**, **Run reported**, **Settings synced**, **Error**, **Update started**, **Update finished**, **Update failed**, **Uploads cancelled**, **Couldn’t upload**, **Deleted from PC**, **Not deleted from PC**, and **Delete from PC setting changed**. An event of any other type gets a label made from its name. Some events get a more specific label:
 
 - **Missed heartbeat**: an error saying the watcher checked in again after missing some heartbeats
 - **File not ready**: a file the watcher can’t read yet and will try again. Choosing **Upload failed** in the **Event type** filter leaves these out, because those files haven’t failed
 
 The raw event keeps the type names the docs and the API use, such as `watcher_started`, `run_reported`, `file_uploaded`, `update_*`, and `error` with a `details.kind` field that says which error it was.
 
-Data Hub records two events itself:
+Data Hub records some events itself:
 
 - `upload_requests_cancelled`, shown as **Uploads cancelled**, when someone deletes a run that has requested uploads
 - `uploads_failed`, shown as **Couldn’t upload**, when the watcher reports files it gave up on: one event per run and reason, such as “Couldn’t upload 129 files in run X: folder no longer on the instrument PC”. The files read **Upload failed**; see [When an upload fails](/docs/browse-runs#upload-failed). Watchers before 1.4.5 log a “Queued file missing” and a “Gave up uploading” error for each file instead
+- `local_files_deleted`, `local_files_kept`, and `local_retention_changed`, shown as **Deleted from PC**, **Not deleted from PC**, and **Delete from PC setting changed**, when the watcher [deletes uploaded files from the instrument PC](/docs/delete-files-from-instrument-pcs#activity), leaves some there, or that setting changes. For a dry run, the first two read **Dry run**
 
 A `file_uploaded` event reports `size_bytes`, `part_count`, `prep_seconds` (time spent hashing the file and requesting its upload link), and `upload_seconds` (time spent sending the file to storage). Divide `size_bytes` by `upload_seconds` to get the upload speed.
 
@@ -124,7 +125,8 @@ Admins can change a watcher’s settings from the web app, without going to the 
 Open the watcher’s page and choose the **Settings** tab. It shows:
 
 - **Current settings**: what the watcher is running now, as it last reported. Admins get an **Edit** button here, which opens the form in a dialog with **Save change** and **Preview with recent files**. Saving closes the dialog.
-- **History**: every change, with who made it and when
+- **Delete from the instrument PC**: whether the watcher deletes uploaded files from the PC, after how many days, and what it has done since the setting last changed. Admins get a separate **Edit** button here. This setting belongs to the instrument, so its changes aren’t in **History**, and a past watcher’s page doesn’t show it; see [Delete files from instrument PCs](/docs/delete-files-from-instrument-pcs)
+- **History**: every change to the watcher’s settings, with who made it and when
 - For a watcher before 1.5.0, **Raw config file (YAML)**, folded away at the bottom
 
 You can change:
@@ -190,6 +192,8 @@ Members see the same cards, with the current settings, any notice, and the histo
 
 Each instrument can have at most one active watcher. Deregister the old one when a PC is reimaged or replaced, or to clear “instrument already has an active watcher” on a new install.
 
+If the instrument is set to delete uploaded files from its PC, it goes back to a dry run when the new watcher registers; see [A new PC, or a watcher registered again](/docs/delete-files-from-instrument-pcs#new-watcher).
+
 - **Web app**: open the watcher’s page, choose **Deregister** from its three-dot menu, or choose **Deregister** from the watcher’s row menu in **Settings → Watchers**. The dialog asks you to stop the watcher service on the PC first
 - **API**: `DELETE /api/v1/watchers/:watcherId` (requires `watchers:admin`)
 
@@ -234,6 +238,8 @@ For instruments in [manual upload mode](/docs/concepts#upload-mode), the watcher
 ### When a deleted path gets a new file [#deleted-path-new-file]
 
 The watcher reports each path only once, so a new file that the instrument later writes at a deleted file’s path doesn’t appear on its own. It appears when the watcher reports that path again: after `data-hub-watcher state forget`, or when the watcher starts without its saved record of what it has reported, for example after a reinstall. Data Hub then treats it as a new file if its size or creation time differs from the deleted file’s. On Linux, the modification time stands in for the creation time.
+
+If the watcher [deleted the file from the instrument PC](/docs/delete-files-from-instrument-pcs#deleted-in-data-hub) too, it forgets the path, so a new file there appears on its own. Data Hub then takes it for the deleted file only when it knows the size and creation time of both and they match.
 
 Because Data Hub compares only size and time, two cases can surprise you:
 
