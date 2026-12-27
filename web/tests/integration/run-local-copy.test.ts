@@ -248,18 +248,44 @@ describe("a run's PC copy", () => {
     expect(await state()).toBe("none");
   });
 
-  it("is kept when the run is due and every file was kept", async () => {
-    const run = await seedRun(await seedDeletingInstrument());
+  it("is kept when every file was kept, whatever the setting is now", async () => {
+    const instrument = await seedDeletingInstrument();
+    const run = await seedRun(instrument);
     await seedFile(run, "a.nd2", {
       localKeptReason: "locked",
       localState: "kept",
       localStateAt: daysAgo(1),
     });
+    const kept = { date: null, filesKept: 1, state: "kept" };
+    expect(await getRunLocalCopy(run)).toMatchObject(kept);
+
+    // More days, so the run isn't due any more.
+    await setPolicy(instrument.id, { days: 365 });
+    expect(await getRunLocalCopy(run)).toMatchObject(kept);
+    await setPolicy(instrument.id, { mode: "off" });
+    expect(await getRunLocalCopy(run)).toMatchObject(kept);
+  });
+
+  it("still says what was deleted when retention is turned off partway through a run", async () => {
+    const instrument = await seedDeletingInstrument();
+    const run = await seedRun(instrument);
+    await seedFile(run, "a.nd2", goneAt(1));
+    await seedFile(run, "b.nd2");
+    await seedFile(run, "c.nd2", { localFolder: null });
+    // The watcher isn't done with the run yet.
     expect(await getRunLocalCopy(run)).toMatchObject({
-      date: null,
-      filesKept: 1,
-      state: "kept",
+      filesUnchecked: 2,
+      state: "overdue",
     });
+
+    for (const mode of ["off", "dry_run"] as const) {
+      await setPolicy(instrument.id, { mode });
+      expect(await getRunLocalCopy(run)).toMatchObject({
+        filesDeleted: 1,
+        filesUnchecked: 2,
+        state: "partly_deleted",
+      });
+    }
   });
 });
 
@@ -309,6 +335,7 @@ describe("the REST API", () => {
       files_not_found: 0,
       files_kept: 1,
       files_not_uploaded: 0,
+      files_unchecked: 0,
     });
     const fileOf = (name: string) =>
       body.files.find((file) => file.filename === name);
@@ -414,6 +441,34 @@ describe("the run page", () => {
     await setPolicy(instrument.id, { mode: "delete" });
     const due = await runPage(instrument, run);
     expect(due.timestamps).toContain(">Due to leave the PC ");
+  });
+
+  it("keeps what the watcher did on the page after retention is turned off", async () => {
+    const instrument = await seedDeletingInstrument();
+    const stopped = await seedRun(instrument);
+    await seedFile(stopped, "a.csv", goneAt(1));
+    await seedFile(stopped, "b.csv");
+    await seedFile(stopped, "c.csv");
+    const kept = await seedRun(instrument);
+    await seedFile(kept, "a.csv", {
+      localKeptReason: "changed",
+      localState: "kept",
+      localStateAt: daysAgo(1),
+    });
+    await setPolicy(instrument.id, { mode: "off" });
+
+    const stoppedPage = await runPage(instrument, stopped);
+    expect(stoppedPage.timestamps).toMatch(
+      />Deleted from the PC [^<]*, except 2 files</
+    );
+    expect(stoppedPage.counts).toBe(
+      "0 waiting on the instrument PC · 1 deleted from the instrument PC · 3 uploaded"
+    );
+    const keptPage = await runPage(instrument, kept);
+    expect(keptPage.timestamps).toContain(">Kept on the PC: 1 file<");
+    expect(keptPage.counts).toBe(
+      "0 waiting on the instrument PC · 1 kept on the instrument PC · 1 uploaded"
+    );
   });
 
   it("doesn't call a file deleted when the watcher didn't delete it", async () => {

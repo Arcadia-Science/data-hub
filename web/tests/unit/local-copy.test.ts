@@ -28,10 +28,9 @@ const untouched = (counts: Partial<LocalCopyInput["untouched"]>) => ({
 });
 const FROM_RUNNING_FOLDER = untouched({ runningFolder: 5 });
 const FROM_OTHER_FOLDER = untouched({ otherFolder: 5 });
-// The mode `off` or `dry_run`.
-const NOT_DELETING = { isDeleteMode: false, watcherDeletes: false };
-// The mode `delete` with no watcher, an old one, or one outside production.
-const WATCHER_CANNOT_DELETE = { watcherDeletes: false };
+// The mode `off` or `dry_run`, or `delete` with no watcher, an old one, or one
+// outside production.
+const NOT_DELETING = { watcherDeletes: false };
 
 /** A run of an instrument that deletes, due since yesterday, with no files. */
 function input(overrides: Partial<LocalCopyInput>): LocalCopyInput {
@@ -41,7 +40,6 @@ function input(overrides: Partial<LocalCopyInput>): LocalCopyInput {
     filesKept: 0,
     filesNotFound: 0,
     filesNotUploaded: 0,
-    isDeleteMode: true,
     leftAt: null,
     now: NOW,
     ...untouched({}),
@@ -108,11 +106,29 @@ const CASES: [
     "folder_changed",
     null,
   ],
+  // Some are gone, and the watcher has no plans for the others.
   [
-    "some are gone, others are untouched, and retention is off now",
+    "some are gone, others are unchecked, and retention is off now",
     { ...GONE, ...FROM_RUNNING_FOLDER, ...NOT_DELETING },
-    "none",
-    null,
+    "partly_deleted",
+    LEFT_AT,
+  ],
+  [
+    "some are gone, and nobody knows which folder the others came from",
+    { ...GONE, ...untouched({ unknownFolder: 5 }) },
+    "partly_deleted",
+    LEFT_AT,
+  ],
+  [
+    "some weren't found, others are unchecked, and retention is off now",
+    {
+      ...FROM_OTHER_FOLDER,
+      ...NOT_DELETING,
+      filesNotFound: 3,
+      leftAt: LEFT_AT,
+    },
+    "partly_deleted",
+    LEFT_AT,
   ],
   // folder_changed
   [
@@ -140,34 +156,28 @@ const CASES: [
     PAST,
   ],
   [
-    "they came from another folder in Off or Dry run",
+    "they came from another folder and the watcher doesn't delete",
     { ...FROM_OTHER_FOLDER, ...NOT_DELETING },
-    "none",
-    null,
-  ],
-  [
-    "they came from another folder and the watcher can't delete",
-    { ...FROM_OTHER_FOLDER, ...WATCHER_CANNOT_DELETE },
     "none",
     null,
   ],
   // kept
   ["every file was kept", { filesKept: 2 }, "kept", null],
   [
-    "every file was kept, and there is no watcher now",
-    { ...WATCHER_CANNOT_DELETE, filesKept: 2 },
+    "every file was kept, and the run isn't due any more",
+    { dueAt: AHEAD, filesKept: 2 },
     "kept",
     null,
   ],
   [
-    "every file was kept, and the run isn't due",
-    { dueAt: AHEAD, filesKept: 2 },
-    "none",
+    "every file was kept, and retention is off now",
+    { ...NOT_DELETING, dueAt: null, filesKept: 2 },
+    "kept",
     null,
   ],
   [
-    "every file was kept, in Off or Dry run",
-    { ...NOT_DELETING, filesKept: 2 },
+    "one was kept and the others are unchecked, and retention is off now",
+    { ...FROM_RUNNING_FOLDER, ...NOT_DELETING, filesKept: 1 },
     "none",
     null,
   ],
@@ -199,19 +209,13 @@ const CASES: [
   ],
   ["the date is ahead", { ...FROM_RUNNING_FOLDER, dueAt: AHEAD }, "due", AHEAD],
   [
-    "the date has passed and the watcher can't delete",
-    { ...FROM_RUNNING_FOLDER, ...WATCHER_CANNOT_DELETE },
+    "the date has passed and the watcher doesn't delete",
+    { ...FROM_RUNNING_FOLDER, ...NOT_DELETING },
     "none",
     null,
   ],
   [
-    "the date is ahead and the watcher can't delete",
-    { ...FROM_RUNNING_FOLDER, ...WATCHER_CANNOT_DELETE, dueAt: AHEAD },
-    "none",
-    null,
-  ],
-  [
-    "the date is ahead in Off or Dry run",
+    "the date is ahead and the watcher doesn't delete",
     { ...FROM_RUNNING_FOLDER, ...NOT_DELETING, dueAt: AHEAD },
     "none",
     null,
@@ -246,8 +250,20 @@ describe("deriveLocalCopy", () => {
       filesNotUploaded: 3,
     };
     expect(
-      deriveLocalCopy(input({ ...counts, ...NOT_DELETING, leftAt: LEFT_AT }))
-    ).toEqual({ ...counts, date: LEFT_AT, state: "partly_deleted" });
+      deriveLocalCopy(
+        input({
+          ...counts,
+          ...NOT_DELETING,
+          ...untouched({ otherFolder: 1, runningFolder: 2, unknownFolder: 4 }),
+          leftAt: LEFT_AT,
+        })
+      )
+    ).toEqual({
+      ...counts,
+      date: LEFT_AT,
+      filesUnchecked: 7,
+      state: "partly_deleted",
+    });
   });
 });
 
@@ -271,6 +287,11 @@ describe("the run page's line", () => {
       "Deleted from the PC <date>, except 1,240 files",
     ],
     [
+      "partly deleted, with unchecked files the watcher won't delete",
+      { ...GONE, ...FROM_RUNNING_FOLDER, ...NOT_DELETING, filesKept: 1 },
+      "Deleted from the PC <date>, except 6 files",
+    ],
+    [
       "gone without the watcher deleting any",
       { filesNotFound: 3, leftAt: LEFT_AT },
       "Not found on the PC <date>",
@@ -287,6 +308,11 @@ describe("the run page's line", () => {
     ],
     ["kept, one file", { filesKept: 1 }, "Kept on the PC: 1 file"],
     ["kept, several files", { filesKept: 2 }, "Kept on the PC: 2 files"],
+    [
+      "kept, after retention was turned off",
+      { ...NOT_DELETING, dueAt: null, filesKept: 2 },
+      "Kept on the PC: 2 files",
+    ],
     [
       "from another folder",
       FROM_OTHER_FOLDER,

@@ -14,7 +14,7 @@ export const FILE_LOCAL_COPY = {
 export const RUN_LOCAL_COPY = {
   copy: "What became of the run's files on the instrument PC. It is about the raw files the watcher found in the run. Processed files and files deleted in Data Hub don't count.",
   state:
-    "`deleted`: no file is left on the PC. `partly_deleted`: some are gone, and the others stay because they were kept or aren't uploaded. In both, the files that are gone were deleted by the watcher or weren't found, so check the counts. `folder_changed`: files stay because they came from a folder the watcher no longer runs. `kept`: the run was due, and every file on the PC was kept. `overdue`: the run is due, and the watcher hasn't dealt with its files yet. `due`: the watcher will delete files on the date. `none`: nothing to report, for example because the instrument's retention is `off` or `dry_run`.",
+    "`deleted`: no file is left on the PC. `partly_deleted`: some are gone, and the others stay because they were kept, aren't uploaded, or are unchecked files that the watcher isn't going to delete. In both, the files that are gone were deleted by the watcher or weren't found, so check the counts. `folder_changed`: files stay because they came from a folder the watcher no longer runs. `kept`: every file on the PC is one the watcher kept. `overdue`: the run is due, and the watcher hasn't dealt with its files yet. `due`: the watcher will delete files on the date. `none`: nothing to report, for example because the instrument's retention is `off` or `dry_run` and the watcher never dealt with the run's files. `deleted`, `partly_deleted` and `kept` say what the watcher did, so they stay when retention is turned off. `folder_changed`, `overdue` and `due` need a watcher that deletes.",
   date: "When the last file left the PC (`deleted`, `partly_deleted`), or when the files are due to leave it (`due`, `overdue`). Null in the other states.",
   filesDeleted: "Files the watcher deleted from the PC.",
   filesNotFound:
@@ -22,4 +22,6 @@ export const RUN_LOCAL_COPY = {
   filesKept: "Files that were due and were left on the PC.",
   filesNotUploaded:
     "Files that stay on the PC because they aren't uploaded. The watcher never deletes these. Files whose upload failed because they weren't on the PC (`folder_missing`, `file_missing`) don't count.",
+  filesUnchecked:
+    "Uploaded files whose copy on the PC nobody has checked, so their local state is null. The watcher deletes them only in the states `due` and `overdue`, and then only the ones from the folder it runs.",
 } as const;

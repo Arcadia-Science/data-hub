@@ -497,6 +497,7 @@ vi.mock("@/lib/api/local-deletion/run-copy", () => ({
     filesKept: 1,
     filesNotFound: 2,
     filesNotUploaded: 0,
+    filesUnchecked: 4,
     state: "partly_deleted",
   }),
 }));
@@ -1365,6 +1366,7 @@ describe("MCP Protocol (in-memory)", () => {
       filesKept: 1,
       filesNotFound: 2,
       filesNotUploaded: 0,
+      filesUnchecked: 4,
       state: "partly_deleted",
     });
   });
