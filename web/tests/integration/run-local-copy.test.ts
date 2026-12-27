@@ -157,6 +157,7 @@ describe("a run's PC copy", () => {
       filesKept: 1,
       filesNotFound: 1,
       filesNotUploaded: 1,
+      filesUnchecked: 0,
       state: "partly_deleted",
     });
     // When the last of these files left, not when another was kept.

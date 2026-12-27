@@ -10,9 +10,9 @@ import { countOf } from "@/lib/watchers/local-retention";
 //
 //   deleted          Every file the watcher found in the run is gone from the
 //                    PC.
-//   partly_deleted   Some are gone, and the watcher has nothing more to do with
-//                    the others: each was kept, isn't uploaded, or is one that
-//                    the watcher isn't going to delete.
+//   partly_deleted   Some are gone, and none of `folder_changed`, `overdue` and
+//                    `due` fits. Each of the others was kept, isn't uploaded,
+//                    or is an unchecked one the watcher isn't going to delete.
 //   folder_changed   The watcher deletes files, but the uploaded ones left on
 //                    the PC came from a folder it no longer runs.
 //   kept             Every file left on the PC is one the watcher kept.
@@ -23,9 +23,10 @@ import { countOf } from "@/lib/watchers/local-retention";
 //                    touched in `off` or `dry_run` or with a watcher that can't
 //                    delete, and a run with no files from the PC.
 //
-// `deleted`, `partly_deleted` and `kept` say what the watcher did, so they stay
-// whatever the mode is now. The other three say what it is about to do, so they
-// need a watcher that deletes.
+// `deleted`, `partly_deleted` and `kept` say what the watcher did, so they don't
+// need the mode `delete`. `folder_changed`, `overdue` and `due` say what it is
+// about to do, so they need a watcher that deletes. A run that is partly deleted
+// gets one of those three while it fits.
 export const LOCAL_COPY_STATES = [
   "deleted",
   "partly_deleted",
@@ -63,9 +64,10 @@ export interface LocalCopy extends LocalCopyCounts {
    */
   date: Date | null;
   /**
-   * Uploaded files whose copy on the PC nobody has checked. The state says
-   * whether the watcher will: in `due` and `overdue` it deletes the ones from
-   * the folder it runs, and in the other states none.
+   * Uploaded files whose `local_state` is null. A dry run leaves it null, so
+   * files that only a dry run checked are in here too. In `due` and `overdue`
+   * the watcher will delete the ones from the folder it runs, and in the other
+   * states none.
    */
   filesUnchecked: number;
   state: LocalCopyState;
