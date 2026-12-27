@@ -1,0 +1,81 @@
+"""The pretend PCs as Docker containers on this computer, one for each instrument."""
+
+from __future__ import annotations
+import json
+import os
+import subprocess
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from test_watchers.pc import APP_URL_VARIABLE, INSTRUMENT_VARIABLE, RUN_FOLDER, TOKEN_FILE
+from test_watchers.pcs import Pc
+
+IMAGE = "data-hub-test-watcher"
+_PROJECT = "data-hub-test-watchers"
+_TOKEN_VARIABLE = "TEST_WATCHERS_TOKEN"
+
+
+class PcOff(Exception):
+    """The PC isn't running."""
+
+
+def _name(instrument_id: str) -> str:
+    return f"test-watcher-{instrument_id}"
+
+
+def compose_file(pcs: Iterable[Pc], app_url: str) -> dict[str, Any]:
+    """What `docker compose` runs. It names the variable that holds the token, not the token."""
+    return {
+        "name": _PROJECT,
+        "services": {
+            pc.instrument_id: {
+                "image": IMAGE,
+                "container_name": _name(pc.instrument_id),
+                "hostname": pc.hostname,
+                "environment": {INSTRUMENT_VARIABLE: pc.instrument_id, APP_URL_VARIABLE: app_url},
+                "secrets": [TOKEN_FILE.name],
+                # In memory, so it is empty again after a restart of the container.
+                "tmpfs": [f"{RUN_FOLDER}:mode=1777"],
+                # Docker Desktop has this name already. Docker on Linux doesn't.
+                "extra_hosts": ["host.docker.internal:host-gateway"],
+                "init": True,
+                "restart": "unless-stopped",
+                # The watcher may take a while to stop.
+                "stop_grace_period": "60s",
+                "logging": {"driver": "json-file", "options": {"max-size": "5m", "max-file": "2"}},
+            }
+            for pc in pcs
+        },
+        "secrets": {TOKEN_FILE.name: {"environment": _TOKEN_VARIABLE}},
+    }
+
+
+def up(repo: Path, pcs: Iterable[Pc], app_url: str, token: str) -> None:
+    """Build the image from this checkout, and switch on a fresh container for each PC."""
+    dockerfile = repo / "packages/test-watchers/Dockerfile"
+    subprocess.run(["docker", "build", "-t", IMAGE, "-f", dockerfile, repo], check=True)
+    subprocess.run(
+        ["docker", "compose", "-f", "-", "up", "-d", "--force-recreate", "--remove-orphans"],
+        input=json.dumps(compose_file(pcs, app_url)),
+        env={**os.environ, _TOKEN_VARIABLE: token},
+        text=True,
+        check=True,
+    )
+
+
+def down() -> None:
+    """Stop the watchers, and remove the containers and everything in them."""
+    subprocess.run(["docker", "compose", "-p", _PROJECT, "down"], check=True)
+
+
+def talk(instrument_id: str, *command: str) -> str:
+    """Run one of the commands of `test_watchers.pc` on a PC, and return what it prints."""
+    result = subprocess.run(
+        ["docker", "exec", _name(instrument_id), "python", "-m", "test_watchers.pc", *command],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise PcOff(result.stderr.strip())
+    return result.stdout

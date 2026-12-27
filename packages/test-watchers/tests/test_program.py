@@ -1,0 +1,526 @@
+"""`Program` against a small stand-in for Data Hub and the watcher, with a clock of its own."""
+
+from __future__ import annotations
+import itertools
+import json
+import shutil
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from data_hub_watcher.config_io import load_config
+from data_hub_watcher.constants import state_db_path
+from test_watchers import program
+from test_watchers.api import Api, ApiError, shown
+from test_watchers.cli import help_with
+from test_watchers.mailbox import ask, look
+from test_watchers.pcs import PCS
+from test_watchers.program import Program
+from test_watchers.states import RECIPES, Shown, State
+
+APP_URL = "http://datahub.test"
+PC = PCS["jolene-fplc"]
+SEEDED_SETTINGS = PC.settings(Path("C:/Users/Peanut/Documents"))
+
+
+class CutOff(BaseException):
+    """The program was killed."""
+
+
+class DataHub:
+    """One instrument. It has the rules of the real server that the recipes rely on."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.down = False
+        self.on_call: Callable[[], None] = lambda: None
+        self._ids = itertools.count(1)
+        self.reseed()
+
+    def reseed(self) -> None:
+        """Drop everything, and add a watcher that runs its first settings change."""
+        self.watchers: dict[str, dict[str, Any]] = {}
+        watcher = self.watchers[self._add_watcher()]
+        watcher |= {"status": "watching", "heard": self.now}
+        watcher["revisions"] = [{"revision": 1, "status": "applied", "settings": SEEDED_SETTINGS}]
+
+    def _add_watcher(self) -> str:
+        name = f"watcher-{next(self._ids)}"
+        self.watchers[name] = {
+            "status": "registered",
+            "reason": None,
+            "heard": None,
+            "created": self.now,
+            "deleted": False,
+            "revisions": [],
+        }
+        return name
+
+    def active(self) -> str | None:
+        return next((name for name, each in self.watchers.items() if not each["deleted"]), None)
+
+    # -- the calls of `Api` --
+
+    def _called(self) -> None:
+        self.on_call()
+        if self.down:
+            raise ApiError("Data Hub isn't answering")
+
+    def instrument(self, _instrument_id: str) -> dict[str, Any]:
+        self._called()
+        name = self.active()
+        if name is None:
+            return {"connection": {"state": "offline", "reason": "deregistered"}, "watcher": None}
+        watcher = self.watchers[name]
+        revisions = watcher["revisions"]
+        return {
+            "connection": self._connection(watcher),
+            "watcher": {
+                "id": name,
+                "config_state": revisions[-1]["status"] if revisions else "none",
+            },
+        }
+
+    def _connection(self, watcher: dict[str, Any]) -> dict[str, Any]:
+        silent = self.now - (watcher["heard"] or watcher["created"])
+        match watcher["status"]:
+            case "registered":
+                state, reason = (
+                    ("connecting", None)
+                    if silent <= timedelta(minutes=15)
+                    else ("offline", "never_checked_in")
+                )
+            case "stopped" if watcher["reason"]:
+                state, reason = (
+                    ("restarting", None)
+                    if silent <= timedelta(minutes=15)
+                    else ("offline", "unresponsive")
+                )
+            case "stopped":
+                state, reason = "offline", "stopped"
+            case _ if silent > timedelta(minutes=5):
+                state, reason = "offline", "unresponsive"
+            case "watching":
+                state, reason = "online", None
+            case _:
+                state, reason = "offline", watcher["reason"]
+        return {"state": state, "reason": reason}
+
+    def newest_revision(self, watcher_id: str) -> dict[str, Any] | None:
+        self._called()
+        revisions = self.watchers[watcher_id]["revisions"]
+        return dict(revisions[-1]) if revisions else None
+
+    def register(self, _instrument_id: str, _hostname: str, _os_info: str) -> str:
+        self._called()
+        if self.active():
+            raise ApiError("already has an active watcher", 409)
+        return self._add_watcher()
+
+    def heartbeat(self, watcher_id: str, body: dict[str, Any]) -> None:
+        self._called()
+        watcher = self.watchers.get(watcher_id)
+        if watcher is None or watcher["deleted"]:
+            raise ApiError("not found", 404)
+        watcher |= {
+            "status": body["status"],
+            "reason": body.get("status_reason"),
+            "heard": self.now,
+        }
+
+    def send_settings(self, watcher_id: str, base: int | None, settings: dict[str, Any]) -> None:
+        self._called()
+        revisions = self.watchers[watcher_id]["revisions"]
+        if base != (revisions[-1]["revision"] if revisions else None):
+            raise ApiError("stale revision", 409)
+        for each in revisions:
+            if each["status"] == "pending":
+                each["status"] = "superseded"
+        number = (base or 0) + 1
+        revisions.append({"revision": number, "status": "pending", "settings": settings})
+
+    def save_settings(self, watcher_id: str, base: int | None, settings: dict[str, Any]) -> None:
+        watcher = self.watchers[watcher_id]
+        if watcher["heard"] is None:
+            raise ApiError("update the watcher first", 409)
+        if watcher["revisions"] and watcher["revisions"][-1]["settings"] == settings:
+            raise ApiError("No changes", 400)
+        self.send_settings(watcher_id, base, settings)
+
+    def deregister(self, watcher_id: str) -> None:
+        self._called()
+        self.watchers[watcher_id]["deleted"] = True
+
+
+class Watcher:
+    """What the real watcher does with its config file, local database and watch folder."""
+
+    def __init__(self, data_hub: DataHub, config_folder: Path) -> None:
+        self._data_hub = data_hub
+        self._config_path = config_folder / "config.yaml"
+        self._database = state_db_path(config_folder, "preview")
+        self._up = False
+        self.starts = 0
+
+    def running(self) -> bool:
+        return self._up
+
+    def start(self) -> None:
+        self._data_hub.on_call()
+        assert not self._up
+        self._up = True
+        self.starts += 1
+        self.beat()
+
+    def stop(self) -> None:
+        self._data_hub.on_call()
+        if self._up:
+            self._data_hub.heartbeat(self._id(), {"status": "stopped"})
+        self._up = False
+
+    def kill(self) -> None:
+        self._data_hub.on_call()
+        self._up = False
+
+    def _id(self) -> str:
+        watcher_id = load_config(self._config_path).watcher_id
+        assert watcher_id is not None
+        return watcher_id
+
+    def record(self) -> dict[str, Any] | None:
+        """The settings it runs, and the number of the last change it has seen."""
+        return json.loads(self._database.read_text()) if self._database.exists() else None
+
+    def beat(self) -> None:
+        """One heartbeat, and what the watcher does with the answer."""
+        row = self._data_hub.watchers.get(self._id()) if self._up else None
+        if row is None:
+            return
+        if row["deleted"]:
+            self._up = False
+            return
+        if load_config(self._config_path).api_base_url == f"{APP_URL}/api/v1":
+            self._read_settings(row["revisions"])
+            why_waiting = "no_settings"
+        else:
+            why_waiting = "settings_unavailable"
+        record = self.record()
+        if record and not Path(record["settings"]["watch_directory"]).is_dir():
+            why_waiting = "folder_missing"
+        elif record:
+            why_waiting = None
+        row |= {
+            "status": "waiting" if why_waiting else "watching",
+            "reason": why_waiting,
+            "heard": self._data_hub.now,
+        }
+
+    def _read_settings(self, revisions: list[dict[str, Any]]) -> None:
+        record = self.record()
+        newest = revisions[-1] if revisions else None
+        # It has seen every change up to the one it runs, so a lower number is old news.
+        if newest is None or (record and newest["revision"] <= record["seen"]):
+            return
+        if newest["status"] == "pending":
+            good = Path(newest["settings"]["watch_directory"]).is_dir()
+            newest["status"] = "applied" if good else "rejected"
+        if newest["status"] == "applied":
+            record = {"settings": newest["settings"]}
+        if record:
+            self._database.write_text(json.dumps({**record, "seen": newest["revision"]}))
+
+
+class Lab:
+    """A PC with a program on it, and someone who runs commands."""
+
+    def __init__(self, folder: Path) -> None:
+        self.data_hub = DataHub()
+        self.config_folder = folder / ".data-hub"
+        self.run_folder = folder / "run"
+        self.watch_folder = folder / "Data"
+        self.config_folder.mkdir()
+        self.run_folder.mkdir()
+        self.command_is_there = True
+        self.switch_on()
+
+    @property
+    def api(self) -> Api:
+        return cast("Api", self.data_hub)
+
+    def start_program(self) -> None:
+        """Start the program, which first ends the watcher that an earlier one left."""
+        self.watcher = Watcher(self.data_hub, self.config_folder)
+        self.program = Program(
+            PC,
+            api=self.api,
+            app_url=APP_URL,
+            process=self.watcher,
+            config_folder=self.config_folder,
+            watch_folder=self.watch_folder,
+            run_folder=self.run_folder,
+            sleep=self.sleep,
+            clock=lambda: self.data_hub.now,
+        )
+
+    def switch_on(self) -> None:
+        shutil.rmtree(self.run_folder)
+        self.run_folder.mkdir()
+        self.start_program()
+
+    def sleep(self, seconds: float) -> None:
+        self.data_hub.on_call()
+        self.data_hub.now += timedelta(seconds=seconds)
+        self.watcher.beat()
+        if self.command_is_there and (needs := look(self.run_folder)["needs"]):
+            help_with(self.api, needs)
+
+    def passes(self, seconds: float) -> None:
+        """Let the program work for a while."""
+        until = self.data_hub.now + timedelta(seconds=seconds)
+        while self.data_hub.now < until:
+            self.program.one_pass()
+            self.sleep(5)
+
+    def ask(self, state: State) -> str:
+        return ask(self.run_folder, {"do": "set", "state": state})
+
+    def set(self, state: State) -> None:
+        name = self.ask(state)
+        self.program.one_pass()
+        assert self.answer(name) == {}, look(self.run_folder)
+
+    def answer(self, name: str) -> dict[str, Any] | None:
+        return look(self.run_folder)["answers"].get(name)
+
+    @property
+    def wanted(self) -> str:
+        return look(self.run_folder)["wanted"]
+
+    def shows(self) -> Shown:
+        return shown(self.data_hub.instrument(PC.instrument_id))
+
+    def assert_in(self, state: State) -> None:
+        """Data Hub shows *state*, now or once the time it takes has passed."""
+        recipe = RECIPES[state]
+        now = self.data_hub.now
+        if recipe.shown_after:
+            assert self.shows() != recipe.shows
+            self.data_hub.now += recipe.shown_after + timedelta(seconds=1)
+        assert self.shows() == recipe.shows
+        assert self.watcher.running() == recipe.watcher_runs
+        self.data_hub.now = now
+
+
+@pytest.fixture
+def lab(tmp_path: Path) -> Lab:
+    return Lab(tmp_path)
+
+
+def test_a_pc_that_is_switched_on_takes_over_the_seeded_watcher(lab: Lab) -> None:
+    seeded = lab.data_hub.active()
+    lab.program.one_pass()
+    lab.assert_in(State.ONLINE)
+    assert lab.data_hub.active() == seeded
+    record = lab.watcher.record()
+    assert record is not None and record["settings"] == PC.settings(lab.watch_folder)
+
+
+@pytest.mark.parametrize("target", State)
+def test_every_state_is_reached_from_every_state(lab: Lab, target: State) -> None:
+    for before in State:
+        lab.set(before)
+        lab.set(target)
+        lab.assert_in(target)
+
+
+@pytest.mark.parametrize("target", State)
+def test_a_state_lasts(lab: Lab, target: State) -> None:
+    lab.set(target)
+    shows = lab.shows()
+    lab.passes(4 * 60)
+    assert lab.wanted == target
+    assert lab.shows() == shows
+
+
+@pytest.mark.parametrize("target", State)
+def test_a_program_that_is_killed_anywhere_finishes_after_a_restart(
+    tmp_path: Path, target: State
+) -> None:
+    """Kill it at its first call to Data Hub, the watcher or the clock, then in a new lab at its
+    second, and so on until it gets to the end."""
+    before = State.CHANGE_REJECTED if target is not State.CHANGE_REJECTED else State.STOPPED
+    for cut_at in itertools.count(1):
+        folder = tmp_path / str(cut_at)
+        folder.mkdir()
+        lab = Lab(folder)
+        lab.set(before)
+        name = lab.ask(target)
+        calls = itertools.count(1)
+
+        def cut(calls: itertools.count[int] = calls, cut_at: int = cut_at) -> None:
+            if next(calls) == cut_at:
+                raise CutOff
+
+        lab.data_hub.on_call = cut
+        try:
+            lab.program.one_pass()
+        except CutOff:
+            lab.data_hub.on_call = lambda: None
+            lab.start_program()
+            lab.passes(30)
+            assert lab.answer(name) == {}, cut_at
+            lab.assert_in(target)
+        else:
+            assert cut_at > 5
+            return
+
+
+def test_the_second_of_two_requests_waits_and_then_wins(lab: Lab) -> None:
+    first, second = lab.ask(State.STOPPED), lab.ask(State.FOLDER_MISSING)
+    lab.program.one_pass()
+    lab.assert_in(State.STOPPED)
+    assert (lab.answer(first), lab.answer(second)) == ({}, None)
+    lab.program.one_pass()
+    lab.assert_in(State.FOLDER_MISSING)
+    assert lab.answer(second) == {}
+
+
+@pytest.mark.parametrize("state", State)
+def test_asking_again_starts_over_only_if_the_state_expires(lab: Lab, state: State) -> None:
+    lab.set(state)
+    before = lab.data_hub.active(), lab.watcher.starts, look(lab.run_folder)["reached_at"]
+    lab.data_hub.now += timedelta(minutes=1)
+    lab.watcher.beat()
+    lab.set(state)
+    after = lab.data_hub.active(), lab.watcher.starts, look(lab.run_folder)["reached_at"]
+    if state in (State.CONNECTING, State.RESTARTING):
+        assert after != before
+    else:
+        assert after[:2] == before[:2]
+    lab.assert_in(state)
+
+
+def test_online_brings_back_our_settings(lab: Lab) -> None:
+    lab.set(State.ONLINE)
+    watcher_id = lab.data_hub.active()
+    assert watcher_id is not None
+    changed = {**PC.settings(lab.watch_folder), "upload_parallelism": 9}
+    lab.data_hub.save_settings(watcher_id, 2, changed)
+    lab.watcher.beat()
+    assert (lab.watcher.record() or {})["settings"] == changed
+    lab.set(State.ONLINE)
+    assert (lab.watcher.record() or {})["settings"] == PC.settings(lab.watch_folder)
+
+
+def test_a_request_is_taken_once(lab: Lab) -> None:
+    """The program can be killed after it wrote down a request, and before it removed it."""
+    name = lab.ask(State.CONNECTING)
+    request = lab.run_folder / "requests" / f"{name}.json"
+    content = request.read_text()
+    lab.program.one_pass()
+    registered = lab.data_hub.active()
+    request.write_text(content)
+    lab.program.one_pass()
+    assert lab.data_hub.active() == registered
+    assert not request.exists()
+
+
+@pytest.mark.parametrize("state", State)
+def test_a_reseed_brings_every_state_back_online(lab: Lab, state: State) -> None:
+    lab.set(state)
+    lab.data_hub.reseed()
+    lab.passes(program.CHECK_SECONDS + 30)
+    assert lab.wanted == State.ONLINE
+    lab.assert_in(State.ONLINE)
+
+    # A watcher that kept its database would say it applied this, and not run it.
+    lab.set(State.CHANGE_APPLIED)
+    record = lab.watcher.record()
+    assert record is not None and record["settings"]["upload_parallelism"] == 2
+
+
+@pytest.mark.parametrize("state", State)
+def test_a_deregistered_watcher_enrolls_again_unless_that_is_wanted(lab: Lab, state: State) -> None:
+    lab.set(state)
+    if watcher_id := lab.data_hub.active():
+        lab.data_hub.deregister(watcher_id)
+    lab.passes(program.CHECK_SECONDS + 30)
+    lab.assert_in(State.DEREGISTERED if state is State.DEREGISTERED else State.ONLINE)
+
+
+@pytest.mark.parametrize("state", State)
+def test_a_pc_that_is_switched_off_and_on_goes_online(lab: Lab, state: State) -> None:
+    lab.set(state)
+    lab.switch_on()
+    lab.program.one_pass()
+    assert lab.wanted == State.ONLINE
+    lab.assert_in(State.ONLINE)
+
+
+@pytest.mark.parametrize(
+    ("state", "next_state"),
+    [(State.CONNECTING, State.NEVER_CHECKED_IN), (State.RESTARTING, State.UNRESPONSIVE)],
+)
+def test_a_state_that_expires_turns_into_the_next(
+    lab: Lab, state: State, next_state: State
+) -> None:
+    lab.set(state)
+    lab.passes(14 * 60)
+    assert (lab.wanted, lab.shows()) == (state, RECIPES[state].shows)
+    lab.passes(2 * 60)
+    assert (lab.wanted, lab.shows()) == (next_state, RECIPES[next_state].shows)
+
+
+def test_a_watcher_that_dies_is_started_again(lab: Lab) -> None:
+    lab.set(State.FOLDER_MISSING)
+    lab.watcher.kill()
+    lab.program.one_pass()
+    lab.assert_in(State.FOLDER_MISSING)
+
+
+def test_the_program_waits_out_an_outage(lab: Lab) -> None:
+    name = lab.ask(State.STOPPED)
+    lab.data_hub.down = True
+    lab.passes(30)
+    assert look(lab.run_folder)["problem"] == "Data Hub isn't answering"
+    lab.data_hub.down = False
+    lab.passes(10)
+    assert lab.answer(name) == {}
+    assert look(lab.run_folder)["problem"] is None
+
+
+def test_a_step_for_the_command_waits_until_there_is_one(lab: Lab) -> None:
+    lab.command_is_there = False
+    name = lab.ask(State.DEREGISTERED)
+    lab.program.one_pass()
+    status = look(lab.run_folder)
+    assert (lab.answer(name), status["needs"]) == (None, None)
+    assert "deregister" in status["problem"]
+    lab.assert_in(State.ONLINE)
+
+    # The next command gets it done, and the one that went away is told.
+    lab.command_is_there = True
+    lab.set(State.DEREGISTERED)
+    assert "error" in (lab.answer(name) or {})
+
+
+def test_drop_files_puts_one_run_after_another_in_the_watch_folder(lab: Lab) -> None:
+    lab.set(State.ONLINE)
+    name = ask(lab.run_folder, {"do": "drop-files", "runs": 2})
+    lab.program.one_pass()
+    answer = lab.answer(name)
+    assert answer is not None and len(set(answer["runs"])) == 2
+    files = [path for path in lab.watch_folder.rglob("*") if path.is_file()]
+    assert len(files) == 2 * len(PC.sample_files)
+    lab.assert_in(State.ONLINE)
+
+
+def test_drop_files_needs_a_watch_folder(lab: Lab) -> None:
+    lab.set(State.FOLDER_MISSING)
+    name = ask(lab.run_folder, {"do": "drop-files", "runs": 1})
+    lab.program.one_pass()
+    assert "error" in (lab.answer(name) or {})
+    lab.assert_in(State.FOLDER_MISSING)

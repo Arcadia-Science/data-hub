@@ -27,7 +27,7 @@ Sign in at `/login` using the "Sign in (dev)" button with the seeded `alice@exam
 - **PostgreSQL >= 15** running locally on `127.0.0.1:5432`, with a `postgres` user whose password is `postgres`. The reset and seed scripts refuse any other `DATABASE_URL` (see [web/scripts/README.md](../../web/scripts/README.md)).
 - **Node.js 24** with npm 11. `npm ci` against the committed lockfile fails under npm 10.
 
-Python, AWS CLI, Docker, and SAM are not required for this workflow.
+Python, AWS CLI, Docker, and SAM are not required for this workflow. The optional [test watchers](#test-watchers) need Docker and `uv`.
 
 ## Minimal `.env`
 
@@ -119,7 +119,7 @@ You can also run `npm run db:seed` on its own — it calls the schema-driven `cl
 | Entity | Count | Notes |
 | --- | --- | --- |
 | `user` | 26 | `alice@example.com` (admin) + Bob–Zoe teammates (`@example.com`) |
-| `personal_access_tokens` | 2 | Wildcard scope, no expiry (Alice), and `Lab PC token` (watcher scope), which the pending instrument's watcher registered with |
+| `personal_access_tokens` | 4 | Wildcard scope, no expiry (Alice), `Lab PC token` (watcher scope), which the pending instrument's watcher registered with, and two for the [test watchers](#test-watchers) |
 | `instruments` | 18 | Production catalog (10 active) + 7 made-up active instruments for the watcher states listed below + 1 pending for the activate-instrument UI |
 | `watchers` | 18 | One current watcher for each of the 16 active and pending instruments that have one, plus 2 deregistered watchers. Their states are listed below |
 | `watcher_heartbeats` | ~16,000 | Three watchers have a week of heartbeats: one every minute for Jolene FPLC, and one every five minutes for SpectraMax iD3 Plate Reader and Agilent 4150 TapeStation. Every other watching watcher has about 10, spread over the last hour |
@@ -161,7 +161,7 @@ Some features depend on services that aren't running in this workflow. Each one 
 | Slack channel notifications on new runs | `console.warn` only, no HTTP call | Configure an incoming webhook URL in Settings > Integrations (admins only) |
 | Slack DM notifications / Connect to Slack | `console.warn` only; the "Connect to Slack" button redirects to Slack but the callback will error without credentials | Set `SLACK_BOT_TOKEN`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, or save them under Settings > Integrations |
 | Feedback | The account menu hides Feedback, and sending a report returns an error | An admin saves a Linear OAuth app under Settings > Integrations. See [Set up Linear](first-time-deployment.md#set-up-linear) |
-| Watcher uploads → Lambda → API loop | Not exercised end-to-end; the seed inserts the resulting rows directly. For Lambda-only smoke testing, see [Testing the Lambda end-to-end](#testing-the-lambda-end-to-end) below | Run the watcher (`watcher.md`) and the Lambda (`lambda.md`) end-to-end |
+| Watcher uploads → Lambda → API loop | Not exercised end-to-end; the seed inserts the resulting rows directly. For Lambda-only smoke testing, see [Testing the Lambda end-to-end](#testing-the-lambda-end-to-end) below | [Test watchers](#test-watchers) cover the watcher and the API. Run the Lambda (`lambda.md`) for the rest |
 | Sign in with Google | The button still renders but OAuth callback will 4xx without `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | `vercel env pull` per `getting-started.md` |
 
 ## Testing the Lambda end-to-end
@@ -242,6 +242,62 @@ A few details worth knowing:
 - The matcher in [web/proxy.ts](../../web/proxy.ts) leaves out `/api/local-s3/`. When the proxy runs on a request, Next.js keeps only the first 10 MB of the body, which would cut every 64 MiB watcher upload part short and fail the upload's checksum.
 - The MCP tool at `/mcp/v1` returns a relative `/api/local-s3/...` URL when the mirror is active — browsers resolve it against the current origin, but non-browser MCP clients on localhost may need to prefix with `http://localhost:3000`.
 
+## Test watchers
+
+A seeded watcher is only a row in the database, so it turns Unresponsive about five minutes after a reseed. `test-watchers` puts a real watcher behind each of the 10 instruments that the seed shows as online. Each one runs the watcher from your checkout, in a Docker container with the hostname of that instrument's PC. You can then put any of them into any state the app can show.
+
+You need Docker, `uv sync --all-packages`, the web app running (`make dev`), and a database seeded with `make db-reseed`.
+
+```sh
+uv run test-watchers up --env local                                 # build the image and start all 10
+uv run test-watchers status --env local                             # what the app shows, and what was asked for
+uv run test-watchers set hina-microscope unresponsive --env local
+uv run test-watchers drop-files jolene-fplc --env local             # one new run; --runs 3 for more
+uv run test-watchers down --env local                               # stop them and delete the containers
+```
+
+`up` takes about 10 seconds once the image is built, and always starts over with 10 watchers that are online. Run it again after you change the watcher. The containers start again whenever Docker does, until you run `down`. A `set` usually takes 3 to 10 seconds.
+
+| State | What the app shows | How it gets there |
+| --- | --- | --- |
+| `online` | Online | The watcher runs, with the settings the test watcher sent |
+| `stopped` | Offline: `stopped` | A normal stop |
+| `folder-missing` | Offline: `folder_missing` | Its watch folder is moved away |
+| `no-settings` | Offline: `no_settings` | It is registered again and gets no settings |
+| `settings-unavailable` | Offline: `settings_unavailable` | It loses its local database, and its requests for settings fail |
+| `connecting` | Connecting. After 15 minutes, `never-checked-in` | It is registered again and not started |
+| `never-checked-in` | Offline: `never_checked_in` | The same, 15 minutes ago |
+| `unresponsive` | Offline: `unresponsive` | It was killed 5 minutes ago |
+| `restarting` | Restarting. After 15 minutes, `unresponsive` | It is killed, and Data Hub is told that the PC is restarting. Requested uploads stay queued |
+| `deregistered` | Offline: `deregistered` | It is deregistered |
+| `change-applied` | Online, settings `applied` | A settings change is saved in Data Hub, and it applies it |
+| `change-pending` | Offline: `stopped`, settings `pending` | It is stopped, then a settings change is saved |
+| `change-rejected` | Online, settings `rejected` | A watch folder that doesn't exist is saved |
+
+Two states can't be asked for. "Edited on the PC" needs a watcher older than 1.5.0, and the seeded TapeStation shows it only until its test watcher takes over. "Never had a watcher" is only true of an instrument that never had one, such as Centrifuge C.
+
+What to expect:
+
+- **Every `set` starts from `online`.** It brings the watcher online with its own settings first, so it undoes changes you made in the app, such as new settings.
+- **Asking for the same state again changes nothing**, except for `connecting` and `restarting`, whose 15 minutes start over.
+- **Two commands for one instrument take turns.** The second one waits and wins.
+- **A state lasts** until you ask for another. Restarting the container, a reseed, and deregistering the watcher in the app all bring it back to `online`.
+- **You can reseed while they run.** They come back online by themselves within about a minute. Runs from `drop-files` come back too, because the files are still on the pretend PCs. `up` starts with empty ones.
+- **`unresponsive` and `never-checked-in` are immediate.** The command changes the last heartbeat or the registration time in the database from `DATABASE_URL`, and refuses to unless that database is on your computer.
+- **Files from `drop-files` have realistic names and a line of text inside**, so previews of images and reports don't work. Hina Microscope and Shaker Incubator E are in manual mode, so their files wait until you request them. Uploads need `LOCAL_S3_MIRROR`.
+
+If a watcher does something you don't expect, `docker logs test-watcher-<instrument-id>` has its log and what the test watcher did.
+
+### How test watchers work
+
+The code is in [packages/test-watchers/](../../packages/test-watchers/). It is never published.
+
+- **A program on each PC owns its state** (`program.py`). A command leaves a request for it and waits for the answer. The program writes down what it was asked for before it starts, so one that is killed halfway starts that state again. It keeps this in a folder in memory, which is empty after a restart of the container.
+- **The states are tables** (`states.py`): the steps to each one, what the app shows then, and what it turns into by itself.
+- **Each side has a token.** The watchers have one with the Watcher scopes, which can't deregister a watcher or save a change in Data Hub. When a state needs one of those, the program asks for it and the waiting command does it with its own token.
+- **The tokens survive a reseed**, because nobody stores them. The seed and the command both work them out from `AUTH_SECRET` in `web/.env` ([web/scripts/test-watcher-tokens.ts](../../web/scripts/test-watcher-tokens.ts)). The seed adds them last, so the watchers can't touch data that is still being written. Only `npm run db:seed` adds them, and it refuses any database but `data-hub-local`.
+- **A watcher that gets a new ID also gets a new local database.** After a reseed, settings changes count from 1 again. A watcher that kept its database would take a new change for one it has already seen.
+
 ## Docs screenshots
 
 The screenshots on the docs site are generated. `make docs-screenshots` seeds a separate database, starts the web app on its own port, opens each screen in a headless Chromium, and writes a light and a dark WebP file for it into `docs/site/public/images/`. The workflow [.github/workflows/docs-screenshots.yml](../../.github/workflows/docs-screenshots.yml) runs it on the first of every month and opens a pull request into `staging`. You can also start it from the Actions tab with **Run workflow**.
@@ -283,7 +339,7 @@ A screenshot the script can't take, such as the Claude desktop app in `mcp.png`,
 
 - [web/lib/db/seed.ts](../../web/lib/db/seed.ts) — shared builder functions (`seedDevUser`, `seedInstruments`, `seedRuns`, etc.) plus a schema-driven `clearAll()`.
 - [web/scripts/seed-workspace.ts](../../web/scripts/seed-workspace.ts) — the full seeded workspace, shared by `npm run db:seed` and the docs screenshots, and the variant for staging.
-- [web/scripts/seed-database.ts](../../web/scripts/seed-database.ts) — the entry point that `npm run db:seed` runs.
+- [web/scripts/seed-database.ts](../../web/scripts/seed-database.ts) — the entry point that `npm run db:seed` runs. It also adds the tokens of the [test watchers](#test-watchers).
 - [web/scripts/process-fixtures.ts](../../web/scripts/process-fixtures.ts) — shared probe/spawn logic for the post-seed handler step.
 - [web/scripts/process-seeded-fixtures.ts](../../web/scripts/process-seeded-fixtures.ts) — `npm run db:process-fixtures` entry point for re-running the handler step on demand.
 - [web/scripts/reseed-staging/](../../web/scripts/reseed-staging/) — puts the same data on staging without touching accounts or settings. Only the `Reseed staging` workflow runs it (see [CI and deployment](ci-and-deployment.md#reseed-staging-reseed-stagingyml)).
