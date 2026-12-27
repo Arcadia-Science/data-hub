@@ -76,11 +76,10 @@ beside them. The `conftest.py` at the repo root stops a run with `-n` that selec
 any test marked `@pytest.mark.integration`, with an error that names the fix. A new
 integration test file needs only that mark.
 
-Running the integration tests beside the unit tests would also make some watcher
-tests fail on macOS. Tests in `watcher/tests/test_config_revisions.py` give
-watchdog five or ten seconds to start watching or to report a file, and macOS
-delivered file events more than ten seconds late while `next build` and the test
-server ran.
+Running the integration tests beside the unit tests can also make a watcher test
+fail on macOS. A test in `watcher/tests/test_monitor_root_gone.py` uses the real
+watchdog observer, and macOS has delivered file events more than ten seconds late
+while `next build` and the test server ran.
 
 **Running in one process.** Leave `-n` out, or pass `-n 0`. The tests then run one
 after another in the pytest process, and the output is in order:
