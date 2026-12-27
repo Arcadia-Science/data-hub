@@ -77,7 +77,7 @@ An automatic update stops the service the same way. The watcher tells Data Hub t
 
 Files someone requested with **Upload** stay requested across a restart or an automatic update, and the watcher uploads them once the service is running again. Hover over the watcher’s **Stopped** badge to see how long Data Hub will wait. If the watcher hasn’t checked in 15 minutes after its last heartbeat, Data Hub cancels the requests, the watcher shows **Unresponsive**, and the instrument reads **Offline**.
 
-Thirty minutes after the instrument reads **Offline**, its subscribers are notified; see [When an instrument goes offline](/docs/configure-notifications#instrument-offline). A PC that is shut down every night therefore sends an alert each night.
+Thirty minutes after the instrument reads **Offline**, the people who follow it are notified; see [When an instrument goes offline](/docs/configure-notifications#instrument-offline). A PC that is shut down every night therefore sends an alert each night.
 
 Two stops cancel the requests at once: `service stop`, which leaves the instrument **Offline** with the notice “Uploads from this instrument are paused”, and an update you start by hand with `data-hub-watcher self-update`. [Request uploads](/docs/manage-watchers#request-uploads) lists every case that cancels a request.
 

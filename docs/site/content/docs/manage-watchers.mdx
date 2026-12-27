@@ -6,7 +6,7 @@ contentType: How-to
 
 <Audience>Administrators</Audience>
 
-Each instrument’s watcher has its own page, under the instrument, with the watcher’s activity, health, and settings. **Settings → Watchers** lists every watcher in one table, below the form for choosing which version watchers update to. Publishing a new version is covered in [Roll out watcher releases](/docs/watcher-releases).
+Each instrument’s watcher has its own page, under the instrument, with the watcher’s activity, health, and settings. **Settings → Watchers** lists every watcher in one table, below the **Updates** card that sets which version watchers update to. Publishing a new version is covered in [Roll out watcher releases](/docs/watcher-releases).
 
 Members can open a watcher’s page too, but only to read it. Only admins see the settings form, **Restore**, **Deregister**, and **Settings → Watchers**. [Check that new files will arrive](/docs/browse-runs#check-files-will-arrive) describes what everyone else sees: the instrument’s status badge and its notices.
 
@@ -102,21 +102,20 @@ A watcher that shows amber blocks every few hours, or red blocks in the middle o
 
 ## See every watcher at once [#all-watchers]
 
-**Settings → Watchers**, which only admins see, has the release form from [Roll out watcher releases](/docs/watcher-releases) at the top and the list of **All watchers** below it, one row per instrument’s watcher. The list’s heading shows how far a release has spread, for example “14 out of 16 on the latest version”. It’s green when every watcher runs the latest version or a newer one, and amber otherwise.
+**Settings → Watchers**, which only admins see, has the **Updates** card from [Roll out watcher releases](/docs/watcher-releases) at the top and the list of **All watchers** below it, one row per instrument’s watcher. The badge beside the page title shows how far a release has spread, for example “14 of 16 on the latest version”. It’s green when every watcher runs the latest version or a newer one, and amber otherwise.
 
 The **Active** tab has one row for each watcher:
 
 - **Instrument**: opens the watcher’s page
-- **Computer**: sortable, with a stacked-layers icon when other active watchers share it. Hover over the icon, or focus it with the keyboard, to see how many watchers run on that computer and which instruments
+- **Computer**: sortable, with a **Shared PC** badge when other active watchers share it. Hover over the badge, or focus it with the keyboard, to see how many watchers run on that computer and which instruments
 - **Version**
-- **Status**: the watcher’s [status badge](#watcher-status-badge)
-- **Settings**: **Change pending**, **Change rejected**, **Edited on PC, restart pending**, or a dash when there is nothing to report; see [Change a watcher’s settings](#change-a-watchers-config)
+- **Status**: the watcher’s [status badge](#watcher-status-badge), followed by **Change pending**, **Change rejected**, or **Edited on PC, restart pending** when the watcher’s latest settings change is waiting, was refused, or needs a restart; see [Change a watcher’s settings](#change-a-watchers-config)
 - **Last heartbeat**
 - A three-dot menu with **Deregister**
 
 The **Deregistered** tab lists past watchers, with the **Instrument**, **Computer**, **Last version**, the date it was **Deregistered on**, and who it was **Deregistered by**.
 
-![Settings Watchers page with the release form and the list of all watchers, with a rollout pill and a column for each watcher’s settings](/images/settings-watchers.webp)
+![Settings Watchers page with the rollout badge beside the title, the Updates card, and the list of all watchers with Active and Deregistered tabs](/images/settings-watchers.webp)
 
 ## Change a watcher’s settings [#change-a-watchers-config]
 

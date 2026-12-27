@@ -1,28 +1,19 @@
-import { desc, eq, isNull } from "drizzle-orm";
-import { KeyRound } from "lucide-react";
+import { desc, eq, isNull, sql } from "drizzle-orm";
 import type { Metadata } from "next/types";
 import { Suspense } from "react";
 import { SignInRequired } from "@/components/auth/sign-in-required";
+import { SettingsPageContent } from "@/components/settings/settings-page-content";
+import { SettingsPageHeader } from "@/components/settings/settings-page-header";
 import { CreateTokenDialog } from "@/components/tokens/create-token-dialog";
 import { CreateTokenDisabledButton } from "@/components/tokens/create-token-disabled-button";
-import { DeleteTokenDialog } from "@/components/tokens/delete-token-dialog";
-import { TokenScopeBadges } from "@/components/tokens/token-scope-badges";
+import type { TokenRow } from "@/components/tokens/tokens-table";
 import { TokensTableSkeleton } from "@/components/tokens/tokens-table-skeleton";
-import { Badge } from "@/components/ui/badge";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import { UserAvatar } from "@/components/user-avatar";
+import { TokensView } from "@/components/tokens/tokens-view";
+import { isWatcherToken } from "@/lib/api/watcher-binding";
 import { auth } from "@/lib/auth";
 import { toUserAvatarUser } from "@/lib/avatar-color";
 import { db } from "@/lib/db";
-import { personalAccessTokens, users } from "@/lib/db/schema";
-import { formatRelativeTime } from "@/lib/utils";
+import { personalAccessTokens, users, watchers } from "@/lib/db/schema";
 
 const description =
   "Create and revoke tokens for scripts and tools that call the Data Hub API.";
@@ -54,27 +45,17 @@ export default async function TokensPage() {
   const isAdmin = session.user.isAdmin === true;
 
   return (
-    <div>
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="font-semibold text-lg tracking-tight">
-            Access Tokens
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            {isAdmin
-              ? "Manage personal access tokens for API authentication."
-              : "View personal access tokens for API authentication."}
-          </p>
-        </div>
+    <SettingsPageContent>
+      <SettingsPageHeader
+        description="Scripts and apps use these to call the Data Hub API."
+        title="Access tokens"
+      >
         {isAdmin ? <CreateTokenDialog /> : <CreateTokenDisabledButton />}
-      </div>
-
-      <div className="mt-6">
-        <Suspense fallback={<TokensTableSkeleton withAdmin={isAdmin} />}>
-          <TokensSection isAdmin={isAdmin} />
-        </Suspense>
-      </div>
-    </div>
+      </SettingsPageHeader>
+      <Suspense fallback={<TokensTableSkeleton withAdmin={isAdmin} />}>
+        <TokensSection isAdmin={isAdmin} />
+      </Suspense>
+    </SettingsPageContent>
   );
 }
 
@@ -89,7 +70,11 @@ async function TokensSection({ isAdmin }: { isAdmin: boolean }) {
       scopes: personalAccessTokens.scopes,
       lastUsedAt: personalAccessTokens.lastUsedAt,
       expiresAt: personalAccessTokens.expiresAt,
-      createdAt: personalAccessTokens.createdAt,
+      // Deregistered watchers count, as they do for `tokenMayAdminister`.
+      registeredWatcher: sql<boolean>`exists (
+        select 1 from ${watchers}
+        where ${watchers.registeredByToken} = ${personalAccessTokens.id}
+      )`,
       // NULL when the creator's account was deleted, or when the token
       // predates `created_by`.
       creator: {
@@ -102,123 +87,37 @@ async function TokensSection({ isAdmin }: { isAdmin: boolean }) {
     .from(personalAccessTokens)
     .leftJoin(users, eq(users.id, personalAccessTokens.createdBy))
     .where(isNull(personalAccessTokens.revokedAt))
-    .orderBy(desc(personalAccessTokens.createdAt));
+    // Most recently used first; tokens never used go last, newest first.
+    .orderBy(
+      sql`${personalAccessTokens.lastUsedAt} desc nulls last`,
+      desc(personalAccessTokens.createdAt)
+    );
 
-  const isExpired = (expiresAt: Date | null) =>
-    expiresAt ? expiresAt < new Date() : false;
+  const appTokens: TokenRow[] = [];
+  const watcherTokens: TokenRow[] = [];
+  for (const { creator, registeredWatcher, ...token } of tokens) {
+    const row: TokenRow = {
+      ...token,
+      owner: creator?.id
+        ? toUserAvatarUser({
+            userId: creator.id,
+            name: creator.name,
+            email: creator.email,
+            image: creator.image,
+          })
+        : null,
+    };
+    (isWatcherToken({ registeredWatcher, scopes: token.scopes })
+      ? watcherTokens
+      : appTokens
+    ).push(row);
+  }
 
   return (
-    <>
-      {tokens.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed bg-background py-12 dark:bg-muted">
-          <KeyRound className="size-10 text-muted-foreground/50" />
-          <p className="mt-3 font-medium text-muted-foreground text-sm">
-            No access tokens yet
-          </p>
-          <p className="mt-1 text-muted-foreground/70 text-sm">
-            {isAdmin
-              ? "Create a token to authenticate with the API."
-              : "Ask an admin to create a token for you."}
-          </p>
-        </div>
-      ) : (
-        <div className="rounded-lg border bg-background dark:bg-muted">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Created by</TableHead>
-                <TableHead>Token</TableHead>
-                <TableHead>Scopes</TableHead>
-                <TableHead>Last used</TableHead>
-                <TableHead>Expires</TableHead>
-                <TableHead>Created</TableHead>
-                {isAdmin ? <TableHead className="w-12" /> : null}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {tokens.map((token) => {
-                const avatarUser = token.creator?.id
-                  ? toUserAvatarUser({
-                      userId: token.creator.id,
-                      name: token.creator.name,
-                      email: token.creator.email,
-                      image: token.creator.image,
-                    })
-                  : null;
-                return (
-                  <TableRow key={token.id}>
-                    <TableCell className="max-w-64 font-medium">
-                      <span className="block truncate" title={token.name}>
-                        {token.name}
-                      </span>
-                    </TableCell>
-                    <TableCell>
-                      {avatarUser ? (
-                        <span className="inline-flex items-center gap-2">
-                          <UserAvatar size="sm" user={avatarUser} />
-                          <span className="max-w-40 truncate">
-                            {avatarUser.displayName}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">Unknown</span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <Badge className="font-mono text-xs" variant="secondary">
-                        {token.tokenPrefix}…
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <TokenScopeBadges scopes={token.scopes} />
-                    </TableCell>
-                    <TableCell
-                      className="text-muted-foreground"
-                      suppressHydrationWarning
-                    >
-                      {token.lastUsedAt
-                        ? formatRelativeTime(token.lastUsedAt)
-                        : "Never"}
-                    </TableCell>
-                    <TableCell suppressHydrationWarning>
-                      {token.expiresAt ? (
-                        <span
-                          className={
-                            isExpired(token.expiresAt)
-                              ? "text-destructive"
-                              : "text-muted-foreground"
-                          }
-                        >
-                          {isExpired(token.expiresAt)
-                            ? "Expired"
-                            : formatRelativeTime(token.expiresAt)}
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">Never</span>
-                      )}
-                    </TableCell>
-                    <TableCell
-                      className="text-muted-foreground"
-                      suppressHydrationWarning
-                    >
-                      {formatRelativeTime(token.createdAt)}
-                    </TableCell>
-                    {isAdmin ? (
-                      <TableCell>
-                        <DeleteTokenDialog
-                          tokenId={token.id}
-                          tokenName={token.name}
-                        />
-                      </TableCell>
-                    ) : null}
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-    </>
+    <TokensView
+      appTokens={appTokens}
+      isAdmin={isAdmin}
+      watcherTokens={watcherTokens}
+    />
   );
 }

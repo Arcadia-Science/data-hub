@@ -1,19 +1,13 @@
 "use client";
 
-import {
-  ChevronDown,
-  ChevronsUpDown,
-  ChevronUp,
-  Layers,
-  SearchX,
-} from "lucide-react";
-import { useMemo, useState } from "react";
+import { ChevronDown, ChevronsUpDown, ChevronUp } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
 import { RelativeTime } from "@/components/dashboard/relative-time";
-import { EmptyState } from "@/components/empty-state";
 import { RowControl, RowLink } from "@/components/row-link";
+import { SettingsTable } from "@/components/settings/settings-section";
+import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Table,
   TableBody,
   TableCell,
   TableHead,
@@ -47,55 +41,49 @@ import { watcherPageHref } from "@/lib/watchers/routes";
 /** Placeholder with the active table's columns, so the rows swap in without a shift. */
 export function WatchersTableSkeleton({ rows = 7 }: { rows?: number }) {
   return (
-    <div
+    <SettingsTable
       aria-busy="true"
       aria-label="Loading watchers"
-      className="rounded-lg border bg-background dark:bg-muted"
+      className="min-w-180"
       role="status"
     >
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Instrument</TableHead>
-            <TableHead>Computer</TableHead>
-            <TableHead>Version</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Settings</TableHead>
-            <TableHead>Last heartbeat</TableHead>
-            <TableHead className="w-12">
-              <span className="sr-only">Actions</span>
-            </TableHead>
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead scope="col">Instrument</TableHead>
+          <TableHead scope="col">Computer</TableHead>
+          <TableHead scope="col">Version</TableHead>
+          <TableHead scope="col">Status</TableHead>
+          <TableHead scope="col">Last heartbeat</TableHead>
+          <TableHead className="w-12" scope="col">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {Array.from({ length: rows }).map((_, i) => (
+          <TableRow key={i}>
+            <TableCell>
+              <Skeleton className="h-4 w-40" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-4 w-28" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-4 w-10" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-5 w-16" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="h-4 w-16" />
+            </TableCell>
+            <TableCell>
+              <Skeleton className="ml-auto size-7" />
+            </TableCell>
           </TableRow>
-        </TableHeader>
-        <TableBody>
-          {Array.from({ length: rows }).map((_, i) => (
-            <TableRow className="text-sm" key={i}>
-              <TableCell>
-                <Skeleton className="h-4 w-40" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-24" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-12" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-5 w-24" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-20" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="h-4 w-20" />
-              </TableCell>
-              <TableCell>
-                <Skeleton className="ml-auto size-7" />
-              </TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+        ))}
+      </TableBody>
+    </SettingsTable>
   );
 }
 
@@ -104,10 +92,20 @@ function Dash() {
   return <span className="text-muted-foreground">—</span>;
 }
 
+// Keeps the instrument column at least 12rem wide, so the status badges don't
+// squeeze a name onto two lines. A longer name still wraps.
+function InstrumentName({ children }: { children: ReactNode }) {
+  return <div className="min-w-48">{children}</div>;
+}
+
 /** The computer's name, or a dash when the watcher reported none or a blank one. */
 function ComputerName({ hostname }: { hostname: string | null }) {
   const name = hostname?.trim();
-  return name ? <span className="font-mono text-xs">{name}</span> : <Dash />;
+  return name ? (
+    <span className="whitespace-nowrap font-mono text-xs">{name}</span>
+  ) : (
+    <Dash />
+  );
 }
 
 /** Active watchers, sortable by computer. Rows open the instrument's watcher page. */
@@ -118,93 +116,89 @@ export function ActiveWatchersTable({ rows }: { rows: ActiveWatcherRow[] }) {
     [rows, computerSort]
   );
 
-  if (rows.length === 0) {
-    return <EmptyState icon={SearchX}>No active watchers.</EmptyState>;
-  }
-
   return (
-    <div className="rounded-lg border bg-background dark:bg-muted">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Instrument</TableHead>
-            <TableHead aria-sort={computerSort ?? "none"}>
-              <button
-                className="inline-flex items-center gap-1.5 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => setComputerSort(nextComputerSort(computerSort))}
-                type="button"
-              >
-                Computer
-                <SortIcon sort={computerSort} />
-              </button>
-            </TableHead>
-            <TableHead>Version</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Settings</TableHead>
-            <TableHead>Last heartbeat</TableHead>
-            <TableHead className="w-12">
-              <span className="sr-only">Actions</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {sorted.map((row) => {
-            const marker = sharedComputerMarker(row.sharedComputerWith);
-            return (
-              <TableRow className="relative text-sm" key={row.id}>
-                <TableCell>
-                  <RowLink href={watcherPageHref(row.instrumentId)}>
+    <SettingsTable className="min-w-180">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead scope="col">Instrument</TableHead>
+          <TableHead aria-sort={computerSort ?? "none"} scope="col">
+            <button
+              className="inline-flex items-center gap-1.5 rounded-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => setComputerSort(nextComputerSort(computerSort))}
+              type="button"
+            >
+              Computer
+              <SortIcon sort={computerSort} />
+            </button>
+          </TableHead>
+          <TableHead scope="col">Version</TableHead>
+          <TableHead scope="col">Status</TableHead>
+          <TableHead scope="col">Last heartbeat</TableHead>
+          <TableHead className="w-12" scope="col">
+            <span className="sr-only">Actions</span>
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {sorted.map((row) => {
+          const marker = sharedComputerMarker(row.sharedComputerWith);
+          return (
+            <TableRow className="relative" key={row.id}>
+              <th scope="row">
+                <InstrumentName>
+                  <RowLink
+                    className="font-medium text-sm"
+                    href={watcherPageHref(row.instrumentId)}
+                  >
                     {row.instrumentDisplayName ?? (
                       <span className="font-mono text-muted-foreground">
                         {row.instrumentId}
                       </span>
                     )}
                   </RowLink>
-                </TableCell>
-                <TableCell>
-                  <div className="flex items-center gap-1.5">
-                    <ComputerName hostname={row.hostname} />
-                    {marker ? (
-                      <RowControl className="flex">
-                        <SharedComputerIcon marker={marker} />
-                      </RowControl>
-                    ) : null}
-                  </div>
-                </TableCell>
-                <TableCell className="font-mono text-xs">
-                  {row.watcherVersion ?? <Dash />}
-                </TableCell>
-                <TableCell>
-                  <RowControl>
-                    <WatcherStatusBadge
-                      className="text-xs"
-                      lastOnlineAt={row.lastHeartbeatAt}
-                      reason={row.statusReason}
-                      status={row.effectiveStatus}
-                    />
-                  </RowControl>
-                </TableCell>
-                <TableCell>
+                </InstrumentName>
+              </th>
+              <TableCell>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <ComputerName hostname={row.hostname} />
+                  {marker ? (
+                    <RowControl className="flex">
+                      <SharedComputerBadge marker={marker} />
+                    </RowControl>
+                  ) : null}
+                </div>
+              </TableCell>
+              <TableCell className="font-mono text-xs">
+                {row.watcherVersion ?? <Dash />}
+              </TableCell>
+              <TableCell>
+                <RowControl className="flex flex-wrap items-center gap-1.5">
+                  <WatcherStatusBadge
+                    className="text-xs"
+                    lastOnlineAt={row.lastHeartbeatAt}
+                    reason={row.statusReason}
+                    status={row.effectiveStatus}
+                  />
                   <ConfigStateBadge state={row.configState} />
-                </TableCell>
-                <TableCell>
-                  {row.lastHeartbeatAt ? (
-                    <RelativeTime date={row.lastHeartbeatAt.toISOString()} />
-                  ) : (
-                    <Dash />
-                  )}
-                </TableCell>
-                <TableCell>
-                  <RowControl>
-                    <WatcherActions watcher={row} />
-                  </RowControl>
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </div>
+                </RowControl>
+              </TableCell>
+              <TableCell className="whitespace-nowrap text-muted-foreground">
+                {row.lastHeartbeatAt ? (
+                  <RelativeTime date={row.lastHeartbeatAt.toISOString()} />
+                ) : (
+                  <Dash />
+                )}
+              </TableCell>
+              <TableCell>
+                <RowControl className="ml-auto">
+                  <WatcherActions watcher={row} />
+                </RowControl>
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </SettingsTable>
   );
 }
 
@@ -216,27 +210,24 @@ export function DeregisteredWatchersTable({
 }) {
   const timeZone = useViewerTimeZone();
 
-  if (rows.length === 0) {
-    return <EmptyState icon={SearchX}>No deregistered watchers.</EmptyState>;
-  }
-
   return (
-    <div className="rounded-lg border bg-background dark:bg-muted">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Instrument</TableHead>
-            <TableHead>Computer</TableHead>
-            <TableHead>Last version</TableHead>
-            <TableHead>Deregistered on</TableHead>
-            <TableHead>Deregistered by</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow className="relative text-sm" key={row.id}>
-              <TableCell>
+    <SettingsTable className="min-w-180">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead scope="col">Instrument</TableHead>
+          <TableHead scope="col">Computer</TableHead>
+          <TableHead scope="col">Last version</TableHead>
+          <TableHead scope="col">Deregistered on</TableHead>
+          <TableHead scope="col">Deregistered by</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((row) => (
+          <TableRow className="relative" key={row.id}>
+            <th scope="row">
+              <InstrumentName>
                 <RowLink
+                  className="font-medium text-sm"
                   href={watcherPageHref(row.instrumentId, {
                     watcherId: row.id,
                   })}
@@ -247,39 +238,39 @@ export function DeregisteredWatchersTable({
                     </span>
                   )}
                 </RowLink>
-              </TableCell>
-              <TableCell>
-                <ComputerName hostname={row.hostname} />
-              </TableCell>
-              <TableCell className="font-mono text-xs">
-                {row.watcherVersion ?? <Dash />}
-              </TableCell>
-              <TableCell>
-                {row.deletedAt ? formatDate(row.deletedAt, timeZone) : <Dash />}
-              </TableCell>
-              <TableCell>{row.deregisteredByName ?? <Dash />}</TableCell>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+              </InstrumentName>
+            </th>
+            <TableCell>
+              <ComputerName hostname={row.hostname} />
+            </TableCell>
+            <TableCell className="font-mono text-xs">
+              {row.watcherVersion ?? <Dash />}
+            </TableCell>
+            <TableCell className="text-muted-foreground">
+              {row.deletedAt ? formatDate(row.deletedAt, timeZone) : <Dash />}
+            </TableCell>
+            <TableCell>{row.deregisteredByName ?? <Dash />}</TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </SettingsTable>
   );
 }
 
-// The icon is focusable, so a keyboard user can open its tooltip too. Its
-// accessible name is the count the tooltip leads with.
-function SharedComputerIcon({ marker }: { marker: SharedComputerMarker }) {
+// The badge is focusable, so a keyboard user can open its tooltip too. The
+// tooltip leads with how many watchers run on the computer, then names the
+// others.
+function SharedComputerBadge({ marker }: { marker: SharedComputerMarker }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span
-          aria-label={marker.label}
-          className="inline-flex cursor-default rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          role="img"
+        <Badge
+          className="cursor-default whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring"
           tabIndex={0}
+          variant="secondary"
         >
-          <Layers aria-hidden="true" className="size-3.5" />
-        </span>
+          Shared PC
+        </Badge>
       </TooltipTrigger>
       <TooltipContent className="flex flex-col items-start gap-0.5">
         <p className="font-semibold">{marker.label}</p>
@@ -296,7 +287,7 @@ function ConfigStateBadge({ state }: { state: InstrumentWatcherConfigState }) {
   if (state === "edited_on_pc") {
     return <RestartPendingBadge className="text-xs" />;
   }
-  return <Dash />;
+  return null;
 }
 
 function SortIcon({ sort }: { sort: ComputerSort }) {
