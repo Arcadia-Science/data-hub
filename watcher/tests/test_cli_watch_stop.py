@@ -15,11 +15,13 @@ from __future__ import annotations
 import signal
 import threading
 from collections.abc import Callable, Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
+import yaml
 from click.testing import CliRunner, Result
 
 from data_hub_watcher import cli as cli_module
@@ -29,12 +31,20 @@ from data_hub_watcher.constants import DEREGISTERED_EXIT_CODE, DEREGISTERED_MESS
 from data_hub_watcher.models import (
     ApiErrorDetail,
     ConfigChecksumResponse,
+    ConfigRevisionResponse,
     HeartbeatResponse,
     InstrumentConfig,
     RunDetectionConfig,
-    WatcherConfig,
+    RunningConfig,
 )
-from data_hub_watcher.runtime import ShutdownReason, WatcherSupervisor
+from data_hub_watcher.remote_config import settings_dict
+from data_hub_watcher.runtime import (
+    NO_SETTINGS_REASON,
+    SETTINGS_UNAVAILABLE_REASON,
+    ShutdownReason,
+    WatcherSupervisor,
+)
+from data_hub_watcher.state import AppliedConfig, StateDB
 
 
 class _FakeSupervisor:
@@ -47,9 +57,11 @@ class _FakeSupervisor:
     # the signal to send. Other tests never send one.
     signal_handlers: dict[int, Callable[[int, Any], None]] = {}
     signal_during_start: int | None = None
+    # The settings a real supervisor would find at start: `_stub_watch_command` sets them.
+    running: RunningConfig | None = None
 
     def __init__(self, **kwargs: Any) -> None:
-        self.cfg: WatcherConfig = kwargs["cfg"]
+        self.cfg: RunningConfig | None = _FakeSupervisor.running
         self.waiting_reason: str | None = None
         self.stops: list[dict[str, Any]] = []
         self.stop_requested = threading.Event()
@@ -97,11 +109,20 @@ class _SignalDuringStart(WatcherSupervisor):
         super().start()
 
 
-def _stub_watch_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client: MagicMock) -> None:
-    """Point `watch` at a config for an empty watch folder, and at *client* for the API."""
+def _stub_watch_command(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    client: MagicMock,
+    *,
+    record_settings: bool = True,
+) -> None:
+    """Point `watch` at a config for an empty watch folder, and at *client* for the API.
+
+    With *record_settings* false the PC has no settings yet, as after `init`.
+    """
     watch_dir = tmp_path / "data"
     watch_dir.mkdir()
-    cfg = WatcherConfig(
+    cfg = RunningConfig(
         version=1,
         environment="staging",
         api_base_urls={"staging": "https://staging.example.test/api/v1"},
@@ -114,7 +135,15 @@ def _stub_watch_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, client:
         ),
     )
     config_path = tmp_path / "config.yaml"
-    save_config(cfg, config_path)
+    save_config(cfg.connection(), config_path)
+    _FakeSupervisor.running = cfg
+    # The settings, as a watcher that has run before has them.
+    if record_settings:
+        db = StateDB(tmp_path / "watcher-staging.db")
+        try:
+            db.record_applied_config(AppliedConfig("w-test", 1, settings_dict(cfg.instrument)))
+        finally:
+            db.close()
     monkeypatch.setattr(cli_module, "resolve_config_path", lambda _override: config_path)
     monkeypatch.setattr(cli_module, "load_env", lambda *a, **k: None)
     monkeypatch.setattr(cli_module, "_make_client", lambda *a, **k: client)
@@ -373,6 +402,301 @@ class TestWatchRefusesADeregisteredWatcher:
         assert result.exit_code == 0, result.output
         assert DEREGISTERED_MESSAGE not in " ".join(result.output.split())
         assert len(_FakeSupervisor.instances) == 1
+
+
+class TestWatchDryRunSettings:
+    """`watch --dry-run` scans with the settings `watch` would start with, and says which."""
+
+    def _revision(
+        self,
+        tmp_path: Path,
+        status: str,
+        number: int = 1,
+        pattern: str = "*.txt",
+        folder: str = "data",
+        created_at: datetime | None = None,
+    ) -> ConfigRevisionResponse:
+        return ConfigRevisionResponse(
+            revision=number,
+            source="pc",
+            status=status,
+            settings={
+                "watch_directory": str(tmp_path / folder),
+                "file_patterns": [pattern],
+                "run_detection": {"pattern": r"^([^_]+)", "recursive": False},
+                "upload_mode": "auto",
+                "stability_period_seconds": 5,
+                "max_stability_wait_seconds": 300,
+                "upload_parallelism": 4,
+            },
+            created_at=created_at,
+        )
+
+    @staticmethod
+    def _dry_run(tmp_path: Path) -> Result:
+        """A dry run over one file per pattern, so the run it finds shows whose settings it used.
+
+        PC has `*.csv` (see `_stub_watch_command`), TXT is the default of `_revision`.
+        """
+        for run, suffix in (("PC", "csv"), ("TXT", "txt"), ("RAW", "raw")):
+            (tmp_path / "data" / f"{run}_a.{suffix}").write_text("a\n")
+        return CliRunner().invoke(cli_module.cli, ["watch", "--dry-run"])
+
+    @staticmethod
+    def _put_settings_in_the_file(tmp_path: Path, pattern: str) -> None:
+        config_path = tmp_path / "config.yaml"
+        data = yaml.safe_load(config_path.read_text())
+        data["instrument"].update(
+            watch_directory=str(tmp_path / "data"),
+            file_patterns=[pattern],
+            run_detection={"pattern": r"^([^_]+)", "recursive": False},
+        )
+        config_path.write_text(yaml.safe_dump(data))
+
+    @staticmethod
+    def _store(tmp_path: Path, record: AppliedConfig, *, seen: int = 0) -> None:
+        db = StateDB(tmp_path / "watcher-staging.db")
+        try:
+            db.record_applied_config(record)
+            db.record_config_revision_seen(seen)
+        finally:
+            db.close()
+
+    def test_it_uses_the_settings_on_this_pc_when_data_hub_has_no_newer_ones(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        api_client.list_config_revisions.return_value = [
+            self._revision(tmp_path, "rejected", 2),
+            self._revision(tmp_path, "applied", 1),
+        ]
+
+        result = self._dry_run(tmp_path)
+
+        assert result.exit_code == 0, result.output
+        assert "Run PC (1 file(s))" in result.output
+        assert "Settings used: revision 1, from this PC." in result.output
+
+    def test_a_change_waiting_in_data_hub_comes_first_and_nothing_is_sent(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        # `config edit` saved it while the watcher was stopped.
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        self._put_settings_in_the_file(tmp_path, "*.raw")
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "pending", 2)]
+
+        result = self._dry_run(tmp_path)
+
+        assert result.exit_code == 0, result.output
+        assert "Run TXT (1 file(s))" in result.output
+        assert "Settings used: revision 2, which is waiting in Data Hub." in result.output
+        api_client.create_pc_config_revision.assert_not_called()
+        api_client.report_config_revision_result.assert_not_called()
+        api_client.push_config.assert_not_called()
+        api_client.send_heartbeat.assert_not_called()
+
+    def test_a_waiting_change_the_watcher_would_reject_is_not_used(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        api_client.list_config_revisions.return_value = [
+            self._revision(tmp_path, "pending", 2, folder="gone")
+        ]
+
+        result = self._dry_run(tmp_path)
+
+        assert result.exit_code == 0, result.output
+        assert "`watch` would reject revision 2" in result.output
+        assert "watch_directory not found" in result.output
+        assert "Run PC (1 file(s))" in result.output
+
+    def test_a_waiting_change_that_keeps_a_missing_folder_is_used(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "pending", 2)]
+        (tmp_path / "data").rmdir()
+
+        result = CliRunner().invoke(cli_module.cli, ["watch", "--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "Settings used: revision 2" in result.output
+        assert "`watch` would wait for the folder" in result.output
+
+    def test_a_first_change_for_a_missing_folder_is_used(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        # With no settings on this PC there is nothing to keep, so the watcher takes the change.
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        api_client.list_config_revisions.return_value = [
+            self._revision(tmp_path, "pending", 2, folder="gone"),
+            self._revision(tmp_path, "applied", 1),
+        ]
+
+        result = self._dry_run(tmp_path)
+
+        assert "Settings used: revision 2" in result.output
+        assert "`watch` would wait for the folder" in result.output
+
+    @pytest.mark.parametrize(("number", "expected"), [(3, "PC"), (4, "TXT")])
+    def test_refused_settings_only_give_way_to_a_revision_the_watcher_has_not_seen(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        api_client: MagicMock,
+        number: int,
+        expected: str,
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        on_pc = self._revision(tmp_path, "applied", pattern="*.csv").settings
+        self._store(tmp_path, AppliedConfig("w-test", None, on_pc, "Too many patterns"), seen=3)
+        api_client.list_config_revisions.return_value = [
+            self._revision(tmp_path, "applied", number)
+        ]
+
+        result = self._dry_run(tmp_path)
+
+        assert f"Run {expected} (1 file(s))" in result.output
+
+    def test_a_newer_applied_revision_replaces_the_one_on_this_pc(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "applied", 2)]
+
+        result = self._dry_run(tmp_path)
+
+        assert "Run TXT (1 file(s))" in result.output
+        assert "Settings used: revision 2, the newest applied one in Data Hub." in result.output
+
+    @pytest.mark.parametrize(
+        ("has_time", "minutes", "expected"),
+        [(False, 1, "PC"), (True, -1, "PC"), (True, 1, "TXT")],
+        ids=["no-time", "applied-before", "applied-after"],
+    )
+    def test_settings_only_on_this_pc_win_unless_the_copy_is_out_of_date(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        api_client: MagicMock,
+        has_time: bool,
+        minutes: int,
+        expected: str,
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        now = datetime.now(timezone.utc)
+        on_pc = self._revision(tmp_path, "applied", pattern="*.csv").settings
+        self._store(
+            tmp_path,
+            AppliedConfig("w-test", None, on_pc, unsent_since=now if has_time else None),
+        )
+        api_client.list_config_revisions.return_value = [
+            self._revision(tmp_path, "applied", 5, created_at=now + timedelta(minutes=minutes))
+        ]
+
+        result = self._dry_run(tmp_path)
+
+        assert f"Run {expected} (1 file(s))" in result.output
+
+    def test_the_settings_of_an_old_config_file_come_before_an_applied_revision(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        self._put_settings_in_the_file(tmp_path, "*.raw")
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "applied", 5)]
+
+        result = self._dry_run(tmp_path)
+
+        assert "Run RAW (1 file(s))" in result.output
+        assert "Settings used: the ones in the config file" in result.output
+
+    @pytest.mark.parametrize("error", [ApiError("down"), ValueError("not JSON")])
+    def test_when_the_revisions_cant_be_read_it_uses_this_pcs_settings_and_says_so(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        api_client: MagicMock,
+        error: Exception,
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client)
+        api_client.list_config_revisions.side_effect = error
+
+        result = self._dry_run(tmp_path)
+
+        assert result.exit_code == 0, result.output
+        assert "Could not read the settings in Data Hub" in result.output
+        assert "Run PC (1 file(s))" in result.output
+
+    def test_when_nothing_can_be_read_it_fails(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        api_client.list_config_revisions.side_effect = ApiError("down")
+
+        result = self._dry_run(tmp_path)
+
+        assert result.exit_code == 1
+        assert "the ones in Data Hub could not be read: down" in result.output
+
+    @pytest.mark.parametrize("status", ["pending", "applied"])
+    def test_before_the_first_start_it_uses_the_settings_in_data_hub(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock, status: str
+    ) -> None:
+        # `init` sent the settings as revision 1, and the watcher hasn't started since.
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, status)]
+
+        result = self._dry_run(tmp_path)
+
+        assert result.exit_code == 0, result.output
+        assert "Settings used: revision 1" in result.output
+        assert "Run TXT (1 file(s))" in result.output
+
+    def test_with_no_settings_anywhere_it_says_the_watcher_would_wait(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api_client: MagicMock
+    ) -> None:
+        _stub_watch_command(monkeypatch, tmp_path, api_client, record_settings=False)
+        api_client.list_config_revisions.return_value = [self._revision(tmp_path, "rejected")]
+
+        result = CliRunner().invoke(cli_module.cli, ["watch", "--dry-run"])
+
+        assert result.exit_code == 0, result.output
+        assert "no settings on this PC or in Data Hub yet" in " ".join(result.output.split())
+        assert "Dry run complete" in result.output
+
+
+class TestWaitingLine:
+    """What `watch` prints when the supervisor starts in its waiting state."""
+
+    @pytest.mark.parametrize(
+        ("reason", "has_settings", "expected"),
+        [
+            (NO_SETTINGS_REASON, False, "once the watcher has its settings"),
+            (SETTINGS_UNAVAILABLE_REASON, False, "once the watcher has its settings"),
+            ("watch_directory not found: X:/gone", True, "once the folder exists"),
+        ],
+        ids=["no-settings", "settings-not-loaded", "folder"],
+    )
+    def test_it_says_what_the_watcher_waits_for(
+        self,
+        watch_until: Callable[[str], Result],
+        monkeypatch: pytest.MonkeyPatch,
+        reason: str,
+        has_settings: bool,
+        expected: str,
+    ) -> None:
+        def start(supervisor: _FakeSupervisor) -> None:
+            supervisor.waiting_reason = reason
+            if not has_settings:
+                supervisor.cfg = None
+
+        monkeypatch.setattr(_FakeSupervisor, "start", start)
+
+        result = watch_until("ctrl_c")
+
+        assert result.exit_code == 0, result.output
+        assert f"Waiting: {reason.rstrip('.')}. Heartbeats continue" in result.output
+        assert expected in result.output
 
 
 class TestStopDuringStartUp:

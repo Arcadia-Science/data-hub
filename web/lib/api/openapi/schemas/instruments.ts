@@ -70,7 +70,7 @@ export const instrumentWatcher = z
       .string()
       .nullable()
       .describe(
-        "Why the watcher is waiting (the missing folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
+        "Why the watcher is waiting (`no_settings` when it has no settings, `settings_unavailable` when it couldn't load them, otherwise the problem with its watch folder), or why it stopped for a restart (`system_shutdown` or `auto_update`). The reason stays while the status reads `stale`."
       ),
     last_heartbeat_at: isoDateTime.nullable(),
     watch_directory: z
@@ -78,12 +78,14 @@ export const instrumentWatcher = z
       .nullable()
       .optional()
       .describe(
-        "The folder the watcher watches. Needs scope `watchers:read`; left out without it."
+        "The folder the watcher watches, from the settings it runs. A change still waiting for the watcher (`config_state` is `pending`) shows here once the watcher applies it. Needs scope `watchers:read`; left out without it."
       ),
     file_patterns: z
       .array(z.string())
-      .describe("File patterns from the watcher's config, in config order."),
-    upload_mode: uploadModeSchema,
+      .describe("File patterns from the settings the watcher runs, in order."),
+    upload_mode: uploadModeSchema.describe(
+      "The upload mode in the settings the watcher runs."
+    ),
     config_state: z
       .enum(WATCHER_CONFIG_STATES)
       .describe(
@@ -111,7 +113,9 @@ export const instrumentConnection = z
     reason: z
       .enum(CONNECTION_REASONS)
       .nullable()
-      .describe("Why the instrument is offline. Null in every other state."),
+      .describe(
+        "Why the instrument is offline. Null in every other state. `folder_missing`, `no_settings` and `settings_unavailable` are a running watcher that waits: for its watch folder, for settings, which `data-hub-watcher config edit` on the instrument PC sends, or to load settings it couldn't load, which it tries again at each heartbeat."
+      ),
   })
   .openapi("InstrumentConnection", {
     description: "Whether new files can reach Data Hub, and why not.",

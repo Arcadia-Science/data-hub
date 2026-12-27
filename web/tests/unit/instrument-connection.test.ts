@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   AUTO_UPDATE_STATUS_REASON,
   computeEffectiveStatus,
+  NO_SETTINGS_STATUS_REASON,
+  SETTINGS_UNAVAILABLE_STATUS_REASON,
   SYSTEM_SHUTDOWN_STATUS_REASON,
 } from "@/lib/api/watcher-status";
 import {
@@ -347,6 +349,30 @@ describe("instrument badge table", () => {
     },
     {
       row: 7,
+      name: "waiting for settings, with a recent heartbeat",
+      instrumentStatus: "active",
+      watcher: {
+        status: "waiting",
+        reason: NO_SETTINGS_STATUS_REASON,
+        ageMs: MINUTE,
+      },
+      badge: "offline",
+      reason: "no_settings",
+    },
+    {
+      row: 7,
+      name: "waiting to load its settings, with a recent heartbeat",
+      instrumentStatus: "active",
+      watcher: {
+        status: "waiting",
+        reason: SETTINGS_UNAVAILABLE_STATUS_REASON,
+        ageMs: MINUTE,
+      },
+      badge: "offline",
+      reason: "settings_unavailable",
+    },
+    {
+      row: 7,
       name: "waiting for its folder, but silent for 10 minutes (Unresponsive)",
       instrumentStatus: "active",
       watcher: { status: "waiting", reason: "D:\\Exports", ageMs: 10 * MINUTE },
@@ -434,6 +460,45 @@ describe("computeConnection", () => {
         0
       )
     ).toEqual({ state: "offline", reason: "stopped" });
+  });
+
+  it("tells a watcher waiting for settings from one waiting for its folder", () => {
+    // Watcher 1.5.0 sends the codes `no_settings` and `settings_unavailable`.
+    // Any other reason is the watcher's own words about its folder, whatever
+    // they say.
+    expect(
+      computeConnection(
+        {
+          status: "waiting",
+          statusReason: NO_SETTINGS_STATUS_REASON,
+          lastHeartbeatAt: NOW,
+        },
+        0
+      )
+    ).toEqual({ state: "offline", reason: "no_settings" });
+    expect(
+      computeConnection(
+        {
+          status: "waiting",
+          statusReason: SETTINGS_UNAVAILABLE_STATUS_REASON,
+          lastHeartbeatAt: NOW,
+        },
+        0
+      )
+    ).toEqual({ state: "offline", reason: "settings_unavailable" });
+    for (const statusReason of [
+      "watch_directory not found: D:\\Exports",
+      "No settings yet. Run `data-hub-watcher config edit` on this PC.",
+      null,
+    ]) {
+      expect(
+        computeConnection(
+          { status: "waiting", statusReason, lastHeartbeatAt: NOW },
+          0
+        ),
+        String(statusReason)
+      ).toEqual({ state: "offline", reason: "folder_missing" });
+    }
   });
 
   it("says a stale watcher with no heartbeat at all never checked in", () => {

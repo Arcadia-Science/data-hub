@@ -15,6 +15,7 @@ import { SettingValue } from "@/components/watchers/setting-value";
 import { WatcherConfigHistory } from "@/components/watchers/watcher-config-history";
 import {
   ConfigStateNotice,
+  RefusedSettingsCallout,
   UnreadableConfigCallout,
 } from "@/components/watchers/watcher-config-status";
 import { WatcherYamlDisclosure } from "@/components/watchers/watcher-yaml-disclosure";
@@ -26,6 +27,7 @@ import type { WatcherDetail } from "@/lib/api/watchers";
 import {
   changePickupTime,
   configNoticeKind,
+  runsRefusedSettings,
 } from "@/lib/watchers/config-notice";
 import { currentSettingsRows } from "@/lib/watchers/current-settings";
 
@@ -40,11 +42,33 @@ function noticeFor(state: WatcherConfigState) {
   return kind && revision ? { kind, revision } : null;
 }
 
+/** What Current settings says when there are no settings to show. */
+function noSettingsText(
+  state: WatcherConfigState,
+  configYaml: string | null,
+  refused: boolean
+) {
+  if (refused) {
+    return "Data Hub can't show the settings this watcher runs, because it refused them.";
+  }
+  if (state.settingsOnServer) {
+    return "The watcher hasn't applied any settings yet.";
+  }
+  return configYaml
+    ? "The watcher's config file couldn't be read. The raw YAML is below."
+    : "No config pushed yet.";
+}
+
 /**
  * The watcher's Settings tab: the one notice for the latest settings state,
  * what the watcher is running, the edit form (admins, current watcher only),
  * the change history, and the raw YAML. A member, or anyone looking at a past
- * watcher, gets no form and no Restore.
+ * watcher, gets no form and no Restore. Watcher 1.5.0 and later keep their
+ * settings only in revisions and stop pushing `config.yaml`, so for them the
+ * tab leaves out the raw YAML an older version pushed and the callout about
+ * reading it. When such a watcher runs settings Data Hub refused, another
+ * callout says so. Until such a watcher applies a revision, Current settings
+ * still shows the settings in that YAML, if Data Hub can read them.
  */
 export function WatcherConfig({
   watcher,
@@ -62,20 +86,26 @@ export function WatcherConfig({
   /** Puts the cursor in this field of the edit form on load. */
   focusField?: "watch_directory";
 }) {
-  const { running } = state;
+  const { running, settingsOnServer } = state;
   const isPast = watcher.deletedAt !== null;
   const canEdit = isAdmin && !isPast;
   // A past watcher will never pick a change up or restart, so a notice about
   // one would mislead. Its history still shows every revision's state.
   const notice = isPast ? null : noticeFor(state);
+  const refused = runsRefusedSettings(state, watcher.statusReason);
   const pickupTime = changePickupTime(watcher.effectiveStatus);
 
   return (
     <div className="flex flex-col gap-5">
-      <UnreadableConfigCallout
-        hasSettings={state.baseSettings !== null}
-        problem={state.reportedProblem}
-      />
+      {settingsOnServer ? null : (
+        <UnreadableConfigCallout
+          hasSettings={state.baseSettings !== null}
+          problem={state.reportedProblem}
+        />
+      )}
+      {refused && !isPast ? (
+        <RefusedSettingsCallout problem={state.reportedProblem} />
+      ) : null}
       {notice ? (
         <ConfigStateNotice
           kind={notice.kind}
@@ -130,9 +160,7 @@ export function WatcherConfig({
             </dl>
           ) : (
             <EmptyState icon={FileText} size="compact">
-              {watcher.configYaml
-                ? "The watcher's config file couldn't be read. The raw YAML is below."
-                : "No config pushed yet."}
+              {noSettingsText(state, watcher.configYaml, refused)}
             </EmptyState>
           )}
         </CardContent>
@@ -142,7 +170,9 @@ export function WatcherConfig({
         <CardHeader>
           <CardTitle>History</CardTitle>
           <CardDescription>
-            Every change, from Data Hub or from the config file on the PC.
+            {settingsOnServer
+              ? "Every change, from Data Hub or from the instrument PC."
+              : "Every change, from Data Hub or from the config file on the PC."}
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
@@ -154,7 +184,7 @@ export function WatcherConfig({
             savedSettings={state.savedSettings}
             watcherId={watcher.id}
           />
-          {watcher.configYaml ? (
+          {watcher.configYaml && !settingsOnServer ? (
             <div className="border-t pt-4">
               <WatcherYamlDisclosure>
                 <div className="relative">

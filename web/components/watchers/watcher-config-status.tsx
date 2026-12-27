@@ -133,9 +133,8 @@ export function ConfigStateNotice({
   if (kind === "pending") {
     return (
       <WatcherNotice icon={Info} title="Change pending" tone="info">
-        {pendingChangeAuthor(revision.createdBy, viewerUserId)} saved a change{" "}
-        {time}. The watcher picks it up {pickupTime}, then Current settings
-        updates.
+        {pendingChangeAuthor(revision, viewerUserId)} saved a change {time}. The
+        watcher picks it up {pickupTime}, then Current settings updates.
       </WatcherNotice>
     );
   }
@@ -192,6 +191,31 @@ export function UnreadableConfigCallout({
           <code>data-hub-watcher config edit</code>. Until then, edits made on
           the PC aren&apos;t recorded here
           {hasSettings ? "." : ", and there are no settings to edit here."}
+        </span>
+      </AlertDescription>
+    </Alert>
+  );
+}
+
+/**
+ * Says that the watcher (1.5.0 and later) runs settings Data Hub refused, and
+ * why. Such a watcher no longer reads its settings from `config.yaml`, so the
+ * fix is `config edit`, not the file. See `runsRefusedSettings`.
+ */
+export function RefusedSettingsCallout({
+  problem,
+}: {
+  problem: string | null;
+}) {
+  return (
+    <Alert>
+      <CircleAlert />
+      <AlertTitle>Data Hub refused the settings this watcher runs</AlertTitle>
+      <AlertDescription className="flex flex-col gap-2">
+        <span className="break-words font-mono text-xs">{problem}</span>
+        <span>
+          Run <code>data-hub-watcher config edit</code> on the instrument PC to
+          fix them.
         </span>
       </AlertDescription>
     </Alert>

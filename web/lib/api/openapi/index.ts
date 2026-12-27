@@ -72,8 +72,10 @@ export {
 } from "./schemas/runs";
 export { searchResponse } from "./schemas/search";
 export {
+  createPcConfigRevisionBody,
   createWatcherConfigRevisionBody,
   heartbeatBody,
+  pcConfigRevisionCreated,
   registerWatcherBody,
   uploadFailuresBody,
   uploadFailuresResponse,

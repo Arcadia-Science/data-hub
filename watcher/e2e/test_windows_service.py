@@ -539,7 +539,8 @@ def test_a_config_revision_is_applied_inside_the_running_service(
         return admin.config_revision(pc.watcher_id, number)["status"] == "applied"
 
     wait_until(applied, 60, lambda: server.dump(pc.watcher_id), what="the revision to be applied")
-    assert pc.load_config().instrument.upload_mode == "manual"
+    record = pc.applied_config()
+    assert record is not None and record.settings["upload_mode"] == "manual"
     # The SCM never saw it stop: same process, still `RUNNING`, no stop event.
     status = pc.service_status()
     assert status is not None

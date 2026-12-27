@@ -14,22 +14,14 @@ import yaml
 
 from data_hub_watcher.cli import _make_client
 from data_hub_watcher.config_io import load_config, save_config
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
+from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
 
 PREVIEW_URL = "https://data-hub-git-my-branch.vercel.app/api/v1"
 
 
-def _make_instrument(tmp_path: Path) -> InstrumentConfig:
-    """Return a minimal valid InstrumentConfig rooted in *tmp_path*."""
-    watch_dir = tmp_path / "data"
-    watch_dir.mkdir()
-    (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
-    return InstrumentConfig(
-        id="test-instrument",
-        watch_directory=watch_dir,
-        file_patterns=["*.csv"],
-        run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
-    )
+def _make_instrument(tmp_path: Path) -> InstrumentIdentity:
+    """Return the instrument part of a config.yaml."""
+    return InstrumentIdentity(id="test-instrument")
 
 
 # ------------------------------------------------------------------

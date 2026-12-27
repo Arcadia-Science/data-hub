@@ -8,7 +8,7 @@ contentType: How-to
 
 Three settings decide which files become a run and when they leave the instrument PC: run detection, the stability period, and the upload mode. This page explains how to choose them. [Watcher configuration](/docs/configuration-reference) lists every field and its allowed values.
 
-Admins can change these on the **Settings** tab of the instrument’s watcher page; see [Change a watcher’s settings](/docs/manage-watchers#change-a-watchers-config). On the PC, set them during `data-hub-watcher init`, with `data-hub-watcher config edit`, or by editing `~/.data-hub/config.yaml` and restarting the watcher.
+Admins can change these on the **Settings** tab of the instrument’s watcher page; see [Change a watcher’s settings](/docs/manage-watchers#change-a-watchers-config). On the PC, set them during `data-hub-watcher init`, or change them with `data-hub-watcher config edit`. From watcher 1.5.0 they live in Data Hub, not in `~/.data-hub/config.yaml`, and a running watcher applies a change without a restart.
 
 ## Group files into runs
 

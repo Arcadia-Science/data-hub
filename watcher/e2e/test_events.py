@@ -44,7 +44,7 @@ def event_posts(proxy: FaultProxy) -> list[RecordedRequest]:
     "reporter.queue->flushed_on_heartbeat",
     "event.watcher_started->emitted",
     "event.watcher_stopped->emitted",
-    "event.config_synced->emitted",
+    "event.config_revision_applied->recorded",
     "event.run_reported->emitted",
     "event.file_uploaded->emitted",
 )
@@ -61,9 +61,9 @@ def test_events_queued_between_ticks_are_sent_together_on_the_next_one_in_order(
     pc.start()
     started = server.wait_for_event(pc.watcher_id, event_type="watcher_started")
     assert started.message.startswith(pc.started_prefix)
-    synced = server.wait_for_event(pc.watcher_id, event_type="config_synced")
-    assert synced.details == {"trigger": "startup"}
-    assert synced.message == "Config synced (trigger=startup)"
+    # The server stored this one when the start reported revision 1 (the settings `init`
+    # sent) as applied.
+    server.wait_for_revision_applied(pc.watcher_id, 1)
     seen = server.last_event_id(pc.watcher_id)
     posts = len(event_posts(proxy))
 
@@ -126,7 +126,6 @@ def test_a_batch_that_cannot_reach_the_server_is_kept_and_the_next_flush_sends_i
     server.wait_for_watcher_status(pc.watcher_id, "watching")
     # ... and the next tick sends the batch it could not send, as it was.
     server.wait_for_event(pc.watcher_id, event_type="watcher_started")
-    server.wait_for_event(pc.watcher_id, event_type="config_synced")
     assert server.events(pc.watcher_id, kind="events_dropped") == []
 
 
@@ -160,8 +159,8 @@ def test_a_batch_that_the_server_fails_on_every_time_is_dropped_after_three_flus
     server.wait_for_watcher_status(pc.watcher_id, "watching")
     # ... and the next tick says that events were lost, and since when.
     dropped = server.wait_for_event(pc.watcher_id, event_type="error", kind="events_dropped")
-    assert dropped.details["dropped_count"] == 2  # `config_synced` and `watcher_started`
-    assert dropped.message == "Dropped 2 watcher event(s) due to API errors"
+    assert dropped.details["dropped_count"] == 1  # `watcher_started`
+    assert dropped.message == "Dropped 1 watcher event(s) due to API errors"
     assert server.events(pc.watcher_id, event_type="watcher_started") == []
 
     # Events that come after it are stored normally.
@@ -195,9 +194,9 @@ def test_a_batch_the_server_refuses_is_dropped_and_the_next_flush_reports_the_ga
     server.wait_for_watcher_status(pc.watcher_id, "watching")
     # ... and the next tick says that events were lost, and since when.
     dropped = server.wait_for_event(pc.watcher_id, event_type="error", kind="events_dropped")
-    assert dropped.details["dropped_count"] == 2  # `config_synced` and `watcher_started`
+    assert dropped.details["dropped_count"] == 1  # `watcher_started`
     assert dropped.details["since"]
-    assert dropped.message == "Dropped 2 watcher event(s) due to API errors"
+    assert dropped.message == "Dropped 1 watcher event(s) due to API errors"
     assert server.events(pc.watcher_id, event_type="watcher_started") == []
 
     # Events that come after it are stored normally, after the report of the gap.

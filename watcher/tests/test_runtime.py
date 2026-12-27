@@ -51,7 +51,7 @@ from data_hub_watcher.models import (
     ApiErrorDetail,
     InstrumentConfig,
     RunDetectionConfig,
-    WatcherConfig,
+    RunningConfig,
     WatcherResponse,
 )
 from data_hub_watcher.monitor import FileMonitor
@@ -81,12 +81,10 @@ def _make_config(
     *,
     upload_mode: Literal["auto", "manual"],
     watcher_id: str | None = "w-test",
-) -> WatcherConfig:
-    """Build a minimal valid `WatcherConfig` rooted in *tmp_path*."""
+) -> RunningConfig:
+    """Build a minimal valid `RunningConfig` rooted in *tmp_path*."""
     watch_dir = tmp_path / "data"
     watch_dir.mkdir()
-    # Give the watch dir one matching file so `WatcherConfig` doesn't
-    # emit the "no files match" warning during validation.
     (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
     instrument = InstrumentConfig(
         id="test-instrument",
@@ -95,7 +93,7 @@ def _make_config(
         upload_mode=upload_mode,
         run_detection=RunDetectionConfig(pattern=r"^([^_]+)", recursive=False),
     )
-    return WatcherConfig(
+    return RunningConfig(
         version=1,
         environment="staging",
         watcher_ids={"staging": watcher_id} if watcher_id else {},
@@ -1349,11 +1347,11 @@ class TestBuildRuntimeBaselineSeeding:
         *,
         environment: str,
         initial_scan: Literal["full", "new-only"] | None = None,
-    ) -> WatcherConfig:
+    ) -> RunningConfig:
         watch_dir = tmp_path / "data"
         watch_dir.mkdir(exist_ok=True)
         (watch_dir / "RUN001_sample.csv").write_text("a,b\n1,2\n")
-        return WatcherConfig(
+        return RunningConfig(
             version=1,
             environment=environment,  # ty: ignore[invalid-argument-type]
             api_base_urls={environment: "https://x.example/api/v1"}

@@ -77,6 +77,44 @@ describe("instrumentProblemNotice by reason", () => {
     );
   });
 
+  it("no_settings says to run config edit on the PC, and offers no Change folder", () => {
+    for (const isAdmin of [true, false]) {
+      const n = notice({ connection: offline("no_settings"), isAdmin });
+      expect(n?.title).toBe("The watcher has no settings");
+      expect(n && bodyText(n)).toBe(
+        "The watcher on LAB-PC-01 has no settings yet, so it isn't picking up new files. Run data-hub-watcher config edit on the instrument PC to set them."
+      );
+      // The command is its own part, so the page can set it in monospace.
+      expect(n?.body).toContainEqual({ code: "data-hub-watcher config edit" });
+      // The Settings tab needs settings to start from, so it can't help.
+      expect(n?.actions).toEqual(["see_details"]);
+    }
+  });
+
+  it("no_settings leaves out the computer when it isn't known", () => {
+    const n = notice({
+      connection: offline("no_settings"),
+      watcher: { ...WATCHER, hostname: null },
+    });
+    expect(n && bodyText(n)).toBe(
+      "The watcher has no settings yet, so it isn't picking up new files. Run data-hub-watcher config edit on the instrument PC to set them."
+    );
+  });
+
+  it("settings_unavailable says the watcher tries again, and offers only See details", () => {
+    for (const isAdmin of [true, false]) {
+      const n = notice({
+        connection: offline("settings_unavailable"),
+        isAdmin,
+      });
+      expect(n?.title).toBe("The watcher can't load its settings");
+      expect(n && bodyText(n)).toBe(
+        "The watcher on LAB-PC-01 couldn't load its settings, so it isn't picking up new files. It tries again at each check-in. If this lasts, see the watcher's log on the instrument PC."
+      );
+      expect(n?.actions).toEqual(["see_details"]);
+    }
+  });
+
   it("unresponsive says when the watcher last checked in, for admins and members", () => {
     for (const isAdmin of [true, false]) {
       const n = notice({ connection: offline("unresponsive"), isAdmin });

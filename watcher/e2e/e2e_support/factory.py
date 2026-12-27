@@ -14,7 +14,8 @@ from data_hub_shared.testing import IntegrationEnv, seed_instruments
 from data_hub_shared.testing_proxy import FaultProxy
 from data_hub_watcher import testing_overrides
 from data_hub_watcher.api_client import DataHubClient
-from data_hub_watcher.models import InstrumentConfig, RunDetectionConfig, WatcherConfig
+from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
+from e2e_support.admin import revision_settings
 from e2e_support.drivers import (
     DEFAULT_ENVIRONMENT,
     DEFAULT_TIMER_OVERRIDES,
@@ -57,9 +58,12 @@ class WatcherFactory:
 
     ``watcher()`` returns a :class:`WatcherDriver` (of the kind the run uses, see
     ``$DATA_HUB_E2E_DRIVER``) for a PC that is set up like a real one after ``init``:
-    ``config.yaml`` written with the watcher's own ``save_config``, an env file with its API
-    key and the fast test overrides, and a watcher registered with the server (so
-    ``driver.watcher_id`` is set). It is not started. Call ``driver.start()``.
+    ``config.yaml`` written with the watcher's own ``save_config`` (only how to reach Data
+    Hub, as watcher 1.5.0 writes it), an env file with its API key and the fast test
+    overrides, a watcher registered with the server (so ``driver.watcher_id`` is set), and
+    its settings sent to Data Hub as revision 1 through ``from-pc``, as ``init`` sends them
+    (``driver.initial_settings``). It is not started. Call ``driver.start()``, and its first
+    start applies revision 1.
 
     Everything is a keyword argument, so a test changes only what it cares about:
 
@@ -80,7 +84,13 @@ class WatcherFactory:
       version with ``driver.installed_version()``.
     * ``instrument_id``, ``watch_dir``, ``environment``, ``api_base_url`` (default: the proxy),
       ``token`` (default: the test's watcher token).
-    * ``register=False`` writes a config with no watcher id and registers nothing.
+    * ``send_settings=False`` sends no settings, so the watcher has none anywhere and waits
+      for them (machine E).
+    * ``legacy_config=True`` writes the settings into ``config.yaml`` the way a watcher before
+      1.5.0 did, and sends nothing, so the first start moves them to Data Hub (the settings
+      migration).
+    * ``register=False`` writes a config with no watcher id, registers nothing and sends no
+      settings.
     * ``configure=False`` writes no config and no env file and registers nothing, for
       scenarios that run ``init`` themselves.
     * ``create_watch_dir=False`` leaves the watch folder out, so the watcher has to wait.
@@ -134,6 +144,8 @@ class WatcherFactory:
         register: bool = True,
         configure: bool = True,
         create_watch_dir: bool = True,
+        send_settings: bool = True,
+        legacy_config: bool = False,
     ) -> WatcherDriver:
         if wheel is not None and not own_install:
             raise ValueError("wheel= installs a wheel for this PC alone: pass own_install=True")
@@ -160,37 +172,43 @@ class WatcherFactory:
         if not configure:
             return driver
 
+        settings = revision_settings(
+            folder,
+            file_patterns=file_patterns,
+            run_pattern=run_pattern,
+            recursive=recursive,
+            upload_mode=upload_mode,
+            stability_period_seconds=stability_period_seconds,
+            max_stability_wait_seconds=max_stability_wait_seconds,
+            upload_parallelism=upload_parallelism,
+        )
+        driver.initial_settings = settings
         watcher_ids: dict[str, str] = {}
+        client = DataHubClient(f"{self._env.base_url}/api/v1", api_key=api_key)
+        # The server is on this machine, and a proxy in the developer's environment
+        # would send the request somewhere else.
+        client._session.trust_env = False  # noqa: SLF001
         if register:
-            client = DataHubClient(f"{self._env.base_url}/api/v1", api_key=api_key)
-            # The server is on this machine, and a proxy in the developer's environment
-            # would send the request somewhere else.
-            client._session.trust_env = False  # noqa: SLF001
             registered = client.register_watcher(
                 instrument, hostname=f"e2e-pc-{number}", os_info="E2E test machine"
             )
             driver.watcher_id = registered.watcher_id
             watcher_ids[environment] = registered.watcher_id
 
-        driver.write_config(
-            WatcherConfig(
-                version=1,
-                environment=environment,  # ty: ignore[invalid-argument-type]  # str, not a Literal
-                api_base_urls={environment: base_url},
-                watcher_ids=watcher_ids,
-                initial_scan=initial_scan,
-                instrument=InstrumentConfig(
-                    id=instrument,
-                    watch_directory=folder,
-                    file_patterns=list(file_patterns),
-                    upload_mode=upload_mode,
-                    stability_period_seconds=stability_period_seconds,
-                    max_stability_wait_seconds=max_stability_wait_seconds,
-                    upload_parallelism=upload_parallelism,
-                    run_detection=RunDetectionConfig(pattern=run_pattern, recursive=recursive),
-                ),
-            )
+        config = WatcherConfig(
+            version=1,
+            environment=environment,  # ty: ignore[invalid-argument-type]  # str, not a Literal
+            api_base_urls={environment: base_url},
+            watcher_ids=watcher_ids,
+            initial_scan=initial_scan,
+            instrument=InstrumentIdentity(id=instrument),
         )
+        if legacy_config:
+            driver.write_legacy_config(config, settings)
+        else:
+            driver.write_config(config)
+            if register and send_settings:
+                client.create_pc_config_revision(driver.watcher_id, None, settings)
         variables: dict[str, str | None] = dict(DEFAULT_TIMER_OVERRIDES)
         if index_url is not None:
             variables[testing_overrides.INDEX_URL_ENV_VAR] = index_url

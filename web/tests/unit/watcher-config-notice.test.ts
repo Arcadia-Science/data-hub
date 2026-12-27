@@ -5,6 +5,7 @@ import {
   configNoticeKind,
   pendingChangeAuthor,
   rejectionReasonText,
+  runsRefusedSettings,
 } from "@/lib/watchers/config-notice";
 
 describe("configNoticeKind", () => {
@@ -30,6 +31,49 @@ describe("configNoticeKind", () => {
   it("puts a pending or rejected change before an edit on the PC", () => {
     expect(configNoticeKind("pending", true)).toBe("pending");
     expect(configNoticeKind("rejected", true)).toBe("rejected");
+  });
+});
+
+describe("runsRefusedSettings", () => {
+  const refused = {
+    settingsOnServer: true,
+    running: null,
+    reportedProblem: "instrument.run_detection.pattern: Not a valid regex",
+  };
+  const running = {
+    revision: 1,
+    settings: {
+      watch_directory: "/data/plate",
+      file_patterns: ["*.csv"],
+      run_detection: { pattern: "^([^_]+)", recursive: false },
+      upload_mode: "auto" as const,
+      stability_period_seconds: 5,
+      max_stability_wait_seconds: 300,
+      upload_parallelism: 4,
+    },
+  };
+
+  it("is true for a 1.5.0 watcher with no applied revision and YAML that can't be read", () => {
+    expect(runsRefusedSettings(refused, null)).toBe(true);
+    // One that waits for its folder has the refused settings too.
+    expect(runsRefusedSettings(refused, "watch_directory not found")).toBe(
+      true
+    );
+  });
+
+  it("is false for a watcher that has no settings or couldn't load them", () => {
+    expect(runsRefusedSettings(refused, "no_settings")).toBe(false);
+    expect(runsRefusedSettings(refused, "settings_unavailable")).toBe(false);
+  });
+
+  it("is false before 1.5.0, with running settings, or with no problem", () => {
+    expect(
+      runsRefusedSettings({ ...refused, settingsOnServer: false }, null)
+    ).toBe(false);
+    expect(runsRefusedSettings({ ...refused, running }, null)).toBe(false);
+    expect(
+      runsRefusedSettings({ ...refused, reportedProblem: null }, null)
+    ).toBe(false);
   });
 });
 
@@ -66,28 +110,44 @@ function person(userId: string, displayName: string): Actor {
 }
 
 describe("pendingChangeAuthor", () => {
+  const fromWeb = (createdBy: Actor | null) => ({
+    source: "web" as const,
+    createdBy,
+  });
+  const watcherToken: Actor = {
+    kind: "token",
+    token: { id: "t1", name: "Lab PC token", revoked: false },
+  };
+
   it("says You when the viewer saved the change", () => {
-    expect(pendingChangeAuthor(person("u1", "Alice Example"), "u1")).toBe(
-      "You"
-    );
+    expect(
+      pendingChangeAuthor(fromWeb(person("u1", "Alice Example")), "u1")
+    ).toBe("You");
   });
 
   it("names another person", () => {
-    expect(pendingChangeAuthor(person("u1", "Alice Example"), "u2")).toBe(
-      "Alice Example"
-    );
+    expect(
+      pendingChangeAuthor(fromWeb(person("u1", "Alice Example")), "u2")
+    ).toBe("Alice Example");
   });
 
   it("names a token that saved the change", () => {
-    const token: Actor = {
-      kind: "token",
-      token: { id: "t1", name: "Lab PC token", revoked: false },
-    };
-    expect(pendingChangeAuthor(token, "u1")).toBe("Lab PC token");
+    expect(pendingChangeAuthor(fromWeb(watcherToken), "u1")).toBe(
+      "Lab PC token"
+    );
   });
 
   it("says Someone when no one was recorded", () => {
-    expect(pendingChangeAuthor(null, "u1")).toBe("Someone");
+    expect(pendingChangeAuthor(fromWeb(null), "u1")).toBe("Someone");
+  });
+
+  it("names the instrument PC for a change sent from the PC, not the watcher's token", () => {
+    expect(
+      pendingChangeAuthor({ source: "pc", createdBy: watcherToken }, "u1")
+    ).toBe("Someone at the instrument PC");
+    expect(pendingChangeAuthor({ source: "pc", createdBy: null }, "u1")).toBe(
+      "Someone at the instrument PC"
+    );
   });
 });
 

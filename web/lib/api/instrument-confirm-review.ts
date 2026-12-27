@@ -4,9 +4,13 @@
 
 import { and, eq, isNull } from "drizzle-orm";
 import { resolveActor } from "@/lib/api/actor";
-import { readInstrumentConfigFields } from "@/lib/api/watcher-config/from-yaml";
+import { startingConfigFields } from "@/lib/api/watcher-config/from-yaml";
 import { runIdForPathGuarded } from "@/lib/api/watcher-config/guarded-run-id";
-import { latestRawFilePaths } from "@/lib/api/watcher-config/revisions";
+import {
+  latestRawFilePaths,
+  runningRevisionSettingsSql,
+  watcherRunsAppliedRevision,
+} from "@/lib/api/watcher-config/revisions";
 import { type DbExecutor, db } from "@/lib/db";
 import { instruments, personalAccessTokens, watchers } from "@/lib/db/schema";
 import {
@@ -31,7 +35,10 @@ export async function getInstrumentConfirmReview(
   const [active] = await executor
     .select({
       hostname: watchers.hostname,
+      appliedConfigRevision: watchers.appliedConfigRevision,
       configYaml: watchers.configYaml,
+      watcherVersion: watchers.watcherVersion,
+      revisionSettings: runningRevisionSettingsSql,
       tokenId: personalAccessTokens.id,
       tokenName: personalAccessTokens.name,
       tokenRevokedAt: personalAccessTokens.revokedAt,
@@ -54,7 +61,11 @@ export async function getInstrumentConfirmReview(
     };
   }
 
-  const config = readInstrumentConfigFields(active.configYaml);
+  const config = startingConfigFields(
+    active.revisionSettings,
+    active.configYaml,
+    watcherRunsAppliedRevision(active)
+  );
   // The registering token keeps its name once revoked, as elsewhere in the app.
   const registeredBy = resolveActor({
     userId: null,

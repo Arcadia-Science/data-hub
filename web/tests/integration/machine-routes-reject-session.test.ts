@@ -87,6 +87,22 @@ const MACHINE_ROUTES: {
     body: { status: "applied" },
   },
   {
+    method: "POST",
+    path: `/api/v1/watchers/${WATCHER_ID}/config-revisions/from-pc`,
+    body: {
+      base_revision: null,
+      settings: {
+        watch_directory: "/data",
+        file_patterns: ["*.csv"],
+        run_detection: { pattern: "^([^_]+)", recursive: false },
+        upload_mode: "auto",
+        stability_period_seconds: 5,
+        max_stability_wait_seconds: 300,
+        upload_parallelism: 4,
+      },
+    },
+  },
+  {
     method: "PATCH",
     path: "/api/v1/files/1",
     body: { status: "uploaded" },

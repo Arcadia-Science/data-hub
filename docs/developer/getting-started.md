@@ -85,7 +85,7 @@ These are set in the Lambda runtime environment:
 
 ### Watcher
 
-The watcher reads its configuration from a YAML file at `~/.data-hub/config.yaml`. See the [watcher docs](watcher.md) for details. The only environment variable it uses is `DATA_HUB_API_KEY` (optional, can also be provided interactively during `init`).
+The watcher reads how to reach Data Hub from a YAML file at `~/.data-hub/config.yaml`, and its settings, such as the watch folder, from Data Hub. See the [watcher docs](watcher.md) for details. The only environment variable it uses is `DATA_HUB_API_KEY` (optional, can also be provided interactively during `init`).
 
 ## Database setup
 

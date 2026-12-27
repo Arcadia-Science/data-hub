@@ -1,10 +1,10 @@
-"""Unit tests for config revisions from the web app (watcher 1.4.0).
+"""Unit tests for config revisions (watcher 1.4.0, settings from Data Hub in 1.5.0).
 
 Covers `runtime.WatcherSupervisor` end to end against a mocked API client:
 applying a revision by rebuilding the runtime in the same process, rejecting a
-revision whose folder is missing, the waiting state, and the startup sync. The
-runtimes are real (real `StateDB`, monitor and heartbeat threads) so the tests
-exercise the actual rebuild, not a stand-in.
+revision whose folder is missing, the waiting state, and the settings at start
+(table D). The runtimes are real (real `StateDB`, monitor and heartbeat threads)
+so the tests exercise the actual rebuild, not a stand-in.
 """
 
 from __future__ import annotations
@@ -15,10 +15,11 @@ import logging
 import os
 import shutil
 import sqlite3
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -31,12 +32,14 @@ from watchdog.events import DirDeletedEvent, DirMovedEvent, FileDeletedEvent
 
 from data_hub_watcher import folder_probe, models, runtime
 from data_hub_watcher.api_client import DEFAULT_TIMEOUT, ApiError, DataHubClient
-from data_hub_watcher.config_io import save_config
+from data_hub_watcher.config_io import load_config, save_config
 from data_hub_watcher.constants import (
     DEFAULT_CHECK_INTERVAL_TICKS,
     DEFAULT_IDLE_TICKS_REQUIRED,
     HEARTBEAT_INTERVAL_SECONDS,
     MONITOR_RESTART_WINDOW_SECONDS,
+    NO_SETTINGS_STATUS_REASON,
+    SETTINGS_UNAVAILABLE_STATUS_REASON,
     STOP_BUDGET_SECONDS,
     STOP_FLUSH_WAIT_SECONDS,
     SYSTEM_SHUTDOWN_HTTP_TIMEOUT,
@@ -51,13 +54,22 @@ from data_hub_watcher.models import (
     InstrumentConfig,
     MultipartPartUrl,
     MultipartPartUrlsResponse,
+    PcConfigRevisionCreated,
     PresignedUploadResponse,
     RunDetectionConfig,
-    WatcherConfig,
+    RunningConfig,
 )
 from data_hub_watcher.monitor import FileMonitor
-from data_hub_watcher.runtime import WatcherRuntime, WatcherSupervisor
-from data_hub_watcher.state import StateDB
+from data_hub_watcher.remote_config import settings_dict
+from data_hub_watcher.runtime import (
+    NO_SETTINGS_REASON,
+    SETTINGS_UNAVAILABLE_REASON,
+    StartupRow,
+    WatcherRuntime,
+    WatcherSupervisor,
+    startup_row,
+)
+from data_hub_watcher.state import AppliedConfig, StateDB
 from data_hub_watcher.updater import UpgradeHandoff
 
 WATCHER_ID = "w-test"
@@ -94,12 +106,13 @@ def _client() -> MagicMock:
     client.get_config_checksum.return_value = None
     client.push_config.return_value = ConfigChecksumResponse(config_checksum="sha256:x")
     client.get_latest_config_revision.return_value = None
+    client.list_config_revisions.return_value = []
     client.send_heartbeat.return_value = HeartbeatResponse(ok=True)
     return client
 
 
-def _cfg(watch_dir: Path) -> WatcherConfig:
-    return WatcherConfig(
+def _cfg(watch_dir: Path) -> RunningConfig:
+    return RunningConfig(
         version=1,
         environment="staging",
         api_base_urls={"staging": "https://staging.example.test/api/v1"},
@@ -117,6 +130,12 @@ def _cfg(watch_dir: Path) -> WatcherConfig:
     )
 
 
+# The `unrecorded_reason` of the record `_Env.write_config` stores. A record with no revision
+# and a reason is a watcher that runs its settings with no revision of them in Data Hub, so
+# its applied revision starts as `None` and revision 1 is the first change a test sends.
+NO_REVISION_YET = "test: no revision yet"
+
+
 class _Env:
     """A config file, state DB path and mocked client under *tmp_path*."""
 
@@ -129,19 +148,61 @@ class _Env:
         self.db_path = tmp_path / "state" / "watcher.staging.db"
         self.client = _client()
         self.supervisors: list[WatcherSupervisor] = []
+        # The config `write_config` wrote last.
+        self.written: RunningConfig | None = None
 
-    def write_config(self, cfg: WatcherConfig) -> WatcherConfig:
-        save_config(cfg, self.config_path)
+    def write_config(
+        self,
+        cfg: RunningConfig,
+        *,
+        revision: int | None = None,
+        unrecorded_reason: str | None = NO_REVISION_YET,
+    ) -> RunningConfig:
+        """Write *cfg*'s connection to config.yaml and its settings to the record.
+
+        With no *revision*, the record has `NO_REVISION_YET` (see there) unless the test
+        passes another *unrecorded_reason*.
+        """
+        save_config(cfg.connection(), self.config_path)
+        self.written = cfg
+        self.store_record(
+            AppliedConfig(
+                WATCHER_ID,
+                revision,
+                settings_dict(cfg.instrument),
+                None if revision is not None else unrecorded_reason,
+            )
+        )
         return cfg
 
+    def store_record(self, record: AppliedConfig) -> None:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        db = StateDB(self.db_path)
+        try:
+            db.record_applied_config(record)
+        finally:
+            db.close()
+
+    def write_legacy_config(self, cfg: RunningConfig) -> None:
+        """Write config.yaml the way a watcher before 1.5.0 did, with the settings in it."""
+        data = cfg.connection().model_dump(mode="json")
+        data["instrument"] = {"id": cfg.instrument.id, **settings_dict(cfg.instrument)}
+        self.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
     def supervisor(
-        self, cfg: WatcherConfig | None = None, *, upgrade_handoff: UpgradeHandoff | None = None
+        self, cfg: RunningConfig | None = None, *, upgrade_handoff: UpgradeHandoff | None = None
     ) -> WatcherSupervisor:
+        """A supervisor that runs *cfg* (`_cfg` by default), written by `write_config`.
+
+        A *cfg* that the test wrote itself, with other arguments, is not written again.
+        """
         if cfg is None:
-            cfg = self.write_config(_cfg(self.watch_dir))
+            cfg = _cfg(self.watch_dir)
+        if cfg is not self.written:
+            self.write_config(cfg)
         sup = WatcherSupervisor(
             client=self.client,
-            cfg=cfg,
+            cfg=cfg.connection(),
             config_path=self.config_path,
             db_path=self.db_path,
             config_dir=self.tmp_path,
@@ -152,8 +213,19 @@ class _Env:
         self.supervisors.append(sup)
         return sup
 
+    def record(self) -> AppliedConfig | None:
+        """The record of the applied settings in the state database."""
+        db = StateDB(self.db_path)
+        try:
+            return db.applied_config()
+        finally:
+            db.close()
+
     def saved_instrument(self) -> dict[str, Any]:
-        return yaml.safe_load(self.config_path.read_text(encoding="utf-8"))["instrument"]
+        """The settings in the record of the applied settings."""
+        record = self.record()
+        assert record is not None
+        return record.settings
 
     def results(self) -> list[tuple[Any, ...]]:
         return [c.args for c in self.client.report_config_revision_result.call_args_list]
@@ -171,6 +243,12 @@ def env(tmp_path: Path) -> Iterator[_Env]:
         for sup in e.supervisors:
             if sup.rt is not None or sup.waiting_reason is not None:
                 sup.stop(stopped_message="test teardown")
+
+
+def _instrument(sup: WatcherSupervisor) -> InstrumentConfig:
+    """The settings *sup* runs."""
+    assert sup.cfg is not None
+    return sup.cfg.instrument
 
 
 def _deliver(sup: WatcherSupervisor, latest: int | None) -> None:
@@ -228,19 +306,18 @@ class TestApplyInProcess:
         ]
         assert EventType.WATCHER_STOPPED.value not in flushed
         assert flushed.count(EventType.WATCHER_STARTED.value) == 2
-        # Saved, reported, then pushed with the revision it is based on.
+        # Recorded and reported. Nothing is pushed, and config.yaml is left alone: the
+        # settings live in Data Hub.
         assert env.saved_instrument()["file_patterns"] == ["*.csv", "*.txt"]
         assert env.results() == [(WATCHER_ID, 2, "applied", None)]
-        assert env.client.push_config.call_args.kwargs["based_on_revision"] == 2
+        env.client.push_config.assert_not_called()
+        assert "file_patterns" not in env.config_path.read_text(encoding="utf-8")
         assert sup.applied_revision == 2
         # The heartbeat now reports the new applied revision.
         payload = new_rt.heartbeat._build_payload("watching")
         assert payload["config_revision"] == 2
-        state = env.state()
-        try:
-            assert state.config_revision_applied() == 2
-        finally:
-            state.close()
+        record = env.record()
+        assert record is not None and record.revision == 2
 
     def test_widening_revision_rescans_existing_files_as_report_only(self, env: _Env) -> None:
         sup = env.supervisor()
@@ -299,72 +376,42 @@ class TestApplyInProcess:
         sup.start()
         # A path that resolves to another one, like a mapped drive that
         # resolves to a UNC path on Windows. The server can't tell the two are
-        # the same folder, so pushing the resolved form back would look like a
-        # new edit made on the PC.
+        # the same folder, so `config edit` must start from the form typed in the
+        # web app, or keeping it would look like a change.
         link = env.tmp_path / "data-link"
         link.symlink_to(env.watch_dir, target_is_directory=True)
         typed = str(link)
         env.client.get_latest_config_revision.return_value = _revision(
             2, _settings(env.watch_dir, watch_directory=typed, file_patterns=["*.txt"])
         )
-        env.client.push_config.reset_mock()
 
         _deliver(sup, 2)
 
         assert env.saved_instrument()["watch_directory"] == typed
-        pushed = yaml.safe_load(env.client.push_config.call_args.args[1])
-        assert pushed["instrument"]["watch_directory"] == typed
-        # The running config, and the file once loaded, use the resolved path.
-        assert sup.cfg.instrument.watch_directory == env.watch_dir.resolve()
-        from data_hub_watcher.config_io import load_config
+        # The running config uses the resolved path.
+        assert sup.cfg is not None
+        assert _instrument(sup).watch_directory == env.watch_dir.resolve()
 
-        assert load_config(env.config_path).instrument.watch_directory == env.watch_dir.resolve()
-
-    def test_non_editable_fields_are_kept(self, env: _Env) -> None:
+    def test_the_config_file_is_left_alone_and_the_record_takes_the_settings(
+        self, env: _Env
+    ) -> None:
         sup = env.supervisor()
         sup.start()
+        before = env.config_path.read_bytes()
         env.client.get_latest_config_revision.return_value = _revision(
             2, _settings(env.watch_dir, upload_mode="manual", upload_parallelism=2)
         )
         _deliver(sup, 2)
 
-        saved = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
-        assert saved["environment"] == "staging"
-        assert saved["watcher_ids"] == {"staging": WATCHER_ID}
-        assert saved["api_base_urls"] == {"staging": "https://staging.example.test/api/v1"}
-        assert saved["initial_scan"] == "new-only"
-        assert saved["instrument"]["id"] == "test-instrument"
-        assert saved["instrument"]["upload_mode"] == "manual"
-        assert saved["instrument"]["upload_parallelism"] == 2
+        assert env.config_path.read_bytes() == before
+        record = env.record()
+        assert record is not None
+        assert record.revision == 2
+        assert record.watcher_id == WATCHER_ID
+        assert record.settings["upload_mode"] == "manual"
+        assert record.settings["upload_parallelism"] == 2
+        assert sup.cfg is not None and sup.cfg.initial_scan == "new-only"
         assert sup.rt is not None and sup.rt.detector._upload_cb is None
-
-    def test_restoring_the_running_settings_overwrites_an_unloaded_pc_edit(self, env: _Env) -> None:
-        sup = env.supervisor()
-        sup.start()
-        old_rt = sup.rt
-        # `config edit` on the PC while the watcher runs: the file changes,
-        # but this process keeps running what it loaded at startup.
-        save_config(
-            _cfg(env.watch_dir).model_copy(
-                update={
-                    "instrument": _cfg(env.watch_dir).instrument.model_copy(
-                        update={"file_patterns": ["*.csv", "*.dat"]}
-                    )
-                }
-            ),
-            env.config_path,
-        )
-        # An admin restores the settings the watcher still runs.
-        env.client.get_latest_config_revision.return_value = _revision(2, _settings(env.watch_dir))
-        env.client.push_config.reset_mock()
-
-        _deliver(sup, 2)
-
-        assert sup.rt is old_rt  # nothing to rebuild
-        assert env.saved_instrument()["file_patterns"] == ["*.csv"]
-        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
-        env.client.push_config.assert_called_once()
-        assert sup.applied_revision == 2
 
     def test_matching_file_is_left_alone(self, env: _Env) -> None:
         sup = env.supervisor()
@@ -626,7 +673,7 @@ class TestRejectMissingFolder:
         _deliver(sup, 2)
 
         assert sup.rt is old_rt
-        assert sup.cfg.instrument.file_patterns == ["*.csv"]
+        assert _instrument(sup).file_patterns == ["*.csv"]
         assert env.config_path.read_text(encoding="utf-8") == before
         [(watcher_id, number, status, reason)] = env.results()
         assert (watcher_id, number, status) == (WATCHER_ID, 2, "rejected")
@@ -686,6 +733,9 @@ class TestRejectMissingFolder:
             None,
         ]
 
+        # The start fetched the latest revision once, as every start does.
+        env.client.get_latest_config_revision.reset_mock()
+
         _deliver(sup, 2)
         assert sup._unsent_result is not None
         _deliver(sup, 2)
@@ -694,7 +744,9 @@ class TestRejectMissingFolder:
         assert sup._unsent_result is None
         env.client.get_latest_config_revision.assert_called_once()
 
-    def test_unreadable_result_reply_is_retried_and_the_push_still_happens(self, env: _Env) -> None:
+    def test_unreadable_result_reply_is_retried_and_the_record_is_still_written(
+        self, env: _Env
+    ) -> None:
         sup = env.supervisor()
         sup.start()
         env.client.get_latest_config_revision.return_value = _revision(
@@ -705,13 +757,13 @@ class TestRejectMissingFolder:
             ValueError("Expecting value: line 1 column 1 (char 0)"),
             None,
         ]
-        env.client.push_config.reset_mock()
 
         _deliver(sup, 2)
 
         assert sup.applied_revision == 2
         assert sup._unsent_result == {"revision": 2, "status": "applied", "reason": None}
-        env.client.push_config.assert_called_once()
+        record = env.record()
+        assert record is not None and record.revision == 2
         _deliver(sup, 2)
         assert [r[1:3] for r in env.results()] == [(2, "applied"), (2, "applied")]
         assert sup._unsent_result is None
@@ -721,20 +773,19 @@ class TestRejectMissingFolder:
     ) -> None:
         sup = env.supervisor()
         sup.start()
-        # `config set-environment production` ran while the watcher was up.
+        # `config set-environment production` ran while the watcher was up. Until it
+        # restarts, it is still the staging watcher, and applies staging's revisions.
         switched = _cfg(env.watch_dir).model_copy(
             update={"environment": "production", "watcher_ids": {"production": "w-prod"}}
         )
-        save_config(switched, env.config_path)
+        save_config(switched.connection(), env.config_path)
         env.client.get_latest_config_revision.return_value = _revision(
             2, _settings(env.watch_dir, file_patterns=["*.txt"])
         )
 
         _deliver(sup, 2)
 
-        [(_, _, status, reason)] = env.results()
-        assert status == "rejected"
-        assert "restart the watcher" in reason
+        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
         saved = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
         assert saved["environment"] == "production"
 
@@ -742,9 +793,7 @@ class TestRejectMissingFolder:
         self, env: _Env, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         sup = env.supervisor()
-        # The file on the PC has a comment, which re-saving the config drops.
-        original = b"# Plate reader, set up by the lab\n" + env.config_path.read_bytes()
-        env.config_path.write_bytes(original)
+        original = env.config_path.read_bytes()
         sup.start()
         real_start = runtime.start_runtime
         attempts: list[list[str]] = []
@@ -764,9 +813,10 @@ class TestRejectMissingFolder:
 
         assert attempts == [["*.txt"], ["*.csv"]]
         assert sup.rt is not None
-        assert sup.cfg.instrument.file_patterns == ["*.csv"]
-        # Restored byte for byte, so its checksum still matches the server's.
+        assert _instrument(sup).file_patterns == ["*.csv"]
+        # config.yaml is never written, and the record still has the settings that run.
         assert env.config_path.read_bytes() == original
+        assert env.saved_instrument()["file_patterns"] == ["*.csv"]
         [(_, number, status, reason)] = env.results()
         assert (number, status) == (2, "rejected")
         assert "cannot watch" in reason
@@ -792,7 +842,7 @@ class TestRejectMissingFolder:
 
         assert sup.rt is not None
         assert sup.rt.heartbeat._thread is not None and sup.rt.heartbeat._thread.is_alive()
-        assert sup.cfg.instrument.watch_directory == env.watch_dir.resolve()
+        assert _instrument(sup).watch_directory == env.watch_dir.resolve()
         assert env.config_path.read_bytes() == before
         [(_, number, status, reason)] = env.results()
         assert (number, status) == (2, "rejected")
@@ -800,7 +850,7 @@ class TestRejectMissingFolder:
 
 
 class TestWaitingState:
-    def _missing_cfg(self, env: _Env) -> WatcherConfig:
+    def _missing_cfg(self, env: _Env) -> RunningConfig:
         cfg = _cfg(env.tmp_path / "later")
         return env.write_config(cfg)
 
@@ -851,7 +901,7 @@ class TestWaitingState:
 
         assert sup.waiting_reason is None
         assert sup.rt is not None
-        assert sup.cfg.instrument.watch_directory == env.watch_dir.resolve()
+        assert _instrument(sup).watch_directory == env.watch_dir.resolve()
         assert env.saved_instrument()["watch_directory"] == str(env.watch_dir.resolve())
         assert env.results() == [(WATCHER_ID, 1, "applied", None)]
 
@@ -1006,15 +1056,6 @@ class TestWaitingState:
         sup._next_start_attempt = 0.0
         tick()
         assert 7 < seconds_until_next_attempt() <= 14
-
-    def test_config_still_loads_with_a_missing_folder(self, env: _Env) -> None:
-        from data_hub_watcher.config_io import load_config
-
-        self._missing_cfg(env)
-
-        cfg = load_config(env.config_path)
-
-        assert cfg.instrument.watch_directory == (env.tmp_path / "later").resolve()
 
 
 class _DeadShare:
@@ -1706,7 +1747,7 @@ class TestWatchFolderVanishesWhileWatching:
 
     def _an_upload_blocked_on_the_share(
         self, env: _Env, monkeypatch: pytest.MonkeyPatch
-    ) -> tuple[WatcherConfig, threading.Event, threading.Event]:
+    ) -> tuple[RunningConfig, threading.Event, threading.Event]:
         """A config whose first runtime starts an upload that blocks like a read of a hung share.
 
         An auto-mode upload an earlier start never finished, so the runtime's upload worker
@@ -1831,7 +1872,7 @@ class TestWatchFolderVanishesWhileWatching:
         thread.start()
         rt.upload_worker._thread = thread
         sup.rt = None
-        sup._cut_off.append(runtime._CutOffRuntime(rt, sup.cfg.instrument.watch_directory))
+        sup._cut_off.append(runtime._CutOffRuntime(rt, _instrument(sup).watch_directory))
         sup._enter_waiting("watch_directory not found: x", started_message=None)
         return rt, blocked
 
@@ -1880,7 +1921,7 @@ class TestWatchFolderVanishesWhileWatching:
         assert sup.applied_revision == 2
         assert env.saved_instrument()["file_patterns"] == ["*.csv", "*.txt"]
         assert sup.rt is None
-        stuck = f"uploads stuck on {sup.cfg.instrument.watch_directory} have not ended"
+        stuck = f"uploads stuck on {_instrument(sup).watch_directory} have not ended"
         assert sup.waiting_reason == stuck
         assert "The new config starts once they have exited" in caplog.text
 
@@ -2013,7 +2054,7 @@ class TestWatchFolderVanishesWhileWatching:
         sup = env.supervisor()
         sup.start()
         rt, blocked = self._leave_a_thread_behind(sup, stuck_threads)
-        stuck = f"uploads stuck on {sup.cfg.instrument.watch_directory} have not ended"
+        stuck = f"uploads stuck on {_instrument(sup).watch_directory} have not ended"
 
         # The folder is there, so what the wait is for is the threads, and not "not found".
         self._waiting_tick(sup)
@@ -2408,7 +2449,7 @@ class TestWatchFolderVanishesWhileWatching:
             # The runtime that follows waits for those threads, as after the move, and says so.
             assert sup.rt is None
             assert sup.waiting_reason == (
-                f"uploads stuck on {sup.cfg.instrument.watch_directory} have not ended"
+                f"uploads stuck on {_instrument(sup).watch_directory} have not ended"
             )
             # Nothing resumed, so no second start event.
             assert self._started_messages(self._events(env, sup)) == [
@@ -2753,7 +2794,7 @@ class TestStopSignal:
     FILE_COUNT = 40
 
     @pytest.fixture
-    def full_scan_cfg(self, env: _Env) -> WatcherConfig:
+    def full_scan_cfg(self, env: _Env) -> RunningConfig:
         """A config whose start-up scan queues what is on disk, with many files in the folder."""
         for i in range(self.FILE_COUNT):
             (env.watch_dir / f"RUN{i:03}_a.csv").write_text("a,b\n1,2\n")
@@ -2765,7 +2806,7 @@ class TestStopSignal:
         return [c.args[1]["status"] for c in env.client.send_heartbeat.call_args_list]
 
     def test_a_stop_requested_during_the_scan_ends_it_and_start_returns(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         sup = env.supervisor(full_scan_cfg)
         scan = count_scan_entries(after=sup.request_stop, n=3)
@@ -2783,7 +2824,7 @@ class TestStopSignal:
         assert len(rt.monitor._pending) < self.FILE_COUNT
 
     def test_the_stop_that_follows_is_clean(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         sup = env.supervisor(full_scan_cfg)
         count_scan_entries(after=sup.request_stop, n=3)
@@ -2804,7 +2845,7 @@ class TestStopSignal:
         assert sup.rt is None
 
     def test_the_files_the_scan_did_not_reach_are_found_by_the_next_start(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         first = env.supervisor(full_scan_cfg)
         count_scan_entries(after=first.request_stop, n=3)
@@ -2859,7 +2900,7 @@ class TestStopSignal:
         assert second.rt is not None and second.rt.monitor._pending == {}
 
     def test_a_stop_requested_before_the_start_skips_the_scan_and_the_upload_worker(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         sup = env.supervisor(full_scan_cfg)
         scan = count_scan_entries()
@@ -2878,7 +2919,7 @@ class TestStopSignal:
         assert self._statuses(env) == ["watching", "stopped"]
 
     def test_an_update_restart_ends_the_scan_too(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         sup = env.supervisor(full_scan_cfg)
         # The updater asks for a restart from the heartbeat thread while the scan runs.
@@ -2890,7 +2931,7 @@ class TestStopSignal:
         assert sup.poll(timeout=0) is True
 
     def test_a_scan_with_no_stop_runs_to_the_end(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         sup = env.supervisor(full_scan_cfg)
         scan = count_scan_entries()
@@ -2901,7 +2942,7 @@ class TestStopSignal:
         assert sup.rt is not None and sup.rt.monitor._observer.is_alive()
 
     def test_a_stop_during_a_rebuilds_scan_ends_it_too(
-        self, env: _Env, full_scan_cfg: WatcherConfig, count_scan_entries: Callable[..., Any]
+        self, env: _Env, full_scan_cfg: RunningConfig, count_scan_entries: Callable[..., Any]
     ) -> None:
         sup = env.supervisor(full_scan_cfg)
         sup.start()
@@ -3038,113 +3079,384 @@ class TestStartAnnouncesTestOnlyOverrides:
         assert self._announcements(caplog) == []
 
 
-class TestStartupSync:
-    def test_push_sends_based_on_revision_and_modified_at(self, env: _Env) -> None:
-        state = env.state()
-        state.claim_config_revisions(WATCHER_ID)
-        state.record_config_revision_applied(3)
-        state.close()
-        sup = env.supervisor()
+class _Revisions:
+    """Data Hub's config revisions for the test watcher, behind `_Env.client`.
 
-        sup.start()
+    `…/latest` returns the pending revision if there is one, else the highest, as the
+    server does. `from-pc` saves a pending revision based on the newest one, and a
+    result marks a revision applied or rejected.
+    """
 
-        kwargs = env.client.push_config.call_args.kwargs
-        assert kwargs["based_on_revision"] == 3
-        mtime = env.config_path.stat().st_mtime
-        assert kwargs["modified_at"] == datetime.fromtimestamp(mtime, tz=timezone.utc)
+    def __init__(self, client: MagicMock) -> None:
+        self.items: list[ConfigRevisionResponse] = []
+        self.watcher_status = "watching"
+        client.get_latest_config_revision.side_effect = self._latest
+        client.list_config_revisions.side_effect = self._list
+        client.create_pc_config_revision.side_effect = self._create
+        client.report_config_revision_result.side_effect = self._result
 
-    def test_revisions_of_a_previous_registration_are_forgotten(self, env: _Env) -> None:
-        # The watcher was deregistered and `init` registered a new one, which
-        # kept the state DB. The old watcher had reached revision 12.
-        state = env.state()
-        state.claim_config_revisions("w-previous")
-        state.record_config_revision_applied(12)
-        state.close()
-        sup = env.supervisor()
-        sup.start()
+    def add(
+        self,
+        settings: dict[str, Any],
+        *,
+        status: str = "pending",
+        source: str = "web",
+        created_at: datetime | None = None,
+    ) -> ConfigRevisionResponse:
+        revision = _revision(len(self.items) + 1, settings, status=status, source=source)
+        if created_at is not None:
+            revision.created_at = created_at
+        self.items.append(revision)
+        return revision
 
-        assert sup.applied_revision is None and sup.seen_revision is None
-        assert sup.rt is not None
-        assert sup.rt.heartbeat._build_payload("watching")["config_revision"] is None
-        assert env.client.push_config.call_args.kwargs["based_on_revision"] is None
+    def _latest(self, watcher_id: str) -> ConfigRevisionResponse | None:
+        pending = [r for r in self.items if r.status == "pending"]
+        if pending:
+            return pending[0]
+        return self.items[-1] if self.items else None
 
-        # The new watcher's second revision is picked up and applied.
-        env.client.get_latest_config_revision.return_value = _revision(
-            2, _settings(env.watch_dir, file_patterns=["*.txt"])
+    def _list(self, watcher_id: str, *, limit: int | None = None) -> list[ConfigRevisionResponse]:
+        return list(reversed(self.items))
+
+    def _create(
+        self, watcher_id: str, base: int | None, settings: dict[str, Any]
+    ) -> PcConfigRevisionCreated:
+        latest = self.items[-1].revision if self.items else None
+        if base != latest:
+            raise ApiError(
+                "Someone changed the settings after this edit started.",
+                status_code=409,
+                detail=models.ApiErrorDetail(
+                    code="CONFLICT",
+                    message="stale",
+                    details={"reason": "stale_revision", "latest_revision": latest},
+                ),
+            )
+        revision = self.add(settings, source="pc")
+        return PcConfigRevisionCreated(
+            revision=revision.revision, status="pending", watcher_status=self.watcher_status
         )
-        _deliver(sup, 2)
 
-        assert sup.cfg.instrument.file_patterns == ["*.txt"]
-        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
+    def _result(
+        self, watcher_id: str, number: int, status: str, reason: str | None = None
+    ) -> ConfigRevisionResponse:
+        for i, revision in enumerate(self.items):
+            if revision.revision == number:
+                self.items[i] = revision.model_copy(
+                    update={"status": status, "status_reason": reason}
+                )
+                return self.items[i]
+        raise AssertionError(f"no revision {number}")
+
+
+@pytest.fixture
+def hub(env: _Env) -> _Revisions:
+    return _Revisions(env.client)
+
+
+def _tick(sup: WatcherSupervisor) -> None:
+    """One heartbeat tick of the waiting state, then what the main loop does about it."""
+    waiting = sup._waiting
+    assert waiting is not None and waiting.heartbeat._on_tick is not None
+    waiting.heartbeat._on_tick()
+    sup.poll(timeout=0)
+
+
+def _fail_once(monkeypatch: pytest.MonkeyPatch, method: str) -> list[int]:
+    """Make the next call of a `StateDB` *method* fail. Returns a list with one item per call."""
+    real = getattr(StateDB, method)
+    calls: list[int] = []
+
+    def flaky(self: StateDB, *args: Any, **kwargs: Any) -> Any:
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(StateDB, method, flaky)
+    return calls
+
+
+def _down(*_a: Any, **_k: Any) -> Any:
+    raise ApiError("down", status_code=503)
+
+
+def _hour(offset: int) -> datetime:
+    """*offset* hours from now."""
+    return datetime.now(timezone.utc) + timedelta(hours=offset)
+
+
+needs_symlinks = pytest.mark.skipif(
+    sys.platform == "win32", reason="symlinks need privileges on Windows"
+)
+
+
+class TestStartupRow:
+    """`startup_row` picks the row of table D from config.yaml and the record."""
+
+    def _record(self, revision: int | None, reason: str | None = None) -> AppliedConfig:
+        return AppliedConfig(WATCHER_ID, revision, {"watch_directory": "/data"}, reason)
+
+    def test_settings_in_the_file_and_no_record_are_moved(self) -> None:
+        assert startup_row(True, None) is StartupRow.MIGRATE
+
+    def test_settings_in_the_file_and_a_record_are_only_removed_from_it(self) -> None:
+        assert startup_row(True, self._record(None)) is StartupRow.STRIP_ONLY
+        assert startup_row(True, self._record(3)) is StartupRow.STRIP_ONLY
+
+    def test_settings_in_the_file_after_an_older_watcher_ran_are_moved_again(self) -> None:
+        assert startup_row(True, self._record(3), older_watcher_ran=True) is StartupRow.MIGRATE
+
+    def test_a_recorded_revision_runs_as_it_is(self) -> None:
+        assert startup_row(False, self._record(3)) is StartupRow.NORMAL
+
+    def test_settings_not_yet_in_data_hub_are_sent_again(self) -> None:
+        assert startup_row(False, self._record(None)) is StartupRow.RESEND
+
+    def test_settings_data_hub_refused_run_without_being_sent(self) -> None:
+        assert startup_row(False, self._record(None, "too many")) is StartupRow.RUN_UNRECORDED
+
+    def test_no_settings_anywhere_are_fetched(self) -> None:
+        assert startup_row(False, None) is StartupRow.FETCH
+
+
+class TestSettingsAtStart:
+    """`WatcherSupervisor.start` carries out each row of table D."""
+
+    def _legacy(self, env: _Env, *, applied: int | None = None) -> RunningConfig:
+        """config.yaml as a watcher before 1.5.0 left it, and no record."""
+        cfg = _cfg(env.watch_dir)
+        env.write_legacy_config(cfg)
+        if applied is not None:
+            state = env.state()
+            state.claim_config_revisions(WATCHER_ID)
+            state.set_meta("config_revision_applied", str(applied))
+            state.close()
+        return cfg
+
+    def _start(self, env: _Env, cfg: RunningConfig | None = None) -> WatcherSupervisor:
+        """Start a supervisor on config.yaml as the test left it."""
+        connection = (cfg or _cfg(env.watch_dir)).connection()
+        sup = WatcherSupervisor(
+            client=env.client,
+            cfg=connection,
+            config_path=env.config_path,
+            db_path=env.db_path,
+            config_dir=env.tmp_path,
+            role="Watcher",
+            host="test-host",
+        )
+        env.supervisors.append(sup)
+        sup.start()
+        return sup
+
+    @staticmethod
+    def _error_kinds(env: _Env, sup: WatcherSupervisor) -> list[str]:
+        sup.reporter.flush()
+        events = [e for c in env.client.send_events.call_args_list for e in c.args[1]]
+        return [
+            e["details"]["kind"]
+            for e in events
+            if e["event_type"] == EventType.ERROR.value and e.get("details")
+        ]
+
+    # --- MIGRATE ---------------------------------------------------------------
+
+    def test_migrate_sends_the_settings_as_revision_1_then_empties_the_file(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = self._legacy(env, applied=3)
+
+        sup = self._start(env, cfg)
+
+        # Pushed once, for the history, with what the old watcher had applied.
+        assert env.client.push_config.call_args.kwargs["based_on_revision"] == 3
+        env.client.create_pc_config_revision.assert_called_once_with(
+            WATCHER_ID, None, settings_dict(cfg.instrument)
+        )
+        # The revision it sent needs no rebuild: it is recorded and reported as applied.
+        record = env.record()
+        assert record is not None and record.revision == 1
+        assert record.settings == settings_dict(cfg.instrument)
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        assert sup.applied_revision == 1
+        # config.yaml keeps only how to reach Data Hub.
+        saved = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
+        assert saved["instrument"] == {"id": "test-instrument"}
+        assert saved["watcher_ids"] == {"staging": WATCHER_ID}
+        assert sup.rt is not None
         state = env.state()
         try:
-            assert state.get_meta("config_revision_watcher_id") == WATCHER_ID
+            # The keys of watchers before 1.5.0 are gone.
+            assert state.get_meta("config_revision_applied") is None
         finally:
             state.close()
 
-    def test_pending_revision_is_applied_before_monitoring(
-        self, env: _Env, monkeypatch: pytest.MonkeyPatch
+    def test_migrate_records_the_revision_an_old_servers_push_made(
+        self, env: _Env, hub: _Revisions
     ) -> None:
-        calls: list[Any] = []
-        real_start = runtime.start_runtime
-
-        def record_start(rt: Any, **kwargs: Any) -> None:
-            calls.append(("start", list(rt.monitor._patterns)))
-            real_start(rt, **kwargs)
-
-        monkeypatch.setattr(runtime, "start_runtime", record_start)
+        # A server's handling of an old watcher's push saves the first one as an applied
+        # `pc` revision. It has the settings, so nothing more is sent.
+        cfg = self._legacy(env)
         env.client.push_config.side_effect = lambda *a, **k: (
-            calls.append("push"),
-            ConfigChecksumResponse(config_checksum="sha256:x", config_revision=4),
+            hub.add(settings_dict(cfg.instrument), status="applied", source="pc"),
+            ConfigChecksumResponse(config_checksum="sha256:x", config_revision=1),
         )[1]
-        env.client.report_config_revision_result.side_effect = lambda *a, **k: calls.append(
-            ("result", a[1], a[2])
-        )
-        env.client.get_latest_config_revision.return_value = _revision(
-            4, _settings(env.watch_dir, file_patterns=["*.csv", "*.txt"])
-        )
-        sup = env.supervisor()
 
-        sup.start()
+        sup = self._start(env, cfg)
 
-        start_index = next(i for i, c in enumerate(calls) if c[0] == "start")
-        assert calls[0] == "push"
-        assert ("result", 4, "applied") in calls[:start_index]
-        assert calls[start_index] == ("start", ["*.csv", "*.txt"])
-        assert sup.applied_revision == 4
-
-    def test_pc_revision_from_the_push_is_recorded_as_applied(self, env: _Env) -> None:
-        env.client.push_config.return_value = ConfigChecksumResponse(
-            config_checksum="sha256:x", config_revision=1
-        )
-        env.client.get_latest_config_revision.return_value = _revision(
-            1, _settings(env.watch_dir), status="applied", source="pc"
-        )
-        sup = env.supervisor()
-
-        sup.start()
-
+        env.client.create_pc_config_revision.assert_not_called()
         assert sup.applied_revision == 1
-        env.client.report_config_revision_result.assert_not_called()
+        record = env.record()
+        assert record is not None and record.revision == 1
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
 
-    def test_without_a_push_the_latest_revision_is_checked(self, env: _Env) -> None:
-        # The remote checksum already matches, so nothing is pushed.
-        from data_hub_watcher.config_io import config_checksum
+    def test_migrate_applies_a_pending_web_change_and_sends_nothing(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = self._legacy(env, applied=1)
+        hub.add(settings_dict(cfg.instrument), status="applied")
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]))
 
-        env.write_config(_cfg(env.watch_dir))
-        env.client.get_config_checksum.return_value = ConfigChecksumResponse(
-            config_checksum=config_checksum(env.config_path)
+        sup = self._start(env, cfg)
+
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.applied_revision == 2
+        env.client.create_pc_config_revision.assert_not_called()
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
+
+    def test_migrate_with_data_hub_down_keeps_the_settings_and_sends_them_next_time(
+        self, env: _Env
+    ) -> None:
+        cfg = self._legacy(env)
+        env.client.get_config_checksum.side_effect = ApiError("down", status_code=503)
+        env.client.get_latest_config_revision.side_effect = ApiError("down", status_code=503)
+        env.client.list_config_revisions.side_effect = ApiError("down", status_code=503)
+
+        sup = self._start(env, cfg)
+
+        # It runs the settings from the file, which are now in the record, not the file.
+        assert sup.rt is not None and sup.applied_revision is None
+        record = env.record()
+        assert record is not None
+        assert (record.revision, record.unrecorded_reason) == (None, None)
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
+        assert "config_sync_failed" in self._error_kinds(env, sup)
+        sup.stop(stopped_message="test")
+
+        # The next start, with Data Hub back, sends them (row RESEND).
+        env.client.get_latest_config_revision.side_effect = None
+        env.client.list_config_revisions.side_effect = None
+        hub = _Revisions(env.client)
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_called_once()
+        assert sup.applied_revision == 1
+        assert hub.items[0].status == "applied"
+
+    def test_a_crash_after_the_record_leaves_the_file_to_be_emptied_at_the_next_start(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = self._legacy(env)
+
+        def crash(*_a: Any, **_k: Any) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(runtime.config_io, "save_config", crash)
+        sup = self._start(env, cfg)
+
+        # The record came first, so the settings are safe.
+        record = env.record()
+        assert record is not None and record.revision == 1
+        assert "watch_directory" in env.config_path.read_text(encoding="utf-8")
+        sup.stop(stopped_message="test")
+        monkeypatch.undo()
+        env.client.push_config.reset_mock()
+        env.client.create_pc_config_revision.reset_mock()
+
+        # STRIP_ONLY: the next start empties the file and sends nothing.
+        sup = self._start(env, cfg)
+
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
+        env.client.push_config.assert_not_called()
+        env.client.create_pc_config_revision.assert_not_called()
+        assert sup.applied_revision == 1
+
+    def test_after_a_rollback_the_settings_in_the_file_are_moved_again(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # This version moved the settings to Data Hub as revision 1.
+        cfg = self._legacy(env)
+        sup = self._start(env, cfg)
+        assert sup.applied_revision == 1
+        sup.stop(stopped_message="test")
+        # Someone rolled back to an older watcher, put the settings back in config.yaml with
+        # a change, and ran it, which wrote its own keys. Then this version again.
+        changed = cfg.model_copy(
+            update={"instrument": cfg.instrument.model_copy(update={"file_patterns": ["*.txt"]})}
         )
-        env.client.get_latest_config_revision.return_value = _revision(
-            5, _settings(env.watch_dir, file_patterns=["*.txt"])
+        env.write_legacy_config(changed)
+        state = env.state()
+        state.set_meta("config_synced_checksum", "sha256:old")
+        state.close()
+        env.client.create_pc_config_revision.reset_mock()
+
+        sup = self._start(env, changed)
+
+        # The file is newer than the record, so its settings run and go to Data Hub.
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        env.client.create_pc_config_revision.assert_called_once_with(
+            WATCHER_ID, 1, settings_dict(changed.instrument)
         )
-        sup = env.supervisor(_cfg(env.watch_dir))
+        record = env.record()
+        assert record is not None and record.revision == 2
+        assert record.settings["file_patterns"] == ["*.txt"]
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
 
-        sup.start()
+    def test_settings_in_the_file_that_are_not_valid_stay_there_and_the_watcher_waits(
+        self, env: _Env, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        cfg = self._legacy(env)
+        data = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
+        del data["instrument"]["run_detection"]
+        env.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
 
-        env.client.push_config.assert_called_once()  # the push after applying
-        assert sup.cfg.instrument.file_patterns == ["*.txt"]
-        assert sup.applied_revision == 5
+        with caplog.at_level(logging.INFO, logger="data_hub_watcher.runtime"):
+            sup = self._start(env, cfg)
+
+        assert sup.rt is None and sup.waiting_reason == NO_SETTINGS_REASON
+        env.client.push_config.assert_not_called()
+        env.client.create_pc_config_revision.assert_not_called()
+        assert env.record() is None
+        # The block stays for the next start, once someone fixes it.
+        saved = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
+        assert "watch_directory" in saved["instrument"]
+        # One error line that names the file and the problem, with no traceback.
+        errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+        assert len(errors) == 1
+        assert errors[0].exc_info is None
+        message = errors[0].getMessage()
+        assert "\n" not in message
+        assert str(env.config_path) in message
+        assert "run_detection" in message
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+    def test_migrate_matches_a_revision_with_the_folder_as_typed(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # An old watcher's push stored the folder as typed in config.yaml, here a link to
+        # the folder the watcher resolves and runs.
+        link = env.tmp_path / "data-link"
+        link.symlink_to(env.watch_dir, target_is_directory=True)
+        cfg = self._legacy(env, applied=1)
+        hub.add(_settings(link), status="applied", source="pc")
+
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_not_called()
+        assert sup.applied_revision == 1
+        record = env.record()
+        assert record is not None and record.revision == 1
 
     def test_offline_conflict_won_by_web_applies_it_and_settles_on_the_superseded_number(
         self, env: _Env
@@ -3153,18 +3465,19 @@ class TestStartupSync:
         # won. The server stored the PC's edit after it (5) as superseded,
         # so the push reply and every heartbeat announce 5, while
         # `…/config-revisions/latest` returns the pending revision first.
+        cfg = self._legacy(env, applied=3)
         env.client.push_config.return_value = ConfigChecksumResponse(
             config_checksum="sha256:x", config_revision=5
         )
         web = _revision(4, _settings(env.watch_dir, file_patterns=["*.txt"]))
         env.client.get_latest_config_revision.return_value = web
-        sup = env.supervisor()
 
-        sup.start()
+        sup = self._start(env, cfg)
 
-        assert sup.cfg.instrument.file_patterns == ["*.txt"]
+        assert _instrument(sup).file_patterns == ["*.txt"]
         assert env.results() == [(WATCHER_ID, 4, "applied", None)]
         assert sup.applied_revision == 4
+        env.client.create_pc_config_revision.assert_not_called()
 
         # Nothing is pending any more, so the server returns the superseded
         # PC edit. It is recorded as seen, never applied or reported.
@@ -3177,7 +3490,6 @@ class TestStartupSync:
         env.client.get_latest_config_revision.assert_called_once()
         assert sup.seen_revision == 5
         assert sup.applied_revision == 4
-        assert sup.cfg.instrument.file_patterns == ["*.txt"]
         assert env.results() == [(WATCHER_ID, 4, "applied", None)]
         assert (
             sup.rt is not None
@@ -3189,6 +3501,952 @@ class TestStartupSync:
         _deliver(sup, 5)
         _deliver(sup, 5)
         env.client.get_latest_config_revision.assert_not_called()
+
+    # --- NORMAL ----------------------------------------------------------------
+
+    def test_normal_start_sends_nothing(self, env: _Env, hub: _Revisions) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), revision=1)
+        hub.add(settings_dict(cfg.instrument), status="applied")
+
+        sup = self._start(env, cfg)
+
+        env.client.push_config.assert_not_called()
+        env.client.get_config_checksum.assert_not_called()
+        env.client.create_pc_config_revision.assert_not_called()
+        env.client.list_config_revisions.assert_not_called()
+        assert sup.applied_revision == 1
+        assert sup.rt is not None
+
+    def test_pending_revision_is_applied_before_monitoring(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls: list[Any] = []
+        real_start = runtime.start_runtime
+
+        def record_start(rt: Any, **kwargs: Any) -> None:
+            calls.append(("start", list(rt.monitor._patterns)))
+            real_start(rt, **kwargs)
+
+        monkeypatch.setattr(runtime, "start_runtime", record_start)
+        cfg = env.write_config(_cfg(env.watch_dir), revision=1)
+        hub.add(settings_dict(cfg.instrument), status="applied")
+        hub.add(_settings(env.watch_dir, file_patterns=["*.csv", "*.txt"]))
+        real_result = env.client.report_config_revision_result.side_effect
+        env.client.report_config_revision_result.side_effect = lambda *a, **k: (
+            calls.append(("result", a[1], a[2])),
+            real_result(*a, **k),
+        )[1]
+
+        sup = self._start(env, cfg)
+
+        start_index = next(i for i, c in enumerate(calls) if c[0] == "start")
+        assert ("result", 2, "applied") in calls[:start_index]
+        assert calls[start_index] == ("start", ["*.csv", "*.txt"])
+        assert sup.applied_revision == 2
+        record = env.record()
+        assert record is not None and record.revision == 2
+
+    def test_revisions_of_a_previous_registration_are_forgotten(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # The watcher was deregistered and `init` registered a new one, which
+        # kept the state DB. The old watcher had reached revision 12.
+        state = env.state()
+        state.claim_config_revisions("w-previous")
+        state.record_applied_config(
+            AppliedConfig("w-previous", 12, _settings(env.watch_dir, file_patterns=["*.old"]))
+        )
+        state.close()
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]))
+
+        sup = self._start(env)
+
+        # Its record went with it, so the new watcher took its settings from Data Hub.
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        state = env.state()
+        try:
+            assert state.get_meta("config_revision_watcher_id") == WATCHER_ID
+        finally:
+            state.close()
+
+    # --- RESEND and RUN_UNRECORDED ------------------------------------------------
+
+    def test_resend_sends_the_settings_and_applies_them_without_a_rebuild(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.old"]), status="applied")
+
+        sup = self._start(env, cfg)
+
+        # Based on the newest revision, which has other settings.
+        env.client.create_pc_config_revision.assert_called_once_with(
+            WATCHER_ID, 1, settings_dict(cfg.instrument)
+        )
+        assert sup.applied_revision == 2
+        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
+        env.client.push_config.assert_not_called()
+
+    def test_resend_records_an_applied_revision_that_has_the_settings(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        hub.add(settings_dict(cfg.instrument), status="applied")
+
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_not_called()
+        assert sup.applied_revision == 1
+
+    def test_settings_data_hub_refuses_are_run_and_never_sent_again(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        env.client.create_pc_config_revision.side_effect = ApiError(
+            "file_patterns: Too many", status_code=400
+        )
+
+        sup = self._start(env, cfg)
+
+        assert sup.rt is not None and sup.applied_revision is None
+        record = env.record()
+        assert record is not None and record.unrecorded_reason == "file_patterns: Too many"
+        assert "settings_not_recorded" in self._error_kinds(env, sup)
+        sup.stop(stopped_message="test")
+        env.client.create_pc_config_revision.reset_mock()
+
+        # RUN_UNRECORDED: the next start runs them and sends nothing.
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_not_called()
+        assert sup.rt is not None
+
+    def test_a_stale_base_applies_the_newer_change(self, env: _Env, hub: _Revisions) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        web = _settings(env.watch_dir, file_patterns=["*.txt"])
+        real_create = env.client.create_pc_config_revision.side_effect
+
+        def someone_was_first(watcher_id: str, base: int | None, settings: Any) -> Any:
+            # A change from the web app lands between the read and the send.
+            hub.add(web)
+            return real_create(watcher_id, base, settings)
+
+        env.client.create_pc_config_revision.side_effect = someone_was_first
+
+        sup = self._start(env, cfg)
+
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.applied_revision == 1
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+
+    # --- FETCH and no settings (machine E) ------------------------------------------
+
+    def test_fetch_takes_the_newest_applied_revision(self, env: _Env, hub: _Revisions) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.old"]), status="applied")
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+        hub.add(_settings(env.watch_dir, file_patterns=["*.bad"]), status="rejected")
+
+        sup = self._start(env)
+
+        assert sup.rt is not None
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.applied_revision == 2
+        record = env.record()
+        assert record is not None and record.revision == 2
+        # Taken as it is: nothing reported or sent.
+        assert env.results() == []
+        env.client.create_pc_config_revision.assert_not_called()
+
+    def test_fetch_applies_the_revision_init_sent(self, env: _Env, hub: _Revisions) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.watch_dir), source="pc")
+
+        sup = self._start(env)
+
+        assert sup.rt is not None and sup.applied_revision == 1
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+
+    def test_with_no_settings_anywhere_it_waits_for_them(self, env: _Env, hub: _Revisions) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+
+        sup = self._start(env)
+
+        assert sup.rt is None
+        assert sup.cfg is None
+        assert sup.waiting_reason == NO_SETTINGS_REASON
+        assert sup.waiting_reason == (
+            "No settings yet. Run `data-hub-watcher config edit` on this PC."
+        )
+        assert "no_settings" in self._error_kinds(env, sup)
+        waiting = sup._waiting
+        assert waiting is not None
+        payload = waiting.heartbeat._build_payload("waiting")
+        # The heartbeat sends a code, so the web app can tell this wait from a missing
+        # folder, whose heartbeat says the problem in words.
+        assert payload["status_reason"] == NO_SETTINGS_STATUS_REASON == "no_settings"
+        assert "watch_directory" not in payload
+        assert "upload_mode" not in payload
+        # A tick's look at the folder does nothing: there is no folder.
+        sup._check_folder()
+        assert sup.waiting_reason == NO_SETTINGS_REASON
+
+        # `config edit` sends the settings, and the next heartbeat brings them.
+        hub.add(_settings(env.watch_dir), source="pc")
+        _deliver(sup, 1)
+
+        assert sup.rt is not None
+        assert sup.waiting_reason is None
+        assert sup.applied_revision == 1
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        record = env.record()
+        assert record is not None and record.revision == 1
+
+    def test_the_first_settings_for_a_missing_folder_wait_for_it(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # A watcher with no settings has none to keep running, so the first settings are
+        # taken even with their folder missing, and it waits for the folder instead.
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        sup = self._start(env)
+        later = env.tmp_path / "later"
+        hub.add(_settings(later), source="pc")
+
+        _deliver(sup, 1)
+
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        assert sup.applied_revision == 1
+        assert sup.waiting_reason is not None
+        assert "watch_directory not found" in sup.waiting_reason
+
+        later.mkdir()
+        sup._check_folder()
+
+        assert sup.rt is not None and sup.waiting_reason is None
+
+    def test_a_pending_first_revision_with_a_missing_folder_is_taken_at_start(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.tmp_path / "later"), source="pc")
+
+        sup = self._start(env)
+
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        assert sup.waiting_reason is not None
+        assert "watch_directory not found" in sup.waiting_reason
+
+    # --- a pending revision is never sent over ----------------------------------------
+
+    def test_a_pending_change_the_first_request_missed_is_applied_and_nothing_is_sent(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]))
+        # Only the request for the pending revision fails. The list works.
+        env.client.get_latest_config_revision.side_effect = _down
+
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_not_called()
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        assert sup.applied_revision == 1
+
+    def test_a_pending_change_the_pc_rejects_is_settled_before_its_settings_are_sent(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        hub.add(_settings(env.tmp_path / "missing"))
+        env.client.get_latest_config_revision.side_effect = [
+            ApiError("down", status_code=503),
+            _revision(2, settings_dict(cfg.instrument), source="pc"),
+        ]
+
+        sup = self._start(env, cfg)
+
+        assert [r.status for r in hub.items] == ["rejected", "applied"]
+        env.client.create_pc_config_revision.assert_called_once_with(
+            WATCHER_ID, 1, settings_dict(cfg.instrument)
+        )
+        assert sup.applied_revision == 2
+
+    def test_nothing_is_sent_while_a_revision_stays_pending(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # The old watcher ran revision 1, but its result never arrived, and can't now either.
+        cfg = self._legacy(env, applied=1)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.old"]))
+        env.client.report_config_revision_result.side_effect = _down
+
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_not_called()
+        assert sup.rt is not None and _instrument(sup).file_patterns == ["*.csv"]
+        record = env.record()
+        assert record is not None
+        assert (record.revision, record.unrecorded_reason) == (None, None)
+        assert record.unsent_since is not None
+
+    # --- unsent settings that are out of date --------------------------------------------
+
+    def _unsent(self, env: _Env, since: datetime | None) -> RunningConfig:
+        cfg = env.write_config(_cfg(env.watch_dir))
+        env.store_record(
+            AppliedConfig(WATCHER_ID, None, settings_dict(cfg.instrument), unsent_since=since)
+        )
+        return cfg
+
+    def test_an_unsent_copy_older_than_the_applied_revision_is_not_sent(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # The other state database's copy was sent as revision 1, and an admin changed it.
+        cfg = self._unsent(env, _hour(-5))
+        hub.add(settings_dict(cfg.instrument), status="applied", created_at=_hour(-4))
+        hub.add(
+            _settings(env.watch_dir, file_patterns=["*.txt"]),
+            status="applied",
+            created_at=_hour(-1),
+        )
+
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_not_called()
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.rt is not None and sup.applied_revision == 2
+        assert env.results() == []
+        record = env.record()
+        assert record is not None and (record.revision, record.unsent_since) == (2, None)
+
+    def test_unsent_settings_newer_than_the_applied_revision_are_sent(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = self._unsent(env, _hour(-1))
+        hub.add(
+            _settings(env.watch_dir, file_patterns=["*.txt"]),
+            status="applied",
+            created_at=_hour(-5),
+        )
+
+        sup = self._start(env, cfg)
+
+        env.client.create_pc_config_revision.assert_called_once()
+        assert _instrument(sup).file_patterns == ["*.csv"]
+        assert sup.applied_revision == 2
+
+    @pytest.mark.parametrize("seen", [0, 2])
+    def test_an_out_of_date_copy_kept_because_the_list_failed_is_replaced_at_a_heartbeat(
+        self, env: _Env, hub: _Revisions, seen: int
+    ) -> None:
+        cfg = self._unsent(env, _hour(-5))
+        state = env.state()
+        state.record_config_revision_seen(seen)
+        state.close()
+        hub.add(settings_dict(cfg.instrument), status="applied", created_at=_hour(-4))
+        hub.add(
+            _settings(env.watch_dir, file_patterns=["*.txt"]),
+            status="applied",
+            created_at=_hour(-1),
+        )
+        env.client.list_config_revisions.side_effect = _down
+        sup = self._start(env, cfg)
+        assert _instrument(sup).file_patterns == ["*.csv"]
+
+        _deliver(sup, 2)
+
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.applied_revision == 2
+        env.client.create_pc_config_revision.assert_not_called()
+
+    def test_a_refusal_keeps_the_settings_after_a_start_that_missed_the_latest_revision(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # The first request fails, so only the list tells the start about revision 1, which is
+        # older than the settings that Data Hub then refuses.
+        cfg = self._unsent(env, _hour(-1))
+        hub.add(
+            _settings(env.watch_dir, file_patterns=["*.old"]),
+            status="applied",
+            created_at=_hour(-5),
+        )
+        env.client.get_latest_config_revision.side_effect = _down
+        env.client.create_pc_config_revision.side_effect = ApiError("Too many", status_code=400)
+        sup = self._start(env, cfg)
+        env.client.get_latest_config_revision.side_effect = hub._latest
+
+        _deliver(sup, 1)
+
+        assert _instrument(sup).file_patterns == ["*.csv"]
+        record = env.record()
+        assert record is not None and record.unrecorded_reason == "Too many"
+
+        # A change saved after the refusal still replaces them.
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+        _deliver(sup, 2)
+        assert _instrument(sup).file_patterns == ["*.txt"]
+
+    def test_unsent_settings_keep_the_time_they_were_first_stored(self, env: _Env) -> None:
+        since = _hour(-5)
+        cfg = self._unsent(env, since)
+        env.client.get_latest_config_revision.side_effect = _down
+        env.client.list_config_revisions.side_effect = _down
+
+        self._start(env, cfg)
+
+        record = env.record()
+        assert record is not None and record.unsent_since == since
+
+    def test_unsent_settings_with_no_time_get_one_when_they_are_stored_again(
+        self, env: _Env
+    ) -> None:
+        cfg = self._unsent(env, None)
+        env.client.get_latest_config_revision.side_effect = _down
+        env.client.list_config_revisions.side_effect = _down
+
+        self._start(env, cfg)
+
+        record = env.record()
+        assert record is not None and record.unsent_since is not None
+
+    def test_a_move_that_an_error_cut_short_is_done_at_the_next_start(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        # A proxy answers the push with its own page. The edit made to the file is only there.
+        cfg = self._legacy(env)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.old"]), status="applied")
+        env.client.push_config.side_effect = ValueError("not JSON")
+        sup = self._start(env, cfg)
+        assert env.record() is None
+
+        _deliver(sup, 1)
+
+        # The older applied revision doesn't replace it.
+        assert _instrument(sup).file_patterns == ["*.csv"]
+        assert env.record() is None
+        sup.stop(stopped_message="test")
+        env.client.push_config.side_effect = None
+
+        sup = self._start(env, cfg)
+
+        assert hub.items[-1].settings == settings_dict(cfg.instrument)
+        assert sup.applied_revision == 2
+
+    # --- config.yaml while it is emptied ---------------------------------------------------
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"environment": "production", "watcher_ids": {"production": WATCHER_ID}},
+            {"watcher_ids": {"staging": "w-new"}},
+        ],
+        ids=["environment", "watcher"],
+    )
+    def test_a_switch_made_during_the_start_is_not_undone(
+        self, env: _Env, hub: _Revisions, change: dict[str, Any]
+    ) -> None:
+        cfg = self._legacy(env)
+        written: list[bytes] = []
+
+        def switch_meanwhile(*_a: Any, **_k: Any) -> ConfigChecksumResponse:
+            env.write_legacy_config(cfg.model_copy(update=change))
+            written.append(env.config_path.read_bytes())
+            return ConfigChecksumResponse(config_checksum="sha256:x")
+
+        env.client.push_config.side_effect = switch_meanwhile
+
+        sup = self._start(env, cfg)
+
+        assert sup.rt is not None
+        assert [env.config_path.read_bytes()] == written
+
+    def test_another_edit_of_the_file_during_the_start_is_kept(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = self._legacy(env)
+
+        def edit_meanwhile(*_a: Any, **_k: Any) -> ConfigChecksumResponse:
+            env.write_legacy_config(cfg.model_copy(update={"initial_scan": "full"}))
+            return ConfigChecksumResponse(config_checksum="sha256:x")
+
+        env.client.push_config.side_effect = edit_meanwhile
+
+        self._start(env, cfg)
+
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
+        assert load_config(env.config_path).initial_scan == "full"
+
+    def test_a_file_that_can_not_be_read_again_is_left_alone(
+        self, env: _Env, hub: _Revisions, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        cfg = self._legacy(env)
+
+        def break_the_file(*_a: Any, **_k: Any) -> ConfigChecksumResponse:
+            env.config_path.write_text("half: [a line", encoding="utf-8")
+            return ConfigChecksumResponse(config_checksum="sha256:x")
+
+        env.client.push_config.side_effect = break_the_file
+
+        with caplog.at_level(logging.WARNING, logger="data_hub_watcher.runtime"):
+            sup = self._start(env, cfg)
+
+        assert sup.rt is not None
+        assert env.config_path.read_text(encoding="utf-8") == "half: [a line"
+        assert "the settings stay in it" in caplog.text
+
+    @needs_symlinks
+    def test_migrate_sends_the_folder_as_typed_and_needs_no_rebuild(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        link = env.tmp_path / "data-link"
+        link.symlink_to(env.watch_dir, target_is_directory=True)
+        cfg = self._legacy(env)
+        data = yaml.safe_load(env.config_path.read_text(encoding="utf-8"))
+        data["instrument"]["watch_directory"] = str(link)
+        env.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+
+        with (
+            patch.object(runtime, "config_with_revision") as check,
+            patch.object(WatcherSupervisor, "_switch_to") as switch,
+        ):
+            sup = self._start(env, cfg)
+
+        # The revision made from the settings is neither checked nor switched to.
+        check.assert_not_called()
+        switch.assert_not_called()
+        assert hub.items[0].settings["watch_directory"] == str(link)
+        assert env.results() == [(WATCHER_ID, 1, "applied", None)]
+        assert env.saved_instrument()["watch_directory"] == str(link)
+        assert _instrument(sup).watch_directory == env.watch_dir.resolve()
+
+    # --- settings that could not be loaded (machine E) --------------------------------------
+
+    def _reason_sent(self, sup: WatcherSupervisor) -> Any:
+        assert sup._waiting is not None
+        return sup._waiting.heartbeat._build_payload("waiting")["status_reason"]
+
+    def test_settings_that_could_not_be_fetched_are_tried_again_at_each_heartbeat(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.watch_dir), status="applied")
+        # The number was seen before, so no heartbeat announces anything new.
+        state = env.state()
+        state.claim_config_revisions(WATCHER_ID)
+        state.record_config_revision_seen(1)
+        state.close()
+        env.client.get_latest_config_revision.side_effect = _down
+        env.client.list_config_revisions.side_effect = _down
+
+        sup = self._start(env)
+
+        assert sup.rt is None
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+        assert self._reason_sent(sup) == SETTINGS_UNAVAILABLE_STATUS_REASON
+        _tick(sup)
+        _tick(sup)
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+        assert self._error_kinds(env, sup) == ["settings_unavailable"]
+        [event] = [
+            e
+            for c in env.client.send_events.call_args_list
+            for e in c.args[1]
+            if e["event_type"] == EventType.ERROR.value
+        ]
+        assert event["details"]["reason"] == SETTINGS_UNAVAILABLE_REASON
+
+        env.client.get_latest_config_revision.side_effect = hub._latest
+        env.client.list_config_revisions.side_effect = hub._list
+        _tick(sup)
+
+        assert sup.rt is not None and sup.waiting_reason is None
+        assert sup.applied_revision == 1
+
+    def test_a_record_that_could_not_be_read_is_read_again(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir), revision=1)
+        hub.add(settings_dict(cfg.instrument), status="applied")
+        _fail_once(monkeypatch, "applied_config")
+
+        sup = self._start(env, cfg)
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+
+        _tick(sup)
+
+        assert sup.rt is not None and sup.waiting_reason is None
+        assert sup.applied_revision == 1
+        env.client.create_pc_config_revision.assert_not_called()
+
+    def test_a_revision_announced_meanwhile_does_not_replace_unsent_settings(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = self._unsent(env, _hour(-1))
+        hub.add(
+            _settings(env.watch_dir, file_patterns=["*.old"]),
+            status="applied",
+            created_at=_hour(-5),
+        )
+        _fail_once(monkeypatch, "applied_config")
+        sup = self._start(env, cfg)
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+
+        _deliver(sup, 1)
+
+        # The start's work is done over, not only the fetch of the revision.
+        env.client.create_pc_config_revision.assert_called_once()
+        assert sup.rt is not None and _instrument(sup).file_patterns == ["*.csv"]
+
+    def test_the_old_file_is_moved_by_a_later_try(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = self._legacy(env)
+        real = runtime.config_io.has_legacy_settings
+        answers = iter([PermissionError("locked")])
+
+        def flaky(path: Path) -> bool:
+            for error in answers:
+                raise error
+            return real(path)
+
+        monkeypatch.setattr(runtime.config_io, "has_legacy_settings", flaky)
+
+        sup = self._start(env, cfg)
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+        _tick(sup)
+
+        assert sup.rt is not None and sup.applied_revision == 1
+        assert hub.items[0].settings == settings_dict(cfg.instrument)
+        assert "watch_directory" not in env.config_path.read_text(encoding="utf-8")
+
+    def test_a_try_that_finds_no_settings_anywhere_says_so_and_stops_trying(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        env.client.list_config_revisions.side_effect = _down
+        sup = self._start(env)
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+
+        env.client.list_config_revisions.side_effect = hub._list
+        _tick(sup)
+
+        assert sup.waiting_reason == NO_SETTINGS_REASON
+        assert self._reason_sent(sup) == NO_SETTINGS_STATUS_REASON
+        assert self._error_kinds(env, sup) == ["settings_unavailable", "no_settings"]
+        env.client.list_config_revisions.reset_mock()
+        _tick(sup)
+        env.client.list_config_revisions.assert_not_called()
+
+    def test_a_stop_during_a_try_ends_it_after_the_request_in_flight(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.watch_dir))
+        env.client.get_latest_config_revision.side_effect = _down
+        env.client.list_config_revisions.side_effect = _down
+        sup = self._start(env)
+        waiting = sup._waiting
+        env.client.list_config_revisions.reset_mock()
+
+        def stop_meanwhile(watcher_id: str) -> Any:
+            sup.request_stop()
+            return hub._latest(watcher_id)
+
+        env.client.get_latest_config_revision.side_effect = stop_meanwhile
+        _tick(sup)
+
+        # Nothing more is asked, applied or started: `stop` finds the waiting state as it was.
+        env.client.list_config_revisions.assert_not_called()
+        assert hub.items[0].status == "pending"
+        assert sup.rt is None and sup._waiting is waiting
+
+    def test_settings_that_could_not_be_stored_at_start_are_tried_again(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        hub.add(_settings(env.watch_dir), status="applied")
+        _fail_once(monkeypatch, "record_applied_config")
+
+        sup = self._start(env)
+        assert sup.rt is None and sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+
+        _tick(sup)
+
+        assert sup.rt is not None and sup.applied_revision == 1
+
+    def test_settings_that_could_not_be_stored_while_waiting_are_tried_again(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        save_config(_cfg(env.watch_dir).connection(), env.config_path)
+        sup = self._start(env)
+        assert sup.waiting_reason == NO_SETTINGS_REASON
+        # Applied through this PC's other state database.
+        hub.add(_settings(env.watch_dir), status="applied")
+        _fail_once(monkeypatch, "record_applied_config")
+
+        _deliver(sup, 1)
+
+        assert sup.rt is None and sup.cfg is None
+        assert sup.waiting_reason == SETTINGS_UNAVAILABLE_REASON
+        assert sup._waiting is not None and not sup._waiting.heartbeat.has_exited()
+
+        _tick(sup)
+
+        assert sup.rt is not None and sup.applied_revision == 1
+
+
+class TestSameFolderAway:
+    """A revision that leaves the folder alone is applied while the folder is away."""
+
+    def test_a_pattern_change_is_applied_while_the_folder_is_missing(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        later = env.tmp_path / "later"
+        sup = env.supervisor(env.write_config(_cfg(later), revision=1))
+        hub.add(_settings(later), status="applied")
+        sup.start()
+        assert sup.waiting_reason is not None
+
+        hub.add(_settings(later, file_patterns=["*.txt"]))
+        _deliver(sup, 2)
+
+        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
+        assert env.saved_instrument()["file_patterns"] == ["*.txt"]
+        assert sup.waiting_reason is not None and "not found" in sup.waiting_reason
+        later.mkdir()
+        _tick(sup)
+        assert sup.rt is not None and sup.rt.monitor._patterns == ["*.txt"]
+
+    @needs_symlinks
+    def test_a_link_that_is_away_is_still_the_same_folder(self, env: _Env, hub: _Revisions) -> None:
+        # Like a mapped drive that dropped: the text is the same, but it resolves to itself
+        # and not to the folder the watcher runs.
+        link = env.tmp_path / "data-link"
+        link.symlink_to(env.watch_dir, target_is_directory=True)
+        cfg = env.write_config(_cfg(link), revision=1)
+        env.store_record(AppliedConfig(WATCHER_ID, 1, _settings(link)))
+        hub.add(_settings(link), status="applied")
+        sup = env.supervisor(cfg)
+        sup.start()
+        link.unlink()
+
+        hub.add(_settings(link, file_patterns=["*.txt"]))
+        with patch.object(sup, "_forget_old_folder_uploads") as forget:
+            _deliver(sup, 2)
+
+        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
+        forget.assert_not_called()
+        assert _instrument(sup).watch_directory == env.watch_dir.resolve()
+        assert env.saved_instrument()["watch_directory"] == str(link)
+
+    @needs_symlinks
+    def test_the_same_folder_typed_as_a_link_needs_no_rebuild(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        link = env.tmp_path / "data-link"
+        link.symlink_to(env.watch_dir, target_is_directory=True)
+        sup = env.supervisor(env.write_config(_cfg(env.watch_dir), revision=1))
+        hub.add(_settings(env.watch_dir), status="applied")
+        sup.start()
+        old_rt = sup.rt
+
+        hub.add(_settings(link))
+        _deliver(sup, 2)
+
+        assert sup.rt is old_rt
+        assert env.results() == [(WATCHER_ID, 2, "applied", None)]
+        assert env.saved_instrument()["watch_directory"] == str(link)
+
+
+class TestCatchingUp:
+    """A record older than Data Hub's newest applied revision switches to that revision."""
+
+    def _behind(self, env: _Env, hub: _Revisions, *, seen: int | None = None) -> WatcherSupervisor:
+        """A supervisor whose record has revision 1, not started yet."""
+        cfg = env.write_config(_cfg(env.watch_dir), revision=1)
+        hub.add(settings_dict(cfg.instrument), status="applied")
+        if seen is not None:
+            state = env.state()
+            state.record_config_revision_seen(seen)
+            state.close()
+        return env.supervisor(cfg)
+
+    def test_a_start_switches_to_a_newer_applied_revision_it_has_seen(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        sup = self._behind(env, hub, seen=2)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+
+        sup.start()
+
+        assert sup.rt is not None and sup.rt.monitor._patterns == ["*.txt"]
+        assert sup.applied_revision == 2
+        record = env.record()
+        assert record is not None and record.revision == 2
+        # It was applied before, so there is nothing to report.
+        assert env.results() == []
+        env.client.create_pc_config_revision.assert_not_called()
+
+    def test_a_heartbeat_switches_a_running_watcher_without_uploading_old_files(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        sup = self._behind(env, hub)
+        sup.start()
+        old_rt = sup.rt
+        old_txt = env.watch_dir / "RUN002_old.txt"
+        old_txt.write_text("x\n")
+        past = old_txt.stat().st_mtime - 600
+        os.utime(old_txt, (past, past))
+        hub.add(_settings(env.watch_dir, file_patterns=["*.csv", "*.txt"]), status="applied")
+
+        _deliver(sup, 2)
+
+        assert sup.rt is not None and sup.rt is not old_rt
+        assert sup.rt.monitor._report_only_paths == {old_txt}
+        assert sup.applied_revision == 2
+        assert env.results() == []
+
+    def test_a_heartbeat_catches_up_after_a_start_that_could_not_ask(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        sup = self._behind(env, hub, seen=2)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+        env.client.get_latest_config_revision.side_effect = _down
+        sup.start()
+        assert _instrument(sup).file_patterns == ["*.csv"]
+        env.client.get_latest_config_revision.side_effect = hub._latest
+
+        _deliver(sup, 2)
+
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.applied_revision == 2
+
+    @pytest.mark.parametrize("status", ["rejected", "superseded"])
+    def test_a_start_finds_the_applied_revision_below_a_resolved_one(
+        self, env: _Env, hub: _Revisions, status: str
+    ) -> None:
+        sup = self._behind(env, hub, seen=3)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+        hub.add(_settings(env.watch_dir, file_patterns=["*.bad"]), status=status)
+
+        sup.start()
+
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert (sup.applied_revision, sup.seen_revision) == (2, 3)
+
+    def test_a_heartbeat_looks_below_a_rejected_revision_once(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        sup = self._behind(env, hub)
+        sup.start()
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+        hub.add(_settings(env.watch_dir, file_patterns=["*.bad"]), status="rejected")
+        # The first list fails, so the number doesn't count as seen.
+        env.client.list_config_revisions.side_effect = _down
+        _deliver(sup, 3)
+        assert (sup.applied_revision, sup.seen_revision) == (1, 1)
+        env.client.list_config_revisions.side_effect = hub._list
+
+        _deliver(sup, 3)
+
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert (sup.applied_revision, sup.seen_revision) == (2, 3)
+        env.client.get_latest_config_revision.reset_mock()
+        env.client.list_config_revisions.reset_mock()
+        _deliver(sup, 3)
+        env.client.get_latest_config_revision.assert_not_called()
+        env.client.list_config_revisions.assert_not_called()
+
+    def test_a_new_folder_drops_the_old_folders_uploads_and_is_waited_for(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        sup = self._behind(env, hub)
+        later = env.tmp_path / "later"
+        hub.add(_settings(later), status="applied")
+        state = env.state()
+        state.record_report("RUN001", [], new_run=False, pending_relative_paths=["RUN001_a.csv"])
+        state.close()
+
+        sup.start()
+
+        # Not rejected: it was applied once, so the watcher waits for the folder.
+        assert env.results() == []
+        assert sup.applied_revision == 2
+        assert sup.waiting_reason is not None and "not found" in sup.waiting_reason
+        state = env.state()
+        try:
+            assert state.pending_uploads() == []
+        finally:
+            state.close()
+
+    def test_a_switch_that_fails_keeps_the_old_settings_running(
+        self, env: _Env, hub: _Revisions, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        sup = self._behind(env, hub)
+        sup.start()
+        real_start = runtime.start_runtime
+        attempts: list[list[str]] = []
+
+        def flaky_start(rt: Any, **kwargs: Any) -> None:
+            attempts.append(list(rt.monitor._patterns))
+            if len(attempts) == 1:
+                raise OSError("cannot watch")
+            real_start(rt, **kwargs)
+
+        monkeypatch.setattr(runtime, "start_runtime", flaky_start)
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+
+        _deliver(sup, 2)
+        _deliver(sup, 2)
+
+        # Back on the old settings, with nothing rejected, and no rebuild at every heartbeat.
+        assert attempts == [["*.txt"], ["*.csv"]]
+        assert sup.rt is not None and sup.applied_revision == 1
+        assert env.results() == []
+        record = env.record()
+        assert record is not None and record.revision == 1
+
+    def test_refused_settings_stay_until_a_revision_that_was_not_there_before(
+        self, env: _Env, hub: _Revisions
+    ) -> None:
+        cfg = env.write_config(_cfg(env.watch_dir))
+        state = env.state()
+        state.record_config_revision_seen(1)
+        state.close()
+        hub.add(_settings(env.watch_dir, file_patterns=["*.old"]), status="applied")
+        sup = env.supervisor(cfg)
+
+        sup.start()
+        assert _instrument(sup).file_patterns == ["*.csv"]
+
+        hub.add(_settings(env.watch_dir, file_patterns=["*.txt"]), status="applied")
+        _deliver(sup, 2)
+        assert _instrument(sup).file_patterns == ["*.txt"]
+        assert sup.applied_revision == 2
+
+    @pytest.mark.parametrize(("saved", "patterns"), [(-5, ["*.csv"]), (5, ["*.txt"])])
+    def test_unsent_settings_only_give_way_to_a_revision_saved_after_them(
+        self, env: _Env, hub: _Revisions, saved: int, patterns: list[str]
+    ) -> None:
+        # Data Hub can't be reached at the start, so the settings are still unsent when a
+        # heartbeat gets through.
+        cfg = env.write_config(_cfg(env.watch_dir), unrecorded_reason=None)
+        env.client.get_latest_config_revision.side_effect = _down
+        env.client.list_config_revisions.side_effect = _down
+        sup = env.supervisor(cfg)
+        sup.start()
+        env.client.get_latest_config_revision.side_effect = hub._latest
+        env.client.list_config_revisions.side_effect = hub._list
+        hub.add(
+            _settings(env.watch_dir, file_patterns=["*.txt"]),
+            status="applied",
+            created_at=_hour(saved),
+        )
+
+        _deliver(sup, 1)
+
+        assert _instrument(sup).file_patterns == patterns
 
 
 class TestOldServer:
