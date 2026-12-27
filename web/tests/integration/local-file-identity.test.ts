@@ -451,6 +451,62 @@ describe("a file that is gone from the instrument PC", () => {
       }
     });
 
+    // A record from before watchers sent creation times has none.
+    const undated = { ...reported(10), file_created_at: undefined };
+
+    it.each(["active", "dismissed"] as const)(
+      "is uploaded when the deleted file has the same size and no creation time, and its row is %s",
+      async (row) => {
+        const run = await seedRun();
+        const gone = await seedGone(run, undated);
+        if (row === "dismissed") {
+          await dismiss(gone.id);
+        }
+        const before = await readFile(gone.id);
+
+        await report(run, [reported(10)]);
+        const upload = await requestUpload(run, reported(10));
+
+        expect(upload.status).toBe(200);
+        const body = await upload.json();
+        expect(body).toMatchObject({
+          already_uploaded: false,
+          s3_key: `${instrumentId}/${run.runId}/${reusedName(reported(10))}`,
+        });
+        expect(body.file_id).not.toBe(gone.id);
+        expect(await runFiles(run)).toHaveLength(2);
+        expect(await readFile(gone.id)).toEqual(before);
+      }
+    );
+
+    it("is taken for a file that wasn't found, when that one has no creation time", async () => {
+      const run = await seedRun();
+      const gone = await seedGone(run, undated, "not_found");
+
+      const upload = await requestUpload(run, reported(10));
+
+      expect(await upload.json()).toMatchObject({
+        already_uploaded: true,
+        file_id: gone.id,
+      });
+      expect(await runFiles(run)).toHaveLength(1);
+      expect((await readFile(gone.id)).localState).toBeNull();
+    });
+
+    it("gets an S3 key of its own every time, when no creation time is known", async () => {
+      const run = await seedRun();
+      for (const isDismissed of [false, true, false, true, true]) {
+        const gone = await seedGone(run, undated);
+        if (isDismissed) {
+          await dismiss(gone.id);
+        }
+      }
+
+      const rows = await runFiles(run);
+      expect(rows).toHaveLength(5);
+      expect(new Set(rows.map((row) => row.s3Key)).size).toBe(5);
+    });
+
     // Every path and name in a report is a query parameter, and Postgres takes at
     // most 65,535 in one query.
     it("is found in a report of thousands of files", async () => {
@@ -473,7 +529,12 @@ describe("a file that is gone from the instrument PC", () => {
 
     it("checks the newest gone row first", async () => {
       const run = await seedRun();
-      const values = { ...GONE, status: "uploaded", sizeBytes: null } as const;
+      const values = {
+        ...GONE,
+        localState: "not_found",
+        status: "uploaded",
+        sizeBytes: null,
+      } as const;
       const older = await insertFile(run, values);
       const newer = await insertFile(run, {
         ...values,
@@ -484,7 +545,7 @@ describe("a file that is gone from the instrument PC", () => {
       await report(run, [reported(10)]);
 
       expect((await readFile(newer.id)).localState).toBeNull();
-      expect((await readFile(older.id)).localState).toBe("deleted");
+      expect((await readFile(older.id)).localState).toBe("not_found");
     });
 
     it("still can't have two rows when two different files are reported at once", async () => {
@@ -668,6 +729,20 @@ describe("a file that is gone from the instrument PC", () => {
       const gone = await seedGone(run, reported(10, FIRST_AT, ROOT));
       const file = reported(900, LATER_AT, ROOT);
 
+      await report(run, [file], oldWatcher);
+      const upload = await requestUpload(run, file, oldWatcher);
+
+      expect(upload.status).toBe(409);
+      expect(await runFiles(run)).toEqual([gone]);
+    });
+
+    it("refuses a file of the same size as a deleted one without a creation time", async () => {
+      const run = await seedRun();
+      const file = reported(10, FIRST_AT, ROOT);
+      const gone = await seedGone(run, { ...file, file_created_at: undefined });
+
+      // It can't take another name. Refusing says so, where "already uploaded"
+      // would not be true.
       await report(run, [file], oldWatcher);
       const upload = await requestUpload(run, file, oldWatcher);
 

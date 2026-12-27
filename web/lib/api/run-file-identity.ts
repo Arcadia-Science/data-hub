@@ -13,11 +13,16 @@
 //
 // A row whose file is gone from the instrument PC (`local_state` is `deleted` or
 // `not_found`) is still an active file in Data Hub, so it always holds its name.
-// It holds its path only against the same file, by the rule a dismissed row
-// follows: the same size and creation time. The same file maps back to the row,
-// which is on the PC again (`local_state` null). A different one gets a new row,
-// under a name tagged for that file alone, because one path can be reused many
-// times.
+// It holds its path only against the same file, which maps back to the row and is
+// on the PC again (`local_state` null). A different one gets a new row, under a
+// name tagged for that file, because one path can be reused many times. What
+// counts as the same file depends on the state (`isSameAsFreed`):
+// - `not_found`: the rule a dismissed row follows, where a size or creation time
+//   that one side doesn't have is not a difference.
+// - `deleted`: both sides must have both values, and they must match. The watcher
+//   deleted that copy itself, so a file at the path later is almost always new.
+//   Storing the old file twice costs an upload. Taking a new file for the old one
+//   would leave it out of S3. This holds for a dismissed row as well.
 
 import { createHash } from "node:crypto";
 import { and, eq, inArray, isNotNull, isNull, or, type SQL } from "drizzle-orm";
@@ -157,26 +162,29 @@ export function taggedFilename(
 /**
  * The name of a different file at the path of one that is gone from the
  * instrument PC, tagged with a hash of its folder, creation time and size. The
- * folder alone would give every file that reuses the path the same tag. Two
- * files at one path always differ in one of the other two, or the later one
- * would have mapped back to the row of the first.
+ * folder alone would give every file that reuses the path the same tag.
+ *
+ * Two files at one path can still agree on all three, when a creation time or a
+ * size is unknown (`isSameAsFreed`). `copy` counts those, so each gets a tag of
+ * its own.
  */
 export function reusedPathFilename(
   incoming: IncomingRunFile,
-  hexLength = TAG_HEX_LENGTH
+  hexLength = TAG_HEX_LENGTH,
+  copy = 0
 ): string {
   const identity = [
     folderOf(incoming.relativePath),
     incoming.fileCreatedAt?.toISOString() ?? "",
     incoming.sizeBytes ?? "",
+    ...(copy > 0 ? [copy] : []),
   ].join("\u0000");
   return withTag(incoming.filename, identity, hexLength);
 }
 
 /**
- * Whether `incoming` is the file of a row that no longer holds its path: a
- * dismissed row, or one whose file is gone from the instrument PC. They are the
- * same file unless the size or the creation time differs. A value that one side
+ * Whether `incoming` is the file a dismissed row stands for. They are the same
+ * file unless the size or the creation time differs. A value that one side
  * doesn't have (a row from before the watcher reported creation times, or a
  * report without a size) can't show a difference, so only the values both sides
  * have are compared. Creation times compare as milliseconds, the way a stored
@@ -206,6 +214,37 @@ export function isSameAsDismissed(
     return false;
   }
   return true;
+}
+
+/**
+ * Whether `incoming` is the file of a row that no longer holds its path: a
+ * dismissed row, or one whose file is gone from the instrument PC. The rule is
+ * that of `isSameAsDismissed`, except for a row whose file the watcher deleted
+ * (`local_state` is `deleted`), dismissed or not. That one needs the size and the
+ * creation time on both sides, so a value nobody recorded can't pass a new file
+ * off as the old one.
+ *
+ * Callers pass a row at the same path, or the row under the same name for a
+ * watcher that doesn't send paths.
+ */
+export function isSameAsFreed(
+  incoming: Pick<IncomingRunFile, "fileCreatedAt" | "sizeBytes">,
+  row: Partial<
+    Pick<DismissedRunFile, "fileCreatedAt" | "localState" | "sizeBytes">
+  >
+): boolean {
+  if (row.localState === "deleted") {
+    const values = [
+      incoming.sizeBytes,
+      incoming.fileCreatedAt,
+      row.sizeBytes,
+      row.fileCreatedAt,
+    ];
+    if (values.some((value) => value === null || value === undefined)) {
+      return false;
+    }
+  }
+  return isSameAsDismissed(incoming, row);
 }
 
 // Rows by path, the newest of each path first.
@@ -253,13 +292,13 @@ function matchFreedPath(
 ): RunFileResolution | null {
   const gone = freed.gone
     .get(file.relativePath)
-    ?.find((row) => isSameAsDismissed(file, row));
+    ?.find((row) => isSameAsFreed(file, row));
   if (gone) {
     return { action: "returned", fileId: gone.id, filename: gone.filename };
   }
   const dismissed = freed.dismissed
     .get(file.relativePath)
-    ?.find((row) => isSameAsDismissed(file, row));
+    ?.find((row) => isSameAsFreed(file, row));
   if (!dismissed) {
     return null;
   }
@@ -318,14 +357,26 @@ function chooseFilename(
   }
   // Eight hex digits collided with another file. A longer slice of the same
   // hash still identifies this one on the next report.
-  return tag(LONG_TAG_HEX_LENGTH);
+  let name = tag(LONG_TAG_HEX_LENGTH);
+  // At a reused path the long tag can be taken too, by an earlier file there
+  // whose size or creation time is as unknown as this one's. Taking its name
+  // would lose this file, or overwrite the object of a dismissed one. Every row
+  // at the path is loaded, so the names they hold are all known here.
+  for (
+    let copy = 1;
+    reusedPath && (byName.has(name) || heldNames.has(name));
+    copy += 1
+  ) {
+    name = reusedPathFilename(incoming, LONG_TAG_HEX_LENGTH, copy);
+  }
+  return name;
 }
 
 /**
  * Pure decision for one report batch. `existing` is the active rows that
  * already use one of these paths or names, with the ones whose file is gone
  * from the instrument PC: a file at the path of such a row maps back to it when
- * it is the same file (see `isSameAsDismissed`). `dismissed` is the dismissed
+ * it is the same file (see `isSameAsFreed`). `dismissed` is the dismissed
  * rows at these paths, and those with an S3 key that use one of these names: a
  * file that no active row has is skipped when it is the same as a dismissed row
  * at its path. Results line up with `incoming`.
@@ -541,8 +592,10 @@ export async function resolveRunFiles(
   // A file whose path no row holds may be one that was dismissed or that was
   // gone from the instrument PC, and the name it would get may belong to such
   // a row. Only then look at those rows, so a re-report of known files costs
-  // nothing. The names are every one the file can be given: plain, tagged for
-  // its folder or for itself, and the longer form of both tags.
+  // nothing. The names are the ones the file can be given: plain, tagged for
+  // its folder or for itself, and the longer form of both tags. A counted tag
+  // (`reusedPathFilename`) isn't here, because only a row at the same path can
+  // hold it, and those come back for their path.
   const newFiles = incoming.filter(
     (_, index) => decisions[index]?.action !== "existing"
   );

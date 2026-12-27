@@ -4,6 +4,7 @@ import {
   decideStoredNames,
   type IncomingRunFile,
   isSameAsDismissed,
+  isSameAsFreed,
   recordDetectedFiles,
   reusedPathFilename,
   type StoredRunFile,
@@ -200,6 +201,40 @@ describe("isSameAsDismissed", () => {
       isSameAsDismissed({ sizeBytes: null, fileCreatedAt: null }, { ...file })
     ).toBe(true);
   });
+});
+
+describe("isSameAsFreed", () => {
+  const file = { sizeBytes: 0, fileCreatedAt: new Date("2026-09-21T17:00Z") };
+  const later = new Date("2026-09-22T17:00Z");
+
+  it("needs both values on both sides, and equal, for a deleted row", () => {
+    const row = { ...file, localState: "deleted" } as const;
+    // A size of zero is a known size.
+    expect(isSameAsFreed(file, row)).toBe(true);
+    expect(isSameAsFreed(file, { ...row, sizeBytes: 1 })).toBe(false);
+    expect(isSameAsFreed(file, { ...row, fileCreatedAt: later })).toBe(false);
+    for (const unknown of [{ sizeBytes: null }, { fileCreatedAt: null }]) {
+      expect(isSameAsFreed(file, { ...row, ...unknown })).toBe(false);
+      expect(isSameAsFreed({ ...file, ...unknown }, row)).toBe(false);
+      expect(
+        isSameAsFreed({ ...file, ...unknown }, { ...row, ...unknown })
+      ).toBe(false);
+    }
+    expect(isSameAsFreed(file, { localState: "deleted" })).toBe(false);
+  });
+
+  it.each(["not_found", "kept", null, undefined] as const)(
+    "compares only the values both sides have when the state is %s",
+    (localState) => {
+      const row = { ...file, localState };
+      expect(isSameAsFreed(file, row)).toBe(true);
+      expect(isSameAsFreed(file, { ...row, sizeBytes: null })).toBe(true);
+      expect(isSameAsFreed(file, { ...row, fileCreatedAt: null })).toBe(true);
+      expect(isSameAsFreed(file, { localState })).toBe(true);
+      expect(isSameAsFreed(file, { ...row, sizeBytes: 1 })).toBe(false);
+      expect(isSameAsFreed(file, { ...row, fileCreatedAt: later })).toBe(false);
+    }
+  );
 });
 
 describe("decideStoredNames with dismissed files", () => {
@@ -537,14 +572,15 @@ describe("decideStoredNames with files that are gone from the instrument PC", ()
   });
 
   it("checks several gone rows newest first", () => {
-    // Neither row has a size, so a report with only a size matches both.
+    // Two rows have no size or creation time, so the report matches both.
+    const unknown = {
+      localState: "not_found",
+      sizeBytes: null,
+      fileCreatedAt: null,
+    } as const;
     const rows = [
-      gone(5, { sizeBytes: null, fileCreatedAt: null }),
-      gone(8, {
-        filename: "sample~0a1b2c3d.tif",
-        sizeBytes: null,
-        fileCreatedAt: null,
-      }),
+      gone(5, unknown),
+      gone(8, { ...unknown, filename: "sample~0a1b2c3d.tif" }),
       gone(7, { filename: "sample~1a1b2c3d.tif", sizeBytes: 3 }),
     ];
     for (const order of [rows, [...rows].reverse()]) {
@@ -598,4 +634,68 @@ describe("decideStoredNames with files that are gone from the instrument PC", ()
       { action: "insert", filename: reusedPathFilename(file) },
     ]);
   });
+
+  it("stores a new file when a deleted row has no creation time", () => {
+    const file = incoming(path);
+    const unknown = { fileCreatedAt: null };
+    expect(decideStoredNames([file], [gone(5, unknown)])).toEqual([
+      { action: "insert", filename: reusedPathFilename(file) },
+    ]);
+    // Nobody saw the file of a `not_found` row leave, so it is taken for it.
+    expect(
+      decideStoredNames(
+        [file],
+        [gone(5, { ...unknown, localState: "not_found" })]
+      )
+    ).toEqual([{ action: "returned", fileId: 5, filename: "sample.tif" }]);
+  });
+
+  it("follows the same rule for a row that is dismissed as well", () => {
+    const file = incoming(path);
+    const row = { id: 4, fileCreatedAt: null, s3Key: "inst/RUN001/sample.tif" };
+    expect(
+      decideStoredNames(
+        [file],
+        [],
+        [dismissed(path, { ...row, localState: "deleted" })]
+      )
+    ).toEqual([{ action: "insert", filename: reusedPathFilename(file) }]);
+    expect(
+      decideStoredNames(
+        [file],
+        [],
+        [dismissed(path, { ...row, localState: "not_found" })]
+      )
+    ).toEqual([{ action: "dismissed", returnedFileId: 4 }]);
+    expect(decideStoredNames([file], [], [dismissed(path, row)])).toEqual([
+      { action: "dismissed" },
+    ]);
+  });
+
+  it.each(["active", "dismissed"] as const)(
+    "never runs out of names at a path of deleted %s rows without a creation time",
+    (kind) => {
+      const file = incoming(path, { fileCreatedAt: null });
+      const names: string[] = [];
+      for (let id = 1; id <= 6; id += 1) {
+        const rows = names.map((filename, index) => ({
+          id: index + 1,
+          relativePath: path,
+          filename,
+          s3Key: `inst/RUN001/${filename}`,
+          sizeBytes: 100,
+          fileCreatedAt: null,
+          localState: "deleted" as const,
+        }));
+        const [decision] =
+          kind === "active"
+            ? decideStoredNames([file], rows)
+            : decideStoredNames([file], [], rows);
+        expect(decision.action).toBe("insert");
+        names.push("filename" in decision ? decision.filename : "");
+      }
+      expect(new Set(names).size).toBe(6);
+      expect(names[5]).toMatch(/^sample~[0-9a-f]{16}\.tif$/);
+    }
+  );
 });

@@ -24,7 +24,11 @@
 //               null → kept            the watcher left the copy alone. A kept
 //               kept → kept            file can get another reason.
 //   Came back:  deleted → null         the same file is reported at its path
-//               not_found → null       again
+//               not_found → null       again. A `deleted` file needs the same
+//                                      size and creation time, both known. For
+//                                      a `not_found` one, an unknown value is
+//                                      not a difference (`isSameAsFreed` in
+//                                      `run-file-identity.ts`).
 //   Repeat:     deleted → deleted      the same result is reported again, for
 //               not_found → not_found  example after a lost reply. Nothing
 //               kept → kept            changes, so nothing is logged or
@@ -60,7 +64,7 @@ export const LOCAL_STATE_EVENTS = [
   "watcher_not_found",
   /** The watcher reports it left the copy alone. */
   "watcher_kept",
-  /** A watcher reports a file with the same size and creation time at the path. */
+  /** A watcher reports the same file at the path (`isSameAsFreed`). */
   "same_file_reported",
 ] as const;
 

@@ -19,7 +19,7 @@ import { readJsonBody, requestUploadUrlBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import {
   type IncomingRunFile,
-  isSameAsDismissed,
+  isSameAsFreed,
   resolveRunFiles,
   resolveWithoutRenaming,
   returnedFileId,
@@ -295,7 +295,7 @@ async function findForOlderWatcher(
   }
   if (named) {
     // The request has no folder, so the name is all there is to match on.
-    if (!isSameAsDismissed(incoming, named)) {
+    if (!isSameAsFreed(incoming, named)) {
       return { file: null, refused: true };
     }
     await markFilesBackOnPc(db, [named.id]);
