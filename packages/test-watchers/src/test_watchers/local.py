@@ -57,8 +57,9 @@ class Local:
     """`--env local`. The command uses nothing else of an environment than what is here."""
 
     def __init__(self) -> None:
-        # Like Next.js, a variable that is set wins over the file.
-        web = {**dotenv_values(_REPO / "web/.env"), **os.environ}
+        # Like Next.js, a variable that is set wins over the file. `${...}` stays as it is, because
+        # the seed does the same, and another AUTH_SECRET would mean other tokens.
+        web = {**dotenv_values(_REPO / "web/.env", interpolate=False), **os.environ}
         secret = web.get("AUTH_SECRET") or web.get("BETTER_AUTH_SECRET")
         database_url = web.get("DATABASE_URL")
         if not (secret and database_url):
@@ -98,5 +99,10 @@ class Local:
         try:
             with connection, connection.cursor() as cursor:
                 cursor.execute(_BACKDATE[state], (age, watcher_id))
+                if cursor.rowcount == 0:
+                    raise click.ClickException(
+                        "The watcher isn't in the database that DATABASE_URL names. "
+                        "Does the web app use another one?"
+                    )
         finally:
             connection.close()

@@ -702,9 +702,9 @@ the app can show, in your local app. Use it to look at a screen, not to test the
 The tool's own tests are in `packages/test-watchers/tests/` and run in `make py-test-unit`. They
 need neither Docker nor a server. `test_program.py` runs the program against a small stand-in for
 Data Hub and the watcher: every state from every other one, a reseed and a power cycle in each
-state, and a kill at each call on the way to a state. `test_pcs.py` compares the pretend PCs with
-`SEED_INSTRUMENTS` in `web/lib/db/seed.ts`, so change `pcs.py` when you change a seeded instrument
-that is online.
+state, and a kill at each call and each write on the way to a state. `test_pcs.py` compares the
+pretend PCs with `SEED_INSTRUMENTS` in `web/lib/db/seed.ts`, so change `pcs.py` when you change a
+seeded instrument that is online.
 
 ## In CI
 

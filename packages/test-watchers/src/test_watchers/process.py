@@ -42,7 +42,6 @@ class LinuxWatcher:
     def __init__(self, env: Mapping[str, str]) -> None:
         self._env = dict(env)
         self._process: subprocess.Popen[str] | None = None
-        _kill_leftovers()
 
     def running(self) -> bool:
         return self._process is not None and self._process.poll() is None
@@ -92,8 +91,11 @@ class LinuxWatcher:
             self._process.wait()
 
 
-def _kill_leftovers() -> None:
-    """End a watcher that outlived the program that started it."""
+def kill_leftovers() -> None:
+    """End a watcher that outlived the program that started it.
+
+    It ends every watcher on the computer, so only call it on a pretend PC.
+    """
     for command in Path("/proc").glob("[0-9]*/cmdline"):
         with contextlib.suppress(OSError):
             if b"data-hub-watcher\0watch\0" in command.read_bytes():

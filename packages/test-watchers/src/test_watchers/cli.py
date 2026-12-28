@@ -5,7 +5,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
@@ -71,8 +71,9 @@ def up(env: Local) -> None:
     env.api.instruments()
     env.up()
     click.echo("Waiting for the watchers to come online…")
-    with ThreadPoolExecutor(len(PCS)) as pool:
-        list(pool.map(lambda pc: _wait(lambda: _is_reached(env.look(pc)), env, pc), PCS))
+    # One after another. Threads would go on waiting after Ctrl+C, or after one PC has failed.
+    for pc in PCS:
+        _wait(lambda pc=pc: _is_reached(env.look(pc)), env, pc)
     _print_status(env)
 
 
@@ -233,14 +234,15 @@ def note(now: Shown, look: dict[str, Any] | None) -> str:
         return f"{asked}, not there yet" + (f": {look['problem']}" if look["problem"] else "")
     recipe = RECIPES[wanted]
     reached_at = datetime.fromisoformat(look["reached_at"])
-    if recipe.shown_after and now != recipe.shows:
-        return f"{asked}, which shows at {_clock_time(reached_at + recipe.shown_after)}"
+    if now != recipe.shows:
+        shown_at = reached_at + recipe.shown_after
+        if datetime.now(timezone.utc) < shown_at:
+            return f"{asked}, which shows at {_clock_time(shown_at)}"
+        problem = look["problem"] or f"expected {recipe.shows}"
+        return f"{asked}, but Data Hub shows something else: {problem}"
     if recipe.becomes:
         after, next_state = recipe.becomes
         return f"{asked}, turns into {next_state} at {_clock_time(reached_at + after)}"
-    if now != recipe.shows:
-        problem = look["problem"] or f"expected {recipe.shows}"
-        return f"{asked}, but Data Hub shows something else: {problem}"
     return asked
 
 

@@ -42,8 +42,8 @@ export function testWatcherToken(
 }
 
 /**
- * Adds both tokens. Call it last: the watchers can't do anything until their
- * token is back, so they can't change rows that the seed is still writing.
+ * Adds both tokens. Call it after the seed's rows: the watchers can't do anything
+ * until their token is back, so they can't change rows that are still written.
  */
 export async function seedTestWatcherTokens(
   db: NodePgDatabase<typeof schema>,

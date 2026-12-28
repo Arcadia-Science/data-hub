@@ -13,6 +13,8 @@ from test_watchers.pcs import Pc
 
 IMAGE = "data-hub-test-watcher"
 _PROJECT = "data-hub-test-watchers"
+# With `-p`, because COMPOSE_PROJECT_NAME wins over the name in the file.
+_COMPOSE = ("docker", "compose", "-p", _PROJECT)
 _TOKEN_VARIABLE = "TEST_WATCHERS_TOKEN"
 
 
@@ -56,7 +58,7 @@ def up(repo: Path, pcs: Iterable[Pc], app_url: str, token: str) -> None:
     dockerfile = repo / "packages/test-watchers/Dockerfile"
     subprocess.run(["docker", "build", "-t", IMAGE, "-f", dockerfile, repo], check=True)
     subprocess.run(
-        ["docker", "compose", "-f", "-", "up", "-d", "--force-recreate", "--remove-orphans"],
+        [*_COMPOSE, "-f", "-", "up", "-d", "--force-recreate", "--remove-orphans"],
         input=json.dumps(compose_file(pcs, app_url)),
         env={**os.environ, _TOKEN_VARIABLE: token},
         text=True,
@@ -66,7 +68,9 @@ def up(repo: Path, pcs: Iterable[Pc], app_url: str, token: str) -> None:
 
 def down() -> None:
     """Stop the watchers, and remove the containers and everything in them."""
-    subprocess.run(["docker", "compose", "-p", _PROJECT, "down"], check=True)
+    # Compose reads the file of the folder this runs in, if there is one. The test watchers
+    # aren't in it, which makes them orphans.
+    subprocess.run([*_COMPOSE, "down", "--remove-orphans"], check=True)
 
 
 def talk(instrument_id: str, *command: str) -> str:

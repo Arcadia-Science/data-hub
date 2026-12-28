@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import MagicMock
 
 import click
 import pytest
@@ -12,6 +13,7 @@ from click.testing import CliRunner
 from test_watchers import containers, local
 from test_watchers.api import Api, ApiError
 from test_watchers.cli import cli, help_with, note
+from test_watchers.containers import PcOff
 from test_watchers.local import Local, database_on_this_computer, token
 from test_watchers.pcs import PCS
 from test_watchers.states import RECIPES, Shown, State
@@ -54,6 +56,16 @@ def test_the_tokens_are_the_ones_the_seed_adds(role: str, expected: str) -> None
     assert token("a-secret-for-this-test", role) == expected
 
 
+def test_the_secret_is_the_text_in_the_env_file(
+    web_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The seed reads the file with Node's dotenv, which leaves `${...}` alone."""
+    web_env.delenv("AUTH_SECRET")
+    (tmp_path / "web").mkdir()
+    (tmp_path / "web/.env").write_text("AUTH_SECRET=a-${HOME}-secret!!\n")
+    assert Local()._watcher_token == token("a-${HOME}-secret!!", "watcher")
+
+
 @pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
 def test_a_database_on_this_computer_is_fine(host: str) -> None:
     parts = database_on_this_computer(f"postgres://me:secret@{host}:5432/data-hub-local")
@@ -77,6 +89,15 @@ def test_a_database_anywhere_else_is_refused(url: str) -> None:
     with pytest.raises(click.ClickException, match="isn't a database on this computer") as error:
         database_on_this_computer(url)
     assert "secret" not in error.value.message
+
+
+def test_a_watcher_that_is_in_another_database_is_an_error(web_env: pytest.MonkeyPatch) -> None:
+    """The app can use another database than DATABASE_URL, and then the state would never show."""
+    connection = MagicMock()
+    connection.cursor.return_value.__enter__.return_value.rowcount = 0
+    web_env.setattr("psycopg2.connect", lambda **_: connection)
+    with pytest.raises(click.ClickException, match="Does the web app use another one"):
+        Local().skip_wait(State.UNRESPONSIVE, "w")
 
 
 def test_only_an_app_on_this_computer_is_local(web_env: pytest.MonkeyPatch) -> None:
@@ -106,6 +127,19 @@ def test_docker_never_gets_the_token_where_it_can_be_read_back(
     }
 
 
+def test_docker_compose_only_touches_the_test_watchers(
+    docker_calls: list[tuple[Any, dict[str, Any]]], tmp_path: Path
+) -> None:
+    """Whatever project the developer's shell or folder names."""
+    containers.up(tmp_path, PCS.values(), "http://host.docker.internal:3000", "dhub_secret")
+    containers.down()
+    compose = [command for command, _ in docker_calls if command[1] == "compose"]
+    assert len(compose) == 2
+    for command in compose:
+        assert command[2:4] == ["-p", "data-hub-test-watchers"]
+        assert "--remove-orphans" in command
+
+
 class _RefusingApi:
     def __init__(self, status: int) -> None:
         self._status = status
@@ -119,6 +153,27 @@ def test_help_ignores_a_step_that_is_already_done() -> None:
     help_with(cast("Api", _RefusingApi(409)), needs)
     with pytest.raises(ApiError):
         help_with(cast("Api", _RefusingApi(403)), needs)
+
+
+def test_up_stops_waiting_when_a_pc_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+
+    class OneOff:
+        api = type("NoApi", (), {"instruments": staticmethod(lambda: [])})
+
+        def up(self) -> None: ...
+
+        def look(self, instrument: str) -> dict[str, Any]:
+            asked.append(instrument)
+            if instrument == next(iter(PCS)):
+                raise PcOff("no such container")
+            return _look(State.ONLINE, reached_at=None)
+
+    monkeypatch.setattr("test_watchers.cli.Local", OneOff)
+    monkeypatch.setattr("test_watchers.cli._WAIT_SECONDS", 1)
+    result = CliRunner().invoke(cli, ["up", "--env", "local"])
+    assert "isn't running" in result.output
+    assert len(asked) == 1
 
 
 def _look(state: State, **changes: Any) -> dict[str, Any]:
@@ -138,8 +193,14 @@ def _look(state: State, **changes: Any) -> dict[str, Any]:
         ),
         (
             RECIPES[State.ONLINE].shows,
-            _look(State.UNRESPONSIVE),
+            _look(State.UNRESPONSIVE, reached_at="2999-01-01T10:00:00+00:00"),
             "Asked for unresponsive, which shows at 10:05",
+        ),
+        (
+            Shown("offline", "unresponsive", "pending"),
+            _look(State.UNRESPONSIVE),
+            "Asked for unresponsive, but Data Hub shows something else: "
+            "expected offline (unresponsive), settings applied",
         ),
         (
             RECIPES[State.UNRESPONSIVE].shows,
@@ -150,6 +211,12 @@ def _look(state: State, **changes: Any) -> dict[str, Any]:
             RECIPES[State.CONNECTING].shows,
             _look(State.CONNECTING),
             "Asked for connecting, turns into never-checked-in at 10:15",
+        ),
+        (
+            RECIPES[State.ONLINE].shows,
+            _look(State.CONNECTING),
+            "Asked for connecting, but Data Hub shows something else: "
+            "expected connecting, settings none",
         ),
         (
             Shown("offline", "stopped", "applied"),

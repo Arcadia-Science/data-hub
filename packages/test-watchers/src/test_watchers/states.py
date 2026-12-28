@@ -10,8 +10,18 @@ State               Event                                                   Next
 Any                 `set X`                                                 Baseline, then X
 X                   `set X` again                                           No change, or X
                                                                             again if X expires
+                                                                            or can't show any
+                                                                            more
 `connecting`        15 minutes                                              `never-checked-in`
 `restarting`        15 minutes                                              `unresponsive`
+Any, not reached    The program dies, a step fails, or the command that     No change. The recipe
+                    has to help is gone                                     runs again, until
+                                                                            another `set`
+Any, once reached   The watcher or the program dies                         No change. A watcher
+                                                                            that should run is
+                                                                            started again
+Any, once reached   Someone changes the settings in Data Hub                No change. `status`
+                                                                            says what shows now
 Any                 The PC is switched off and on                           `online`
 Any, once reached   Data Hub no longer has our watcher for the instrument   `online`
                     (it was reseeded, or someone deregistered it)
@@ -95,7 +105,7 @@ class Shown:
 class Recipe:
     steps: tuple[Step, ...]
     shows: Shown
-    # Whether the watcher is left running. If it is and it dies, the recipe runs again.
+    # Whether the watcher is left running. If it is and it dies, the program starts it again.
     watcher_runs: bool = False
     # How long after the last step Data Hub shows the state. These are the limits in
     # web/lib/api/watcher-status.ts.

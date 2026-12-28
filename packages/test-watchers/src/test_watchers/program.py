@@ -51,6 +51,9 @@ RETRY_SECONDS = 5
 # How long to wait for Data Hub to show something. The app compiles each route the first time
 # it is asked for, so the first answers are slow.
 WAIT_SECONDS = 90
+# How long to wait for a command to do what this PC may not. Shorter, because the command can be
+# gone, and the next request waits for its turn meanwhile.
+HELP_SECONDS = 30
 # How many answers to keep, for commands that haven't read theirs yet.
 _ANSWERS_KEPT = 20
 
@@ -140,15 +143,19 @@ class Program:
             setattr(self._status, name, value)
         write(self._run_folder / "status.json", asdict(self._status))
 
-    def _answer(self, request: str, answer: dict[str, Any]) -> None:
-        answers = {**self._status.answers, request: answer}
-        self._update(answers=dict(list(answers.items())[-_ANSWERS_KEPT:]))
+    def _answer(self, request: str | None, answer: dict[str, Any], /, **changes: Any) -> None:
+        """Answer *request*, if there is one, and make *changes* to the status.
+
+        In one write, because a command leaves once it has its answer. After a kill in between,
+        the recipe would run again with nobody to help.
+        """
+        answers = {**self._status.answers, request: answer} if request else self._status.answers
+        self._update(answers=dict(list(answers.items())[-_ANSWERS_KEPT:]), **changes)
 
     def _want(self, state: State, request: str | None = None) -> None:
-        if self._status.request:
-            self._answer(self._status.request, {"error": f"Something else came first: {state}"})
         logger.info("Going to %s", state)
-        self._update(wanted=state, request=request, reached_at=None)
+        error = {"error": f"Something else came first: {state}"}
+        self._answer(self._status.request, error, wanted=state, request=request, reached_at=None)
 
     def _take_request(self) -> None:
         waiting = sorted((self._run_folder / "requests").glob("*.json"))
@@ -160,6 +167,10 @@ class Program:
         if name != self._status.request and name not in self._status.answers:
             if request["do"] == "drop-files":
                 self._answer(name, self._drop_files(request["runs"]))
+            elif request["state"] not in State:
+                # The command is from another checkout than this PC.
+                error = f"This PC doesn't know {request['state']}. Run `up` to start a new one"
+                self._answer(name, {"error": error})
             elif self._stays(state := State(request["state"])):
                 self._answer(name, {})
             else:
@@ -174,7 +185,14 @@ class Program:
             return False
         if state is State.ONLINE or recipe.becomes:
             return False
-        return bool(recipe.shown_after) or self._shown() == recipe.shows
+        # `_watch_over` can take a minute to notice this.
+        if lost_watcher(state, self._mine(), self._active_watcher()):
+            return False
+        now = self._shown()
+        if recipe.shown_after:
+            # It may not show yet. It never will once someone has saved a change in Data Hub.
+            return now.settings == recipe.shows.settings
+        return now == recipe.shows
 
     def _watch_over(self) -> None:
         """Notice what happened to a state that was reached."""
@@ -194,7 +212,10 @@ class Program:
                 self._want(State.ONLINE)
                 return
         if died:
-            self._update(reached_at=None)
+            # Not the recipe again: it can need a command, and there is none by now.
+            if wanted is State.SETTINGS_UNAVAILABLE and self._proxy is None:
+                self._block_settings()
+            self._start()
         elif turned := expired(wanted, datetime.fromisoformat(self._status.reached_at), now):
             self._update(wanted=turned)
 
@@ -208,9 +229,8 @@ class Program:
             self._wait_until(lambda: self._shown() == recipe.shows, f"show {recipe.shows}")
         logger.info("Reached %s", state)
         self._checked_at = self._clock()
-        if self._status.request:
-            self._answer(self._status.request, {})
-        self._update(request=None, reached_at=self._checked_at.isoformat())
+        reached_at = self._checked_at.isoformat()
+        self._answer(self._status.request, {}, request=None, reached_at=reached_at)
 
     # -- enrollment ---------------------------------------------------------
 
@@ -321,6 +341,8 @@ class Program:
     def _say_restarting(self) -> None:
         mine = self._mine()
         assert mine is not None
+        # The killed watcher's last heartbeat can still be on its way, and has to arrive first.
+        self._sleep(1)
         body = {"status": "stopped", "status_reason": SYSTEM_SHUTDOWN_STATUS_REASON}
         self._api.heartbeat(mine, body)
 
@@ -362,7 +384,8 @@ class Program:
         it. This PC's token isn't allowed to."""
         self._update(needs=needs)
         try:
-            self._wait_until(done, f"{needs['do'].replace('_', ' ')}: run the command again")
+            what = f"{needs['do'].replace('_', ' ')}: run the command again"
+            self._wait_until(done, what, HELP_SECONDS)
         finally:
             self._update(needs=None)
 
@@ -371,15 +394,20 @@ class Program:
     def _drop_files(self, runs: int) -> dict[str, Any]:
         if not self._watch_folder.is_dir():
             return {"error": "The watch folder is missing, so there is nowhere to put files"}
-        names = []
-        for number in range(runs):
-            when = self._clock() + timedelta(seconds=number)
+        names: list[str] = []
+        when = self._clock()
+        while len(names) < runs:
             name, paths = self._pc.sample_run(when)
-            for path in paths:
-                file = self._watch_folder / path
-                file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(f"file,made at\n{path},{when.isoformat()}\n", encoding="utf-8")
-            names.append(name)
+            # Runs are named after a second, and an earlier request for several has used the
+            # seconds after it too.
+            if not (self._watch_folder / paths[0]).exists():
+                for path in paths:
+                    file = self._watch_folder / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    content = f"file,made at\n{path},{when.isoformat()}\n"
+                    file.write_text(content, encoding="utf-8")
+                names.append(name)
+            when += timedelta(seconds=1)
         return {"runs": names}
 
     def _configure(self, watcher_id: str, app_url: str) -> None:
@@ -406,8 +434,10 @@ class Program:
     def _shown(self) -> Shown:
         return shown(self._api.instrument(self._pc.instrument_id))
 
-    def _wait_until(self, done: Callable[[], bool], what: str) -> None:
-        deadline = self._clock() + timedelta(seconds=WAIT_SECONDS)
+    def _wait_until(
+        self, done: Callable[[], bool], what: str, seconds: float = WAIT_SECONDS
+    ) -> None:
+        deadline = self._clock() + timedelta(seconds=seconds)
         while not done():
             if self._clock() >= deadline:
                 raise NotReached(f"Data Hub didn't {what}")

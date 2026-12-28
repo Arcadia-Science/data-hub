@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { testWatcherToken } from "@/scripts/test-watcher-tokens";
 
-// packages/test-watchers/tests/test_local.py expects the same two tokens, so a
+// packages/test-watchers/tests/test_command.py expects the same two tokens, so a
 // change to only one side fails.
 describe("testWatcherToken", () => {
   it.each([

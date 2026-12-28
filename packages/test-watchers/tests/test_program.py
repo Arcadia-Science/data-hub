@@ -16,7 +16,7 @@ from data_hub_watcher.constants import state_db_path
 from test_watchers import program
 from test_watchers.api import Api, ApiError, shown
 from test_watchers.cli import help_with
-from test_watchers.mailbox import ask, look
+from test_watchers.mailbox import ask, look, write
 from test_watchers.pcs import PCS
 from test_watchers.program import Program
 from test_watchers.states import RECIPES, Shown, State
@@ -37,6 +37,8 @@ class DataHub:
         self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
         self.down = False
         self.on_call: Callable[[], None] = lambda: None
+        # The heartbeat that a killed watcher left on its way: its ID, and what it says.
+        self.late: tuple[str, dict[str, Any]] | None = None
         self._ids = itertools.count(1)
         self.reseed()
 
@@ -61,6 +63,11 @@ class DataHub:
 
     def active(self) -> str | None:
         return next((name for name, each in self.watchers.items() if not each["deleted"]), None)
+
+    def receive_late(self) -> None:
+        if self.late and (row := self.watchers.get(self.late[0])) and not row["deleted"]:
+            row |= {**self.late[1], "heard": self.now}
+        self.late = None
 
     # -- the calls of `Api` --
 
@@ -146,7 +153,8 @@ class DataHub:
         watcher = self.watchers[watcher_id]
         if watcher["heard"] is None:
             raise ApiError("update the watcher first", 409)
-        if watcher["revisions"] and watcher["revisions"][-1]["settings"] == settings:
+        newest = watcher["revisions"][-1] if watcher["revisions"] else None
+        if newest and newest["revision"] == base and newest["settings"] == settings:
             raise ApiError("No changes", 400)
         self.send_settings(watcher_id, base, settings)
 
@@ -183,6 +191,8 @@ class Watcher:
 
     def kill(self) -> None:
         self._data_hub.on_call()
+        if self._up and (row := self._data_hub.watchers.get(self._id())):
+            self._data_hub.late = self._id(), {key: row[key] for key in ("status", "reason")}
         self._up = False
 
     def _id(self) -> str:
@@ -273,9 +283,13 @@ class Lab:
     def sleep(self, seconds: float) -> None:
         self.data_hub.on_call()
         self.data_hub.now += timedelta(seconds=seconds)
+        self.data_hub.receive_late()
         self.watcher.beat()
-        if self.command_is_there and (needs := look(self.run_folder)["needs"]):
-            help_with(self.api, needs)
+        status = look(self.run_folder)
+        # A command leaves once it has its answer.
+        waiting = status["request"] and status["request"] not in status["answers"]
+        if self.command_is_there and waiting and status["needs"]:
+            help_with(self.api, status["needs"])
 
     def passes(self, seconds: float) -> None:
         """Let the program work for a while."""
@@ -347,10 +361,10 @@ def test_a_state_lasts(lab: Lab, target: State) -> None:
 
 @pytest.mark.parametrize("target", State)
 def test_a_program_that_is_killed_anywhere_finishes_after_a_restart(
-    tmp_path: Path, target: State
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: State
 ) -> None:
-    """Kill it at its first call to Data Hub, the watcher or the clock, then in a new lab at its
-    second, and so on until it gets to the end."""
+    """Kill it at its first write or call to Data Hub, the watcher or the clock, then in a new lab
+    at its second, and so on until it gets to the end."""
     before = State.CHANGE_REJECTED if target is not State.CHANGE_REJECTED else State.STOPPED
     for cut_at in itertools.count(1):
         folder = tmp_path / str(cut_at)
@@ -360,10 +374,16 @@ def test_a_program_that_is_killed_anywhere_finishes_after_a_restart(
         name = lab.ask(target)
         calls = itertools.count(1)
 
+        # From then on nothing works, so that no `finally` writes anything either.
         def cut(calls: itertools.count[int] = calls, cut_at: int = cut_at) -> None:
-            if next(calls) == cut_at:
+            if next(calls) >= cut_at:
                 raise CutOff
 
+        def cut_or_write(path: Path, content: dict[str, Any], lab: Lab = lab) -> None:
+            lab.data_hub.on_call()
+            write(path, content)
+
+        monkeypatch.setattr(program, "write", cut_or_write)
         lab.data_hub.on_call = cut
         try:
             lab.program.one_pass()
@@ -403,6 +423,31 @@ def test_asking_again_starts_over_only_if_the_state_expires(lab: Lab, state: Sta
     lab.assert_in(state)
 
 
+@pytest.mark.parametrize("state", State)
+def test_asking_again_right_after_a_reseed_starts_over(lab: Lab, state: State) -> None:
+    """Before the program has noticed that its watcher is gone."""
+    lab.set(state)
+    lab.data_hub.reseed()
+    lab.set(state)
+    lab.assert_in(state)
+    lab.passes(program.CHECK_SECONDS + 30)
+    assert lab.wanted == state
+
+
+@pytest.mark.parametrize("state", State)
+def test_asking_again_after_a_change_in_the_app_gets_there(lab: Lab, state: State) -> None:
+    """A saved change shows as pending until a watcher takes it, and here none may be running."""
+    lab.set(state)
+    watcher_id = lab.data_hub.active()
+    if watcher_id is None or lab.data_hub.watchers[watcher_id]["heard"] is None:
+        return
+    newest = lab.data_hub.newest_revision(watcher_id)
+    changed = {**PC.settings(lab.watch_folder), "upload_parallelism": 9}
+    lab.data_hub.save_settings(watcher_id, newest["revision"] if newest else None, changed)
+    lab.set(state)
+    lab.assert_in(state)
+
+
 def test_online_brings_back_our_settings(lab: Lab) -> None:
     lab.set(State.ONLINE)
     watcher_id = lab.data_hub.active()
@@ -413,6 +458,16 @@ def test_online_brings_back_our_settings(lab: Lab) -> None:
     assert (lab.watcher.record() or {})["settings"] == changed
     lab.set(State.ONLINE)
     assert (lab.watcher.record() or {})["settings"] == PC.settings(lab.watch_folder)
+
+
+def test_a_state_the_pc_does_not_know_is_refused(lab: Lab) -> None:
+    """The command can be from a newer checkout. The requests after it still get their turn."""
+    lab.set(State.ONLINE)
+    unknown = ask(lab.run_folder, {"do": "set", "state": "a-newer-state"})
+    lab.program.one_pass()
+    assert "a-newer-state" in (lab.answer(unknown) or {})["error"]
+    lab.set(State.STOPPED)
+    lab.assert_in(State.STOPPED)
 
 
 def test_a_request_is_taken_once(lab: Lab) -> None:
@@ -474,11 +529,24 @@ def test_a_state_that_expires_turns_into_the_next(
     assert (lab.wanted, lab.shows()) == (next_state, RECIPES[next_state].shows)
 
 
-def test_a_watcher_that_dies_is_started_again(lab: Lab) -> None:
-    lab.set(State.FOLDER_MISSING)
+@pytest.mark.parametrize("state", State)
+def test_a_state_lasts_when_the_watcher_or_the_program_dies(lab: Lab, state: State) -> None:
+    lab.set(state)
+    before = lab.data_hub.active(), lab.shows()
     lab.watcher.kill()
-    lab.program.one_pass()
-    lab.assert_in(State.FOLDER_MISSING)
+    lab.passes(10)
+    lab.assert_in(state)
+    lab.start_program()
+    lab.passes(10)
+    lab.assert_in(state)
+    assert (lab.data_hub.active(), lab.shows()) == before
+
+
+def test_a_late_heartbeat_does_not_undo_a_restart(lab: Lab) -> None:
+    """A killed watcher's last heartbeat can arrive after it is dead."""
+    lab.set(State.RESTARTING)
+    lab.sleep(1)
+    lab.assert_in(State.RESTARTING)
 
 
 def test_the_program_waits_out_an_outage(lab: Lab) -> None:
@@ -494,12 +562,15 @@ def test_the_program_waits_out_an_outage(lab: Lab) -> None:
 
 def test_a_step_for_the_command_waits_until_there_is_one(lab: Lab) -> None:
     lab.command_is_there = False
+    asked_at = lab.data_hub.now
     name = lab.ask(State.DEREGISTERED)
     lab.program.one_pass()
     status = look(lab.run_folder)
     assert (lab.answer(name), status["needs"]) == (None, None)
     assert "deregister" in status["problem"]
     lab.assert_in(State.ONLINE)
+    # Whoever asks next has waited this long for a command that isn't there.
+    assert lab.data_hub.now - asked_at < timedelta(seconds=60)
 
     # The next command gets it done, and the one that went away is told.
     lab.command_is_there = True
@@ -516,6 +587,17 @@ def test_drop_files_puts_one_run_after_another_in_the_watch_folder(lab: Lab) -> 
     files = [path for path in lab.watch_folder.rglob("*") if path.is_file()]
     assert len(files) == 2 * len(PC.sample_files)
     lab.assert_in(State.ONLINE)
+
+
+def test_dropping_files_twice_in_a_row_makes_different_runs(lab: Lab) -> None:
+    lab.set(State.ONLINE)
+    runs = []
+    for _ in range(2):
+        name = ask(lab.run_folder, {"do": "drop-files", "runs": 5})
+        lab.program.one_pass()
+        runs += (lab.answer(name) or {})["runs"]
+        lab.sleep(1)
+    assert len(set(runs)) == 10
 
 
 def test_drop_files_needs_a_watch_folder(lab: Lab) -> None:

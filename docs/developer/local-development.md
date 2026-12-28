@@ -279,9 +279,9 @@ Two states can't be asked for. "Edited on the PC" needs a watcher older than 1.5
 What to expect:
 
 - **Every `set` starts from `online`.** It brings the watcher online with its own settings first, so it undoes changes you made in the app, such as new settings.
-- **Asking for the same state again changes nothing**, except for `connecting` and `restarting`, whose 15 minutes start over.
+- **Asking for the same state again changes nothing** while the app still shows it. The exceptions are `connecting` and `restarting`, whose 15 minutes start over.
 - **Two commands for one instrument take turns.** The second one waits and wins.
-- **A state lasts** until you ask for another. Restarting the container, a reseed, and deregistering the watcher in the app all bring it back to `online`.
+- **A state lasts** until you ask for another, even if the watcher crashes. Restarting the container, a reseed, and deregistering the watcher in the app all bring it back to `online`.
 - **You can reseed while they run.** They come back online by themselves within about a minute. Runs from `drop-files` come back too, because the files are still on the pretend PCs. `up` starts with empty ones.
 - **`unresponsive` and `never-checked-in` are immediate.** The command changes the last heartbeat or the registration time in the database from `DATABASE_URL`, and refuses to unless that database is on your computer.
 - **Files from `drop-files` have realistic names and a line of text inside**, so previews of images and reports don't work. Hina Microscope and Shaker Incubator E are in manual mode, so their files wait until you request them. Uploads need `LOCAL_S3_MIRROR`.
@@ -295,7 +295,7 @@ The code is in [packages/test-watchers/](../../packages/test-watchers/). It is n
 - **A program on each PC owns its state** (`program.py`). A command leaves a request for it and waits for the answer. The program writes down what it was asked for before it starts, so one that is killed halfway starts that state again. It keeps this in a folder in memory, which is empty after a restart of the container.
 - **The states are tables** (`states.py`): the steps to each one, what the app shows then, and what it turns into by itself.
 - **Each side has a token.** The watchers have one with the Watcher scopes, which can't deregister a watcher or save a change in Data Hub. When a state needs one of those, the program asks for it and the waiting command does it with its own token.
-- **The tokens survive a reseed**, because nobody stores them. The seed and the command both work them out from `AUTH_SECRET` in `web/.env` ([web/scripts/test-watcher-tokens.ts](../../web/scripts/test-watcher-tokens.ts)). The seed adds them last, so the watchers can't touch data that is still being written. Only `npm run db:seed` adds them, and it refuses any database but `data-hub-local`.
+- **The tokens survive a reseed**, because nobody stores them. The seed and the command both work them out from `AUTH_SECRET` in `web/.env` ([web/scripts/test-watcher-tokens.ts](../../web/scripts/test-watcher-tokens.ts)). The seed adds them after its rows, so the watchers can't touch data that is still being written. Only `npm run db:seed` adds them, and it refuses any database but `data-hub-local`.
 - **A watcher that gets a new ID also gets a new local database.** After a reseed, settings changes count from 1 again. A watcher that kept its database would take a new change for one it has already seen.
 
 ## Docs screenshots

@@ -37,6 +37,15 @@ def test_a_stop_lets_the_watcher_say_goodbye_and_a_kill_does_not(stand_in: Path)
     assert (stand_in / "said").exists()
 
 
+def test_another_watcher_on_the_computer_is_left_alone(stand_in: Path) -> None:
+    """It could be the developer's own. Only Linux has the `/proc` that would show it."""
+    first = LinuxWatcher({})
+    first.start()
+    LinuxWatcher({})
+    first.stop()
+    assert (stand_in / "said").exists()
+
+
 def test_a_watcher_that_refuses_to_start_is_an_error(stand_in: Path) -> None:
     with pytest.raises(RuntimeError, match="code 7"):
         LinuxWatcher({"BROKEN": "1"}).start()

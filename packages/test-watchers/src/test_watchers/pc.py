@@ -27,7 +27,7 @@ def _run() -> None:
     from data_hub_watcher.constants import DEFAULT_CONFIG_DIR
     from test_watchers.api import Api
     from test_watchers.pcs import PCS
-    from test_watchers.process import LinuxWatcher
+    from test_watchers.process import LinuxWatcher, kill_leftovers
     from test_watchers.program import Program
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [test-watcher] %(message)s")
@@ -36,6 +36,7 @@ def _run() -> None:
     token = TOKEN_FILE.read_text(encoding="utf-8").strip()
     app_url = os.environ[APP_URL_VARIABLE]
     with socket.create_server(("127.0.0.1", _LOCK_PORT)):
+        kill_leftovers()
         Program(
             PCS[os.environ[INSTRUMENT_VARIABLE]],
             api=Api(app_url, token),
