@@ -1,14 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  type ReactNode,
-  use,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, type ReactNode, use, useEffect, useState } from "react";
 import { useReportDataSource } from "@/components/runs/report-data-source-provider";
 import {
   type UseReportItemsResult,
@@ -50,10 +42,9 @@ export function ReportItemsVersionProvider({
   children: ReactNode;
 }) {
   const [version, setVersion] = useState(0);
-  const bump = useCallback(() => setVersion((current) => current + 1), []);
-  const value = useMemo(() => ({ bump, version }), [bump, version]);
+  const bump = () => setVersion((current) => current + 1);
   return (
-    <ReportItemsVersionContext.Provider value={value}>
+    <ReportItemsVersionContext.Provider value={{ bump, version }}>
       {children}
     </ReportItemsVersionContext.Provider>
   );

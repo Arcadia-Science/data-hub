@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { createContext, use, useCallback, useMemo, useState } from "react";
+import { createContext, use, useState } from "react";
 import { SelectionNotice } from "@/components/selection-notice";
 import { isRunListScopeParam, selectionScopeKey } from "@/lib/selection-scope";
 
@@ -101,75 +101,66 @@ export function RunSelectionProvider({
   }
   const { selected } = store;
 
-  const setSelected = useCallback(
-    (update: (prev: Map<string, RunRef>) => Map<string, RunRef>) => {
-      setStore((prev) => ({
-        ...prev,
-        selected: update(prev.selected),
-        notice: "",
-      }));
-    },
-    []
-  );
+  function setSelected(
+    update: (prev: Map<string, RunRef>) => Map<string, RunRef>
+  ) {
+    setStore((prev) => ({
+      ...prev,
+      selected: update(prev.selected),
+      notice: "",
+    }));
+  }
 
-  const toggle = useCallback(
-    (ref: RunRef) => {
-      setSelected((prev) => {
-        const next = new Map(prev);
-        if (next.has(ref.id)) {
-          next.delete(ref.id);
-        } else {
-          next.set(ref.id, ref);
+  function toggle(ref: RunRef) {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      if (next.has(ref.id)) {
+        next.delete(ref.id);
+      } else {
+        next.set(ref.id, ref);
+      }
+      return next;
+    });
+  }
+
+  function selectMany(refs: RunRef[]) {
+    setSelected((prev) => {
+      const next = new Map(prev);
+      const alreadyAll = refs.every((r) => next.has(r.id));
+      if (alreadyAll) {
+        for (const r of refs) {
+          next.delete(r.id);
         }
-        return next;
-      });
-    },
-    [setSelected]
-  );
-
-  const selectMany = useCallback(
-    (refs: RunRef[]) => {
-      setSelected((prev) => {
-        const next = new Map(prev);
-        const alreadyAll = refs.every((r) => next.has(r.id));
-        if (alreadyAll) {
-          for (const r of refs) {
-            next.delete(r.id);
-          }
-        } else {
-          for (const r of refs) {
-            next.set(r.id, r);
-          }
+      } else {
+        for (const r of refs) {
+          next.set(r.id, r);
         }
-        return next;
-      });
-    },
-    [setSelected]
-  );
+      }
+      return next;
+    });
+  }
 
-  const clear = useCallback(() => {
+  function clear() {
     setSelected(() => new Map());
-  }, [setSelected]);
+  }
 
-  const value = useMemo<RunSelectionContextValue>(() => {
-    const refs = Array.from(selected.values());
-    const count = refs.length;
-    return {
-      state: { selected },
-      actions: { toggle, selectMany, clear },
-      meta: {
-        count,
-        isSelected: (id) => selected.has(id),
-        allSelected: (targetRefs) =>
-          targetRefs.length > 0 && targetRefs.every((r) => selected.has(r.id)),
-        allCanUpload: count > 0 && refs.every((r) => r.caps.upload),
-        allCanDownload: count > 0 && refs.every((r) => r.caps.download),
-        allCanReprocess: count > 0 && refs.every((r) => r.caps.reprocess),
-        allCanDelete: count > 0 && refs.every((r) => r.caps.delete),
-        allCanLink: count > 0 && refs.every((r) => r.caps.link),
-      },
-    };
-  }, [selected, toggle, selectMany, clear]);
+  const selectedRefs = Array.from(selected.values());
+  const count = selectedRefs.length;
+  const value: RunSelectionContextValue = {
+    state: { selected },
+    actions: { toggle, selectMany, clear },
+    meta: {
+      count,
+      isSelected: (id) => selected.has(id),
+      allSelected: (targetRefs) =>
+        targetRefs.length > 0 && targetRefs.every((r) => selected.has(r.id)),
+      allCanUpload: count > 0 && selectedRefs.every((r) => r.caps.upload),
+      allCanDownload: count > 0 && selectedRefs.every((r) => r.caps.download),
+      allCanReprocess: count > 0 && selectedRefs.every((r) => r.caps.reprocess),
+      allCanDelete: count > 0 && selectedRefs.every((r) => r.caps.delete),
+      allCanLink: count > 0 && selectedRefs.every((r) => r.caps.link),
+    },
+  };
 
   return (
     <RunSelectionContext.Provider value={value}>
