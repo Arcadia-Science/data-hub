@@ -1,14 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import {
-  createContext,
-  use,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, use, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
 // Polling stops `AUTO_REFRESH_WINDOW_MS` after in-flight files first appear
@@ -47,14 +40,10 @@ export function RunAutoRefreshProvider({
     setWindowStartedAt(Date.now());
   }
 
+  // The timer effect depends on `restart`, so its identity must not change.
   const restart = useCallback(() => {
     setWindowStartedAt(Date.now());
   }, []);
-
-  const value = useMemo<RunAutoRefreshContextValue>(
-    () => ({ actions: { restart } }),
-    [restart]
-  );
 
   useEffect(() => {
     if (!hasInFlight || windowStartedAt === null) {
@@ -107,7 +96,7 @@ export function RunAutoRefreshProvider({
   }, [hasInFlight, windowStartedAt, router, restart]);
 
   return (
-    <RunAutoRefreshContext.Provider value={value}>
+    <RunAutoRefreshContext.Provider value={{ actions: { restart } }}>
       {children}
     </RunAutoRefreshContext.Provider>
   );

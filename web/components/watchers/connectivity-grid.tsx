@@ -2,10 +2,8 @@
 
 import {
   type KeyboardEvent,
-  memo,
   useCallback,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
@@ -87,7 +85,7 @@ function initialCell(days: HealthDay[]): Cell {
  * The rows of blocks. A component of its own, so that moving the pointer or the
  * focus, which changes only the tooltip, doesn't draw a month of blocks again.
  */
-const GridRows = memo(function GridRowsBody({
+function GridRows({
   days,
   stop,
   timeZone,
@@ -142,7 +140,7 @@ const GridRows = memo(function GridRowsBody({
       </div>
     );
   });
-});
+}
 
 /**
  * Connectivity: a row per day and a block per 30 minutes, coloured by whether
@@ -160,11 +158,12 @@ export function ConnectivityGrid({ days }: { days: HealthDay[] }) {
   const [focused, setFocused] = useState<Cell | null>(null);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
 
-  const initial = useMemo(() => initialCell(days), [days]);
-  const stop = tabStop ?? initial;
-  const zone = useMemo(() => zoneName(timeZone), [timeZone]);
+  const stop = tabStop ?? initialCell(days);
+  const zone = zoneName(timeZone);
   const active = hovered ?? focused;
 
+  // The layout effect below depends on this and sets state, so a new function
+  // on each render would loop.
   const cellElement = useCallback(
     (cell: Cell) =>
       gridRef.current?.querySelector<HTMLElement>(

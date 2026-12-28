@@ -2,15 +2,7 @@
 
 import dynamic from "next/dynamic";
 import { useQueryState } from "nuqs";
-import {
-  createContext,
-  type ReactNode,
-  use,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { createContext, type ReactNode, use, useEffect, useState } from "react";
 import type { ChangelogDaySection } from "@/lib/changelog/group";
 import { changelogSearchParams } from "@/lib/search-params";
 
@@ -57,11 +49,6 @@ export function ChangelogProvider({
   children: ReactNode;
   sections: readonly ChangelogDaySection[];
 }) {
-  const ids = useMemo(
-    () =>
-      sections.flatMap((section) => section.entries.map((entry) => entry.id)),
-    [sections]
-  );
   const [entryParam, setEntryParam] = useQueryState(
     "changelog",
     changelogSearchParams.changelog
@@ -69,6 +56,9 @@ export function ChangelogProvider({
   const [menuOpen, setMenuOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
 
+  const ids = sections.flatMap((section) =>
+    section.entries.map((entry) => entry.id)
+  );
   const linkedId =
     entryParam !== null && ids.includes(entryParam) ? entryParam : null;
   const open = menuOpen || linkedId !== null;
@@ -90,10 +80,10 @@ export function ChangelogProvider({
     }
   }, [entryParam, linkedId, setEntryParam]);
 
-  const openFromMenu = useCallback(() => {
+  function openFromMenu() {
     setMounted(true);
     setMenuOpen(true);
-  }, []);
+  }
 
   function handleOpenChange(next: boolean) {
     if (next) {
@@ -106,13 +96,8 @@ export function ChangelogProvider({
     }
   }
 
-  const value = useMemo(
-    () => ({ ids, open: openFromMenu, preload }),
-    [ids, openFromMenu]
-  );
-
   return (
-    <ChangelogContext value={value}>
+    <ChangelogContext value={{ ids, open: openFromMenu, preload }}>
       {children}
       {mounted ? (
         <ChangelogDialog

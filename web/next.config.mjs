@@ -15,11 +15,17 @@ const nextConfig = {
   // port (`experimental.turbopackRustReactCompiler`) builds faster but is still
   // experimental. When the compiler finds code that breaks the Rules of React,
   // or code it can't handle yet, it leaves that component uncompiled.
+  //
+  // Manual `useMemo`, `useCallback`, and `memo` calls still matter in the
+  // components it leaves uncompiled, and in the ones the MCP run report shares,
+  // because `mcp-apps/vite.config.ts` doesn't run the compiler. The few others
+  // are in shadcn's files, keep a value stable for an effect, or have a comment.
   reactCompiler: {
     environment: {
       // The default can differ between compiler versions, so it's spelled out.
       // `true` keeps every value from a `useMemo` or `useCallback` as stable
-      // as it is today, so effects that depend on those values fire as often.
+      // as the code asks. With `false`, the compiler skips components whose
+      // manual memoization it can't match, such as the plate viewers.
       enablePreserveExistingMemoizationGuarantees: true,
     },
   },

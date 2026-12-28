@@ -304,5 +304,5 @@ export function useNotifications(): NotificationsValue {
   if (!list) {
     throw new Error(MISSING_PROVIDER);
   }
-  return useMemo(() => ({ ...summary, ...list }), [summary, list]);
+  return { ...summary, ...list };
 }
