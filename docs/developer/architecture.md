@@ -28,6 +28,7 @@ flowchart LR
 | `lambda/` | `data-hub-lambda` | AWS Lambda function triggered by S3 uploads. Runs instrument-specific processing pipelines. |
 | `watcher/` | `data-hub-watcher` | CLI installed on lab instrument PCs. Detects new files, uploads them to S3, and reports status to the API. |
 | `packages/shared/` | `data-hub-shared` | Shared Python library providing S3 utilities, instrument enums, and test infrastructure. |
+| `packages/test-watchers/` | `data-hub-test-watchers` | Developer command that runs real watchers in containers and puts them into any state. See [Test watchers](local-development.md#test-watchers). |
 
 ## Data flow
 

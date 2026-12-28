@@ -10,6 +10,8 @@ on:
       - lambda/**
       - packages/**
       - watcher/**
+      # packages/test-watchers compares its pretend PCs with the seeded instruments.
+      - web/lib/db/seed.ts
       - docs/site/src/lib/cli-catalog.snapshot.json
       - pyproject.toml
       - uv.lock
@@ -23,6 +25,8 @@ on:
       - lambda/**
       - packages/**
       - watcher/**
+      # packages/test-watchers compares its pretend PCs with the seeded instruments.
+      - web/lib/db/seed.ts
       - docs/site/src/lib/cli-catalog.snapshot.json
       - pyproject.toml
       - uv.lock

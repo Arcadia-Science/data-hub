@@ -144,6 +144,9 @@ npm run db:reseed-staging -- --target staging
 - `assert-local-db.ts` — the local-only safety gate imported by
   `reset-database.ts`, `seed-database.ts`, and `process-seeded-fixtures.ts`
   (see [Local-only safety gate](#local-only-safety-gate)).
+- `test-watcher-tokens.ts` — the two access tokens of the
+  [test watchers](../../docs/developer/local-development.md#test-watchers),
+  which `seed-database.ts` adds after its rows.
 - `process-fixtures.ts` — shared lambda probe/spawn logic imported by
   `seed-database.ts` and `process-seeded-fixtures.ts`.
 

@@ -30,7 +30,7 @@ cd web && npm install && cd ..
 cd docs/site && npm install && cd ../..
 ```
 
-The Python workspace is managed by uv. The root `pyproject.toml` defines three workspace members — `lambda`, `watcher`, and `packages/shared` — and all are installed together by `uv sync --all-packages`.
+The Python workspace is managed by uv. The root `pyproject.toml` defines four workspace members — `lambda`, `watcher`, `packages/shared`, and `packages/test-watchers` — and all are installed together by `uv sync --all-packages`.
 
 ## Environment variables
 

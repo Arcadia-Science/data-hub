@@ -1,5 +1,5 @@
 [tool.uv.workspace]
-members = ["lambda", "watcher", "packages/shared"]
+members = ["lambda", "watcher", "packages/shared", "packages/test-watchers"]
 
 [dependency-groups]
 dev = [
@@ -13,7 +13,13 @@ dev = [
 
 [tool.ruff]
 # `watcher/e2e` holds `e2e_support`, the package the end-to-end tests import from.
-src = ["lambda/src", "watcher/src", "packages/shared/src", "watcher/e2e"]
+src = [
+    "lambda/src",
+    "watcher/src",
+    "packages/shared/src",
+    "packages/test-watchers/src",
+    "watcher/e2e",
+]
 exclude = ["legacy"]
 line-length = 100
 indent-width = 4
@@ -54,7 +60,12 @@ no-lines-before = ["future", "standard-library"]
 [tool.pytest.ini_options]
 # `watcher/e2e` is deliberately not listed: `make py-test`, `py-test-unit` and
 # `py-test-integration` never collect the end-to-end suite. `make py-test-e2e` names it.
-testpaths = ["lambda/tests", "watcher/tests", "packages/shared/tests"]
+testpaths = [
+    "lambda/tests",
+    "watcher/tests",
+    "packages/shared/tests",
+    "packages/test-watchers/tests",
+]
 addopts = "--import-mode=importlib"
 # Under `--import-mode=importlib` a test module can't import its siblings, so the shared
 # code of the end-to-end suite is a package (`e2e_support`) found through `pythonpath`.
@@ -80,7 +91,7 @@ python-platform = "all"
 extra-paths = ["watcher/e2e"]
 
 [tool.ty.src]
-include = ["lambda", "watcher", "packages/shared"]
+include = ["lambda", "watcher", "packages/shared", "packages/test-watchers"]
 # `build` folders hold the stale copy of a package's source that an old in-place wheel
 # build (`pip wheel`, `uv build`, or an older version of the wheel tests in
 # packages/shared) leaves in the package folder, such as `watcher/build/lib`. Nothing in
@@ -91,6 +102,7 @@ exclude = [
     "legacy",
     "lambda/build",
     "packages/shared/build",
+    "packages/test-watchers/build",
     "watcher/build",
 ]
 
