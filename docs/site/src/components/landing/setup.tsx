@@ -1,4 +1,4 @@
-import { GuideLink, PageWidth, SectionHeading } from "./layout-parts";
+import { GuideLink, SectionHeading } from "./layout-parts";
 import { type SetupStep, SetupSteps } from "./setup-steps";
 import {
   ConfirmInstrumentWindow,
@@ -58,18 +58,19 @@ const steps: readonly SetupStep[] = [
 
 export function Setup() {
   return (
-    <section className="scroll-mt-10 pt-[70px] pb-20" id="setup">
-      <PageWidth>
-        <SetupSteps
-          guide={
-            <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>
-          }
-          heading={<SectionHeading>Set up an instrument</SectionHeading>}
-          instrument="SpectraMax iD5 Plate Reader"
-          newRun={<NewRunCard />}
-          steps={steps}
-        />
-      </PageWidth>
+    <section
+      className="scroll-mt-10 moving:has-data-held:scroll-mt-0"
+      id="setup"
+    >
+      <SetupSteps
+        guide={
+          <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>
+        }
+        heading={<SectionHeading>Set up an instrument</SectionHeading>}
+        instrument="SpectraMax iD5 Plate Reader"
+        newRun={<NewRunCard />}
+        steps={steps}
+      />
     </section>
   );
 }

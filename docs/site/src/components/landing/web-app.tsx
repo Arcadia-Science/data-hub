@@ -7,6 +7,7 @@ import {
 } from "./layout-parts";
 import { MeltingCurves } from "./melting-curves";
 import { Cells, CHANNELS, TILTED } from "./microscope-channels";
+import { PlateReplay } from "./plate-replay";
 import { type RunView, RunViews } from "./run-views";
 import { kineticRun, microscopeRun, qpcrRun } from "./runs";
 import { RunsTable } from "./runs-table";
@@ -19,7 +20,9 @@ const views: readonly RunView[] = [
     description: "A 96-well plate map, colored by absorbance.",
     drawing: (
       <div className="rounded-xl border bg-card py-4 pr-4 pl-1 dark:bg-muted">
-        <KineticPlate />
+        <PlateReplay>
+          <KineticPlate />
+        </PlateReplay>
       </div>
     ),
   },

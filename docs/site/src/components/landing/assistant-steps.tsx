@@ -1,8 +1,9 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { TwoColumns } from "./layout-parts";
+import { HeldSteps } from "./held-steps";
+import { PageWidth, TwoColumns } from "./layout-parts";
 import { Cells, CHANNELS, TILTED } from "./microscope-channels";
 import { assistantRuns, microscopeRun } from "./runs";
 import { Scene } from "./scene";
@@ -36,42 +37,58 @@ const FIND = 1;
 const DOWNLOAD = 2;
 const ANALYZE = 3;
 
-export function AssistantSteps() {
-  // Starts on the last step, so the page looks finished without JavaScript.
-  const [step, setStep] = useState(steps.length - 1);
-
+export function AssistantSteps({ heading }: { heading: ReactNode }) {
   return (
-    <>
-      <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] gap-5">
-        {steps.map(({ name }, index) => (
-          <li key={name}>
-            <StepButton
-              aria-current={index === step ? "step" : undefined}
-              className="min-h-14 border-white/32 text-lg"
-              onClick={() => setStep(index)}
-              selected={index === step}
-            >
-              {name}
-            </StepButton>
-          </li>
-        ))}
-      </ol>
-      <Scene className="text-base" description={steps[step].description}>
-        <TwoColumns className="gap-6 min-[941px]:gap-6">
-          <Chat step={step} />
-          <div className="@container relative min-h-[520px] overflow-hidden rounded-3xl bg-landing-violet-deep">
-            <RunList step={step} />
-            <ChannelImages step={step} />
-          </div>
-        </TwoColumns>
-      </Scene>
-    </>
+    <HeldSteps
+      className="pt-24 moving:data-held:pt-0"
+      clearsHeader
+      count={steps.length}
+      minTime={600}
+    >
+      {({ showNext, showStep, step }) => (
+        <PageWidth
+          className="flex flex-col gap-12 held-narrow:gap-2.5 held:gap-8 held-wide:[zoom:var(--fit)]"
+          data-held-content
+        >
+          {heading}
+          <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] held-narrow:grid-cols-2 gap-5 held-narrow:gap-x-4 held-narrow:gap-y-0">
+            {steps.map(({ name }, index) => (
+              <li key={name}>
+                <StepButton
+                  aria-current={index === step ? "step" : undefined}
+                  className="held-narrow:min-h-11 min-h-14 border-white/32 held-narrow:text-[15px] text-lg"
+                  current={step}
+                  index={index}
+                  onClick={() => showStep(index)}
+                  onLineEnd={showNext}
+                >
+                  {name}
+                </StepButton>
+              </li>
+            ))}
+          </ol>
+          <Scene className="text-base" description={steps[step].description}>
+            <TwoColumns className="gap-6 held-narrow:gap-2.5 min-[941px]:gap-6">
+              <Chat step={step} />
+              <div
+                className="@container relative held-narrow:h-[390px] held-narrow:min-h-0 min-h-[520px] overflow-hidden rounded-3xl bg-landing-violet-deep held-narrow:[zoom:var(--fit)]"
+                data-held-scene
+              >
+                <RunList step={step} />
+                <ChannelImages step={step} />
+              </div>
+            </TwoColumns>
+          </Scene>
+        </PageWidth>
+      )}
+    </HeldSteps>
   );
 }
 
 function Chat({ step }: { step: number }) {
   return (
-    <div className="flex min-h-[520px] flex-col gap-3.5 rounded-3xl border bg-card p-[26px] leading-normal">
+    // In a narrow held section it is short, and only the newest messages show.
+    <div className="flex held-narrow:h-[188px] held-narrow:min-h-0 min-h-[520px] flex-col held-narrow:justify-end gap-3.5 held-narrow:overflow-hidden rounded-3xl border bg-card held-narrow:p-4 p-[26px] held-narrow:text-[14.5px] leading-normal unready:*:invisible held-narrow:*:shrink-0">
       <Question>
         Any runs on the Hina microscope today? Check Data Hub for me.
       </Question>
@@ -96,7 +113,12 @@ function Chat({ step }: { step: number }) {
 
 function Message({ children, shown }: { children: ReactNode; shown: boolean }) {
   return (
-    <div className={cn("flex flex-col gap-3", !shown && "opacity-0")}>
+    <div
+      className={cn(
+        "ready:landing-move flex flex-col gap-3",
+        !shown && "held-narrow:hidden translate-y-4 opacity-0"
+      )}
+    >
       {children}
     </div>
   );
@@ -123,7 +145,7 @@ function RunList({ step }: { step: number }) {
   const shown = step < DOWNLOAD;
   return (
     <div
-      className="absolute top-1/2 left-1/2 -mt-[190px] w-[min(520px,88%)] -translate-x-1/2 rounded-xl border bg-card py-2 text-[14.5px]"
+      className="ready:landing-move unready:invisible absolute top-1/2 left-1/2 -mt-[190px] held-narrow:-mt-[160px] held-narrow:@max-[400px]:-mt-[180px] w-[min(520px,88%)] -translate-x-1/2 rounded-xl border bg-card py-2 text-[14.5px]"
       style={{
         opacity: shown ? 1 : 0,
         transform: shown ? undefined : "translateY(-120px) scale(.8)",
@@ -135,7 +157,7 @@ function RunList({ step }: { step: number }) {
         return (
           <div
             className={cn(
-              "flex @min-[400px]:flex-row flex-col @min-[400px]:items-center @min-[400px]:justify-between gap-x-4 border-t px-5 py-[15px]",
+              "ready:landing-move flex @min-[400px]:flex-row flex-col @min-[400px]:items-center @min-[400px]:justify-between gap-x-4 border-t px-5 held-narrow:@max-[400px]:py-2 py-[15px]",
               highlighted &&
                 "scale-107 rounded-xl border-transparent bg-landing-amber text-landing-ink",
               found && !highlighted && "opacity-45"
@@ -171,11 +193,15 @@ function imageTransform(step: number, index: number) {
 
 function ChannelImages({ step }: { step: number }) {
   const stacked = step === DOWNLOAD;
+  const outlined = step === ANALYZE;
   return (
-    <div className="absolute inset-0 @min-[460px]:scale-100 scale-68 @min-[580px]:[--stack-scale:1] @min-[580px]:[--stack-x:-40px] [--stack-scale:0.68] [--stack-x:-65px]">
+    <div className="unready:invisible absolute inset-0 @min-[460px]:scale-100 held-narrow:@min-[460px]:scale-80 held-narrow:scale-74 scale-68 @min-[580px]:[--stack-scale:1] @min-[580px]:[--stack-x:-40px] [--stack-scale:0.68] [--stack-x:-65px]">
       {CHANNELS.map(({ background, layer, name }, index) => (
         <div
-          className={cn(IMAGE_CLASS, "overflow-hidden rounded-[18px]")}
+          className={cn(
+            IMAGE_CLASS,
+            "ready:landing-move overflow-hidden rounded-[18px]"
+          )}
           key={name}
           style={{
             // Combined, only the bottom channel keeps its background.
@@ -189,7 +215,7 @@ function ChannelImages({ step }: { step: number }) {
       ))}
       {CHANNELS.map(({ name }, index) => (
         <span
-          className="absolute left-[calc(50%_+_var(--stack-x)_+_250px_*_var(--stack-scale))] font-medium text-[15px] text-white"
+          className="ready:landing-move absolute left-[calc(50%_+_var(--stack-x)_+_250px_*_var(--stack-scale))] font-medium text-[15px] text-white"
           key={name}
           style={{
             opacity: stacked ? 1 : 0,
@@ -199,13 +225,31 @@ function ChannelImages({ step }: { step: number }) {
           {name}
         </span>
       ))}
+      {/* The outlines appear from left to right. The box that crops them and the
+          outlines inside it move in opposite directions, so the outlines
+          themselves stay in place. */}
       <div
-        className={cn(IMAGE_CLASS, "scale-124")}
-        style={{
-          clipPath: step === ANALYZE ? "inset(0)" : "inset(0 100% 0 0)",
-        }}
+        className={cn(
+          IMAGE_CLASS,
+          "ready:landing-move scale-124 [clip-path:inset(0)]"
+        )}
+        style={{ opacity: outlined ? 1 : 0 }}
       >
-        <Cells layer="outlines" />
+        <div
+          className={cn(
+            "size-full moving:overflow-hidden",
+            outlined ? "ready:landing-reveal" : "-translate-x-full"
+          )}
+        >
+          <div
+            className={cn(
+              "relative size-full",
+              outlined ? "ready:landing-reveal" : "translate-x-full"
+            )}
+          >
+            <Cells layer="outlines" />
+          </div>
+        </div>
       </div>
     </div>
   );

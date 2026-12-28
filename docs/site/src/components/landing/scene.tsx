@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps } from "react";
 import { cn } from "@/lib/cn";
 
 /**
@@ -6,23 +6,20 @@ import { cn } from "@/lib/cn";
  * readers, which read `description` instead.
  */
 export function Scene({
-  children,
   className,
   description,
-}: {
-  children: ReactNode;
-  className?: string;
-  description: string;
-}) {
+  ...props
+}: ComponentProps<"div"> & { description: string }) {
   return (
     <>
       <p className="sr-only">{description}</p>
       <div
+        {...props}
         aria-hidden="true"
         className={cn("app-theme app-drawing", className)}
-      >
-        {children}
-      </div>
+        // The inline script changes some scenes before React starts.
+        suppressHydrationWarning
+      />
     </>
   );
 }

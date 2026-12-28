@@ -20,19 +20,22 @@ import {
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { AppBadge, PersonAvatar } from "./app-parts";
-import { firstReading, KineticPlate, lastReading } from "./kinetic-plate";
+import { KineticPlate } from "./kinetic-plate";
 import { alice, zoe } from "./people";
+import { PlateTimeline } from "./plate-timeline";
 import { kineticRun } from "./runs";
 
 // The run page of `kineticRun`, drawn at 1120 x 720 px. Each part below is its
-// own layer at a fixed place on the page.
+// own layer at a fixed place on the page. With motion, a layer starts lifted off
+// the page by the height in its `landing-lift` class, and lands as the reader
+// scrolls.
 
 const RUN_ID = kineticRun.id;
 
 /** Rebuilds `web/components/app-sidebar/`. */
 function SidebarLayer() {
   return (
-    <div className="absolute top-0 left-0 h-full w-[212px] rounded-l-2xl border-r border-r-sidebar-border bg-sidebar px-2 text-[13px] text-sidebar-foreground">
+    <div className="landing-lift-[36px] absolute top-0 left-0 h-full w-[212px] rounded-l-2xl border-r border-r-sidebar-border bg-sidebar px-2 text-[13px] text-sidebar-foreground">
       <div className="flex h-14 items-center gap-2 px-2 font-medium text-[15px]">
         <AppIcon />
         Data Hub
@@ -143,7 +146,7 @@ function AppIcon() {
  */
 function RunHeaderLayer() {
   return (
-    <div className="absolute top-2.5 left-[222px] flex w-[888px] items-end justify-between rounded-xl bg-muted px-3.5 py-2.5 dark:bg-background">
+    <div className="landing-lift-[290px] absolute top-2.5 left-[222px] flex w-[888px] items-end justify-between rounded-xl bg-muted px-3.5 py-2.5 dark:bg-background">
       <div className="flex flex-col gap-1.5">
         <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
           Home
@@ -167,7 +170,7 @@ function RunHeaderLayer() {
 /** Rebuilds `web/components/runs/run-metadata.tsx`. */
 function RunDetailsLayer() {
   return (
-    <div className="absolute top-[92px] left-[236px] flex w-[860px] gap-11 rounded-[10px] border bg-background px-4 py-3 text-sm dark:bg-muted">
+    <div className="landing-lift-[220px] absolute top-[92px] left-[236px] flex w-[860px] gap-11 rounded-[10px] border bg-background px-4 py-3 text-sm dark:bg-muted">
       <MetadataField label="Ran By">
         <PersonAvatar className="size-5 text-[10px]" person={alice} />
         <span className="ml-0.5 font-medium">{alice.name}</span>
@@ -212,7 +215,7 @@ function MetadataField({
 /** Rebuilds the rows of `web/components/runs/run-files-table.tsx`. */
 function FilesLayer() {
   return (
-    <div className="absolute top-[180px] left-[236px] w-[860px] rounded-[10px] border bg-background text-sm dark:bg-muted">
+    <div className="landing-lift-[150px] absolute top-[180px] left-[236px] w-[860px] rounded-[10px] border bg-background text-sm dark:bg-muted">
       <FileRow
         category="raw"
         name={`${RUN_ID}.xls`}
@@ -259,24 +262,10 @@ function FileRow({
   );
 }
 
-/**
- * The shared plate map, with the time slider of `PlateMapWithIndexSlider` in
- * `web/components/runs/plate-map-grid.tsx`.
- */
 function PlateLayer() {
   return (
-    <div className="absolute top-[288px] left-[236px] flex h-[416px] w-[540px] flex-col justify-between rounded-[14px] border bg-card pt-3 pr-4 pb-4 pl-2 dark:bg-muted">
-      <KineticPlate colorBar />
-      <div className="flex items-center gap-4 pl-2 font-mono text-muted-foreground text-xs tabular-nums">
-        {firstReading.time}
-        <div className="relative h-1.5 min-w-0 flex-1 rounded-full bg-primary">
-          <span className="-translate-1/2 absolute top-1/2 left-full size-4 rounded-full border border-primary bg-white shadow-sm" />
-          <span className="absolute bottom-full left-full mb-2.5 -translate-x-1/2 whitespace-nowrap rounded-lg bg-foreground px-1.5 py-0.5 text-background">
-            {lastReading.time}
-          </span>
-        </div>
-        {lastReading.time}
-      </div>
+    <div className="landing-lift-[70px] absolute top-[288px] left-[236px] flex h-[416px] w-[540px] flex-col justify-between rounded-[14px] border bg-card pt-3 pr-4 pb-4 pl-2 dark:bg-muted">
+      <PlateTimeline plateMap={<KineticPlate colorBar />} />
     </div>
   );
 }
@@ -284,7 +273,7 @@ function PlateLayer() {
 /** Rebuilds `web/components/runs/run-comment-item.tsx`. */
 function CommentLayer() {
   return (
-    <div className="landing-shadow absolute top-[288px] left-[792px] flex w-[356px] flex-col gap-2 rounded-[14px] border bg-card p-4 text-sm leading-normal dark:bg-muted">
+    <div className="landing-lift-[150px] landing-shadow absolute top-[288px] left-[792px] flex w-[356px] flex-col gap-2 rounded-[14px] border bg-card p-4 text-sm leading-normal dark:bg-muted">
       <div className="flex items-center gap-2 text-muted-foreground">
         <PersonAvatar person={zoe} />
         <span className="font-medium text-foreground">{zoe.name}</span>4 minutes

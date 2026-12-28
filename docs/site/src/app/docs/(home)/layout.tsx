@@ -2,6 +2,7 @@ import { HomeLayout } from "fumadocs-ui/layouts/home";
 import { Geist, Geist_Mono } from "next/font/google";
 import { LandingContainer } from "@/components/landing/landing-container";
 import { LandingHeader } from "@/components/landing/landing-header";
+import { LandingMotion } from "@/components/landing/landing-motion-start";
 import { cn } from "@/lib/cn";
 import { baseOptions } from "@/lib/layout.shared";
 
@@ -18,6 +19,7 @@ export default function Layout({ children }: LayoutProps<"/docs">) {
       className={cn(geist.className, geistMono.variable)}
       slots={{ container: LandingContainer, header: LandingHeader }}
     >
+      <LandingMotion />
       {children}
     </HomeLayout>
   );

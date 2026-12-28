@@ -57,7 +57,7 @@ export function RunsTable() {
           height fits the header (2.75rem + 1px) and six runs (1.75rem + 27px
           each), and its width fits the longest cells. Both are set inside the
           scrolling box, which leaves room for a scrollbar below them. */}
-      <div className="relative overflow-x-auto rounded-xl border bg-background dark:bg-muted">
+      <div className="relative scroll-mt-24 overflow-x-auto rounded-xl border bg-background dark:bg-muted">
         <div className="min-h-[calc(13.25rem+163px)]">
           <table className="w-full min-w-[calc(25.6rem+187px)] border-separate border-spacing-0 whitespace-nowrap text-left text-sm [&_td]:border-b [&_td]:px-3 [&_td]:py-[13px] [&_th]:border-b [&_th]:px-3 [&_th]:py-3 [&_th]:font-medium">
             <thead>
@@ -78,7 +78,7 @@ export function RunsTable() {
             </thead>
             <tbody>
               {runs.map((run) => (
-                <tr key={run.id}>
+                <tr className="moving:animate-landing-rise" key={run.id}>
                   <th scope="row">{run.instrument}</th>
                   <td className="font-mono text-[13px]">{run.id}</td>
                   <td>

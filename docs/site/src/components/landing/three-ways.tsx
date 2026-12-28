@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { KineticPlate } from "./kinetic-plate";
 import { PageWidth, SectionHeading } from "./layout-parts";
+import { PlateReplay } from "./plate-replay";
 import { kineticRun } from "./runs";
 
 export function ThreeWays() {
@@ -12,19 +13,27 @@ export function ThreeWays() {
           Open the same run three ways
         </SectionHeading>
         {/* The cards start at different heights once three fit in a row. */}
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] items-start gap-5">
+        <div
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] items-start gap-5 [--rise:var(--ways,1)]"
+          data-scroll="ways"
+          suppressHydrationWarning
+        >
+          {/* Tab scrolls to the first card before it has risen, so it needs more
+              room to end up below the header. */}
           <WayCard
-            className="bg-landing-indigo text-white min-[1064px]:mt-14"
+            className="landing-rise-[140px] scroll-mt-40! bg-landing-indigo text-white min-[1064px]:mt-14"
             href="#web"
             text="Check a run’s plate maps and images, then download the files you need."
             title="In the browser"
           >
             <div className="absolute top-0 left-[54px] w-[460px] rotate-[-7deg] rounded-2xl bg-card py-4 pr-4 pl-2">
-              <KineticPlate />
+              <PlateReplay>
+                <KineticPlate />
+              </PlateReplay>
             </div>
           </WayCard>
           <WayCard
-            className="bg-landing-magenta text-white"
+            className="landing-rise-[220px] bg-landing-magenta text-white"
             href="#api"
             text="Ask the API for an instrument’s newest run and download it as a zip."
             title="From a script"
@@ -37,7 +46,7 @@ export function ThreeWays() {
             </div>
           </WayCard>
           <WayCard
-            className="bg-landing-amber text-landing-ink min-[1064px]:mt-28"
+            className="landing-rise-[300px] bg-landing-amber text-landing-ink min-[1064px]:mt-28"
             href="#agents"
             text="Ask for a run in a sentence and have the assistant fetch the files."
             title="Through an AI assistant"
@@ -77,6 +86,7 @@ function WayCard({
         "flex min-h-[440px] flex-col overflow-hidden rounded-[28px] px-[30px] pt-[30px]",
         className
       )}
+      data-autoplay
       href={href}
     >
       {/* The minimum height starts every drawing at the same place. Larger text
