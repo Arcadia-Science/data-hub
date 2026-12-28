@@ -4,6 +4,7 @@ import {
   api,
   closeTestDb,
   getTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -76,7 +77,7 @@ describe("Run ID from the raw path", () => {
           },
         }
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       // The page title is the run's own ID, so it names the run that was found.
       expect(html).toContain(`<title>${runId} | Raw Path Instrument`);
@@ -92,7 +93,7 @@ describe("Run ID from the raw path", () => {
         Cookie: await seedSessionCookie(userId),
       },
     });
-    const html = await res.text();
+    const html = await renderedHtml(res);
     expect(res.status).toBe(200);
     expect(html).not.toContain("<title>QA |");
   });

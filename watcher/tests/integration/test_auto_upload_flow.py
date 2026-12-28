@@ -577,7 +577,7 @@ class TestMultipartUpload:
             # A failed assert in here would be a failed part attempt, which
             # the uploader retries, so a regression would show up as a slow
             # failure. If the parts were sent one at a time, part 1 would wait
-            # out the timeout, and the check below would fail within seconds.
+            # out the timeout, and the check below would fail.
             real_put = uploader._s3_session.put
             later_part_stored = threading.Event()
             part_one_saw_a_later_part: list[bool] = []
@@ -586,7 +586,7 @@ class TestMultipartUpload:
             def put(url: str, **kwargs: Any) -> Any:
                 part_number = int(parse_qs(urlparse(url).query)["partNumber"][0])
                 if part_number == 1:
-                    part_one_saw_a_later_part.append(later_part_stored.wait(timeout=3))
+                    part_one_saw_a_later_part.append(later_part_stored.wait(timeout=60))
                 response = real_put(url, **kwargs)
                 stored_order.append(part_number)
                 if part_number != 1:

@@ -48,5 +48,6 @@ export const mcpRunLocalCopySchema = z
       .number()
       .int()
       .describe(RUN_LOCAL_COPY.filesNotUploaded),
+    filesUnchecked: z.number().int().describe(RUN_LOCAL_COPY.filesUnchecked),
   })
   .describe(RUN_LOCAL_COPY.copy);

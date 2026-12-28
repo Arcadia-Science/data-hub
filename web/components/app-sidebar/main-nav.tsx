@@ -10,7 +10,6 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useMemo } from "react";
 import {
   Collapsible,
   CollapsibleContent,
@@ -59,53 +58,44 @@ export function MainNav({
   const pathname = usePathname();
   const myActivityHref = `/users/${currentUserId}`;
   const { recent: recentInstruments } = useRecentInstruments();
+  const { recent: recentNotebooks } = useRecentNotebooks();
 
-  const recentlyViewedInstruments = useMemo(
-    () => recentInstruments.slice(0, SIDEBAR_INSTRUMENTS_LIMIT),
-    [recentInstruments]
+  const recentlyViewedInstruments = recentInstruments.slice(
+    0,
+    SIDEBAR_INSTRUMENTS_LIMIT
   );
-
-  const recentlyViewedIds = useMemo(
-    () => new Set(recentlyViewedInstruments.map((entry) => entry.instrumentId)),
-    [recentlyViewedInstruments]
+  const recentlyViewedIds = new Set(
+    recentlyViewedInstruments.map((entry) => entry.instrumentId)
   );
-
-  const sidebarInstruments = useMemo(() => {
-    const remainingSlots =
-      SIDEBAR_INSTRUMENTS_LIMIT - recentlyViewedInstruments.length;
-    return instruments
-      .filter((instrument) => !recentlyViewedIds.has(instrument.id))
-      .slice(0, remainingSlots)
-      .map((instrument) => ({
-        key: instrument.id,
-        href: `/instruments/${instrument.id}`,
-        label: instrument.displayName,
-      }));
-  }, [instruments, recentlyViewedIds, recentlyViewedInstruments.length]);
+  const sidebarInstruments = instruments
+    .filter((instrument) => !recentlyViewedIds.has(instrument.id))
+    .slice(0, SIDEBAR_INSTRUMENTS_LIMIT - recentlyViewedInstruments.length)
+    .map((instrument) => ({
+      key: instrument.id,
+      href: `/instruments/${instrument.id}`,
+      label: instrument.displayName,
+    }));
 
   // Recently viewed notebooks first, then the ones that most recently got a
   // run, up to SIDEBAR_NOTEBOOKS_LIMIT in all.
-  const { recent: recentNotebooks } = useRecentNotebooks();
-  const recentlyViewedNotebooks = useMemo(
-    () =>
-      recentNotebooks.slice(0, SIDEBAR_NOTEBOOKS_LIMIT).map((notebook) => ({
-        key: notebook.notebookId,
-        href: notebookPageHref(notebook.notebookId),
-        label: notebook.name,
-      })),
-    [recentNotebooks]
+  const recentlyViewedNotebooks = recentNotebooks
+    .slice(0, SIDEBAR_NOTEBOOKS_LIMIT)
+    .map((notebook) => ({
+      key: notebook.notebookId,
+      href: notebookPageHref(notebook.notebookId),
+      label: notebook.name,
+    }));
+  const shownNotebookIds = new Set(
+    recentlyViewedNotebooks.map((item) => item.key)
   );
-  const sidebarNotebooks = useMemo(() => {
-    const shown = new Set(recentlyViewedNotebooks.map((item) => item.key));
-    return notebooks
-      .filter((notebook) => !shown.has(notebook.id))
-      .slice(0, SIDEBAR_NOTEBOOKS_LIMIT - recentlyViewedNotebooks.length)
-      .map((notebook) => ({
-        key: notebook.id,
-        href: notebookPageHref(notebook.id),
-        label: notebook.name,
-      }));
-  }, [notebooks, recentlyViewedNotebooks]);
+  const sidebarNotebooks = notebooks
+    .filter((notebook) => !shownNotebookIds.has(notebook.id))
+    .slice(0, SIDEBAR_NOTEBOOKS_LIMIT - recentlyViewedNotebooks.length)
+    .map((notebook) => ({
+      key: notebook.id,
+      href: notebookPageHref(notebook.id),
+      label: notebook.name,
+    }));
 
   return (
     <SidebarGroup>

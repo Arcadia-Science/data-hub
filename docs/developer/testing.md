@@ -31,12 +31,12 @@ A few tests for `testing_index` install a package with `uv` and need `uv` but no
 network. Tests that need `uv` skip themselves when it isn't on the PATH.
 
 Integration tests (Python and TypeScript alike) need Postgres reachable at
-`127.0.0.1:5432` and create/reuse a `data_hub_test` database. The Python
-harness can use a different server or database: set `DATA_HUB_TEST_PGHOST`,
+`127.0.0.1:5432` and create/reuse a `data_hub_test` database. Both can use a
+different server or database: set `DATA_HUB_TEST_PGHOST`,
 `DATA_HUB_TEST_PGPORT`, `DATA_HUB_TEST_PGUSER`, `DATA_HUB_TEST_PGPASSWORD` and
 `DATA_HUB_TEST_PGDATABASE` (the defaults are `127.0.0.1`, `5432`, `postgres`,
-`postgres` and `data_hub_test`). The harness creates the database if it is
-missing, so two runs that must not share tables, such as the integration suite
+`postgres` and `data_hub_test`). The database is created if it is missing, so
+two runs that must not share tables, such as the integration suite
 and the [end-to-end suite](#end-to-end-tests-of-the-watcher), can each use their
 own by setting `DATA_HUB_TEST_PGDATABASE`. Its value must be a plain name:
 letters, digits and underscores, not starting with a digit, at most 63
@@ -44,7 +44,7 @@ characters. `DATA_HUB_TEST_PGHOST` must be a host name or address, not a socket
 directory. The harness deliberately ignores the standard `PGHOST`, `PGPORT`,
 `PGUSER`, `PGPASSWORD` and `PGDATABASE`. Your shell may point `psql` at another
 server, and the harness creates a database, runs `drizzle-kit push --force` and
-truncates tables. The TypeScript suite doesn't read any of these variables. The
+truncates tables. The TypeScript suite reads the same five variables. The
 tests also build and start a real Next.js **production** server (`next build && next start`)
 rather than `next dev` — dev mode recompiles on every request, which makes a
 large suite 5–10x slower, and a production build matches actual deployment
@@ -76,11 +76,10 @@ beside them. The `conftest.py` at the repo root stops a run with `-n` that selec
 any test marked `@pytest.mark.integration`, with an error that names the fix. A new
 integration test file needs only that mark.
 
-Running the integration tests beside the unit tests would also make some watcher
-tests fail on macOS. Tests in `watcher/tests/test_config_revisions.py` give
-watchdog five or ten seconds to start watching or to report a file, and macOS
-delivered file events more than ten seconds late while `next build` and the test
-server ran.
+Running the integration tests beside the unit tests can also make a watcher test
+fail on macOS. A test in `watcher/tests/test_monitor_root_gone.py` uses the real
+watchdog observer, and macOS has delivered file events more than ten seconds late
+while `next build` and the test server ran.
 
 **Running in one process.** Leave `-n` out, or pass `-n 0`. The tests then run one
 after another in the pytest process, and the output is in order:
@@ -103,6 +102,22 @@ example, get a `LOCAL_DATA_DIRPATH` of their own from `lambda/tests/conftest.py`
 because `lambda_handler` deletes that whole folder before and after each file. Many
 watcher tests use real sleeps and deadlines, and a busy machine makes them slower, so
 don't write a deadline that only a quiet machine meets.
+
+**Waiting for something in a test.** A busy machine can hold up any thread or process
+for a second or more, the test itself included. This applies to every suite:
+
+- Wait for the exact thing you assert on. An earlier sign of it isn't enough. The server
+  stores a row before it answers the request, and the watcher sends its events with a
+  later heartbeat.
+- To act while something is still running, make it wait for an event that the test sets.
+  Don't race a fixed delay.
+- To check that something didn't happen, first wait until the work that could have done
+  it has finished. `waitForServerIdle` (web) and `settled_events` (end-to-end) do that.
+- Don't assert that something took less than some time. Assert the order, or which thread
+  did it, or replace the clock.
+- Give a wait a limit of 10 seconds or more. A passing test never reaches it.
+
+To see whether a new test depends on luck, delay the other side on purpose and run it again.
 
 The [end-to-end suite](#end-to-end-tests-of-the-watcher) always runs in one
 process.
@@ -334,23 +349,29 @@ Slack. It also sets `LAMBDA_FUNCTION_URL`, `AWS_ROLE_ARN`,
 strings in the spawned server's environment, so "Lambda not configured" code
 paths are exercised regardless of the developer's local `.env` (Next.js only
 fills in variables that are missing, so an empty value can't be refilled from
-`web/.env.local`).
+`web/.env.local`). It blanks the Slack app, Vercel, OAuth proxy, archives bucket
+and `ADMIN_EMAILS` variables the same way.
 
 Tests that need a Lambda call to happen use a second server. Global setup
 starts it from the same build with `LAMBDA_FUNCTION_URL` pointed at an
 in-process stub that records the S3 location of each invocation and answers
 `200` at once. A test can make the stub answer a chosen file with another HTTP
-status, after a delay, or by closing the connection (`setLambdaResponse`).
-Test files cannot mock the `fetch` that the server makes, because it runs in
-another process. `lambdaApi`, `waitForLambdaInvocations`,
-`settleLambdaInvocations`, and `waitForLambdaQuiet` in
-`tests/integration/helpers.ts` talk to that server and the stub.
-`reprocess-queue.test.ts` uses them. The server sends its Lambda calls after
-the response, so a test that starts a dispatch waits for the calls it expects,
-and its `afterEach` waits for the stub to go quiet before the next test clears
-the record. It skips that wait when the test sent nothing to the second server
-after it last waited for quiet. If the second server fails to start, global setup stops the first
-server and the stub before it throws. Both servers share one database, and
+status, hold that answer until the test calls `releaseLambdaResponse`, or close
+the connection (`setLambdaResponse`). Test files cannot mock the `fetch` that
+the server makes, because it runs in another process. `lambdaApi`, `waitForLambdaInvocations`, and
+`releaseLambdaResponse` in `tests/integration/helpers.ts` talk to that server
+and the stub. `reprocess-queue.test.ts` uses them. Its `afterEach` calls
+`clearLambdaInvocations`, which releases held answers, because a server that
+waits for one never becomes idle.
+
+The server does some work after it sends a response, such as notifications,
+Slack messages and Lambda calls. `waitForServerIdle` resolves once the main
+server and the Lambda one have finished that work for every request answered so
+far, so call it before checking that something did not happen. `resetDb` calls it
+too.
+
+If the second server fails to start, global setup stops the first server and
+the stub before it throws. Both servers share one database, and
 both have an empty `PROCESSING_CONCURRENCY_LIMIT`, so the queue tests run
 against the default limit of 10. Values that
 test files need (`base_url`, `databaseUrl`, capture-server URLs) are passed
@@ -458,10 +479,10 @@ shared code is the package `watcher/e2e/e2e_support/`, which pytest finds throug
 | --- | --- |
 | `drivers` | `WatcherDriver`, the only way a test starts, stops, kills or inspects the watcher. `CliDriver` runs the process on POSIX. See [Drivers](#drivers) |
 | `service_driver`, `windows_scm` | `WindowsServiceDriver`, which installs and drives the real Windows service, and the commands it runs (`sc.exe`, `reg.exe`, `schtasks.exe`, PowerShell for the Event Log) with the parsing of what they print. They import on any platform, and `watcher/tests/test_e2e_service_driver.py` tests them with a fake machine |
-| `server` | `ServerView`: the watcher row, the status the web app shows (`stale` included) and the watcher list route's rows (`list_watchers`), events, heartbeats, files, runs and their derived status, helpers that make a timestamp old, and the S3 stand-in's objects. It has `wait_for_*` methods that fail with a dump of the server's state |
+| `server` | `ServerView`: the watcher row, the status the web app shows (`stale` included) and the watcher list route's rows (`list_watchers`), events, heartbeats, files, runs and their derived status, helpers that make a timestamp old, and the S3 stand-in's objects. It has `wait_for_*` methods that fail with a dump of the server's state. For "exactly one event" or "no such event", use `settled_events`, which first waits for the events the watcher has queued to reach the server |
 | `admin` | `Admin`: the actions of a person in the web app, through the real routes. Request upload, delete and restore a run, dismiss a file, change an instrument's status, deregister a watcher, save a config revision, set the local file retention, set the release, revoke a token, run the cron sweep |
-| `waiting` | `wait_until`, the deadline poll behind every wait, and `stays_true` for "this must not happen". Tests never sleep for a fixed time. A timeout shows the last value seen. `known_bug()` and `KnownBugStillPresent` are for [tests of known bugs](#the-transition-catalog) |
-| `proxy_helpers` | What several scenario files do with the fault proxy. `silence_heartbeats` keeps a watcher's heartbeats from reaching the server, so a killed watcher's last heartbeat can be aged without one still on its way refreshing it. `wait_for_answer` waits until the proxy has noted the server's answer to a request. A test needs it before it reads `upstream_status` right after waiting for the server's state, because the server stores a file before it answers. `stopped_heartbeats` returns the bodies of the `stopped` heartbeats the watcher sent. A test reads the `status_reason` of an old process's final heartbeat there, because the server clears the reason on the watcher's row when the watcher heartbeats again |
+| `waiting` | `wait_until`, the deadline poll behind every wait, and `stays_true` for "this must not happen". Tests never sleep for a fixed time. A timeout shows the last value seen. `seen_to_exist` notices a file that another process may remove before the test looks. `known_bug()` and `KnownBugStillPresent` are for [tests of known bugs](#the-transition-catalog) |
+| `proxy_helpers` | What several scenario files do with the fault proxy. `hold_queue` keeps queued files queued, and returns once no earlier queue poll can still take them. `silence_heartbeats` keeps a watcher's heartbeats from reaching the server, so a killed watcher's last heartbeat can be aged without one still on its way refreshing it. `wait_for_answer` waits until the proxy has noted the server's answer to a request. A test needs it before it reads `upstream_status` right after waiting for the server's state, because the server stores a file before it answers. `stopped_heartbeats` returns the bodies of the `stopped` heartbeats the watcher sent. A test reads the `status_reason` of an old process's final heartbeat there, because the server clears the reason on the watcher's row when the watcher heartbeats again. To act while a request is on its way, hold it with the proxy's `hold` fault and release it, not with a `delay` the test has to beat |
 | `platforms` | Which kind of driver a `@pytest.mark.platforms(...)` test is for, and when a run skips it |
 | `files` | Write run folders, files of an exact size on each side of the 1 KB multipart threshold, and a file that keeps growing |
 | `factory`, `artifacts` | The `watcher` fixture's factory and the failure artifacts |
@@ -501,9 +522,9 @@ What a driver offers:
 - **The process:** `start`, `stop` (graceful, returns the exit code), `request_stop`,
   `interrupt`, `kill`, `wait_exit`, `restart`, `is_running`, `pid` (`None` when it isn't
   running; compare two readings to see that it is the same process), `exit_code`, and
-  `close`. `start()` waits until the watcher is ready to be stopped, because its signal handlers
-  are installed only after the start-up scan. `start()` and `run_cli()` take `global_args=` for
-  the options that go before the command (`--verbose`, `--config <path>`).
+  `close`. `start()` waits until the watcher has finished starting. `start()` and `run_cli()`
+  take `global_args=` for the options that go before the command (`--verbose`,
+  `--config <path>`).
 - **After an update:** `await_upgrade_restart(timeout)` carries an update from "the new version
   is being installed" to "the watcher is running again", and `installed_version()` reads the
   version that is installed. Under the CLI the process exits with code 1 once the install is

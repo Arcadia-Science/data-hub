@@ -2,7 +2,7 @@
 
 import { ChevronsUpDown, Loader2, Plus, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState, useTransition } from "react";
+import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { CopyButton } from "@/components/copy-button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -81,6 +81,21 @@ function setsEqual(a: Set<Scope>, b: readonly Scope[]): boolean {
   return a.size === b.length && b.every((s) => a.has(s));
 }
 
+// Resources in `selected` that have a scope other than `:read`, but not `:read`.
+function resourcesMissingRead(selected: ReadonlySet<Scope>): string[] {
+  const missing = new Set<string>();
+  for (const scope of selected) {
+    if (scope.endsWith(":read")) {
+      continue;
+    }
+    const [resource] = scope.split(":") as [string];
+    if (!selected.has(`${resource}:read` as Scope)) {
+      missing.add(resource);
+    }
+  }
+  return Array.from(missing);
+}
+
 function computeExpiresAt(days: string): string | undefined {
   if (days === "none") {
     return;
@@ -157,41 +172,23 @@ function CreateTokenForm({
   const [customOpen, setCustomOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const groups = useMemo(() => groupScopesByResource(), []);
+  const groups = groupScopesByResource();
 
   // Which preset (if any) the current selection matches. Derived during
   // render so preset highlighting can't drift out of sync with the boxes.
-  const activePresetId = useMemo(() => {
-    const match = SCOPE_PRESETS.find((p) => setsEqual(selected, p.scopes));
-    return match?.id ?? null;
-  }, [selected]);
+  const activePresetId =
+    SCOPE_PRESETS.find((p) => setsEqual(selected, p.scopes))?.id ?? null;
 
   // Resources that have a write-type scope selected but not their `:read`.
   // Scopes stay atomic (write never implies read), so this is a common
   // footgun for interactive tooling — surface it as a soft warning. It is
   // suppressed for exact preset matches below: machine presets (Watcher,
   // Lambda) legitimately write resources they never GET.
-  const missingReadResources = useMemo(() => {
-    const missing = new Set<string>();
-    for (const scope of selected) {
-      if (scope.endsWith(":read")) {
-        continue;
-      }
-      const [resource] = scope.split(":") as [string];
-      if (!selected.has(`${resource}:read` as Scope)) {
-        missing.add(resource);
-      }
-    }
-    return Array.from(missing);
-  }, [selected]);
+  const missingReadResources = resourcesMissingRead(selected);
 
-  const selectedList = useMemo(
-    () => ALL_SCOPES.filter((s) => selected.has(s)),
-    [selected]
-  );
+  const selectedList = ALL_SCOPES.filter((s) => selected.has(s));
 
-  // Functional setState so handler identities stay stable across renders.
-  const toggle = useCallback((s: Scope) => {
+  function toggle(s: Scope) {
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(s)) {
@@ -201,15 +198,15 @@ function CreateTokenForm({
       }
       return next;
     });
-  }, []);
+  }
 
-  const applyPreset = useCallback((scopes: readonly Scope[]) => {
+  function applyPreset(scopes: readonly Scope[]) {
     setSelected(new Set(scopes));
-  }, []);
+  }
 
   // Toggle a whole column: clear the group if it's already fully selected,
   // otherwise add every scope in it.
-  const toggleColumn = useCallback((scopes: readonly Scope[]) => {
+  function toggleColumn(scopes: readonly Scope[]) {
     setSelected((prev) => {
       const next = new Set(prev);
       const allSelected = scopes.every((s) => next.has(s));
@@ -222,7 +219,7 @@ function CreateTokenForm({
       }
       return next;
     });
-  }, []);
+  }
 
   const canSubmit = Boolean(name.trim()) && selected.size > 0 && !isPending;
 

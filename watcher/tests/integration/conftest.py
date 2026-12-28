@@ -29,9 +29,13 @@ INSTRUMENT_ID = "watcher-contract-test"
 @pytest.fixture(scope="session")
 def integration_env() -> Generator[IntegrationEnv, None, None]:
     """Start a real Next.js server, push the DB schema, and seed auth + instruments."""
-    with start_test_server() as env:
-        seed_instruments(env.db_dsn, {INSTRUMENT_ID: "Contract Test Instrument"})
-        yield env
+    with pytest.MonkeyPatch.context() as environment:
+        # Requests to the test server must not go to an HTTP_PROXY.
+        for name in ("NO_PROXY", "no_proxy"):
+            environment.setenv(name, "127.0.0.1,localhost")
+        with start_test_server() as env:
+            seed_instruments(env.db_dsn, {INSTRUMENT_ID: "Contract Test Instrument"})
+            yield env
 
 
 @pytest.fixture(scope="session")

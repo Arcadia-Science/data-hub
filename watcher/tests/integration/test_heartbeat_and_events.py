@@ -5,7 +5,7 @@ Tests the watcher's ongoing lifecycle — heartbeat-driven status transitions
 """
 
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, cast
 
 import pytest
@@ -124,18 +124,18 @@ class TestEvents:
         integration_env: IntegrationEnv,
     ) -> None:
         watcher = client.register_watcher(instrument_id)
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(timezone.utc)
         result = client.send_events(
             watcher.watcher_id,
             [
                 {
                     "event_type": "watcher_started",
-                    "timestamp": now,
+                    "timestamp": now.isoformat(),
                     "message": "Watcher started on LAB-PC-01",
                 },
                 {
                     "event_type": "run_reported",
-                    "timestamp": now,
+                    "timestamp": (now + timedelta(seconds=1)).isoformat(),
                     "message": "Detected run EXP-001",
                 },
             ],
@@ -145,7 +145,7 @@ class TestEvents:
         rows = db_query(
             integration_env.db_dsn,
             "SELECT event_type, message FROM watcher_events"
-            " WHERE watcher_id = %s ORDER BY created_at",
+            " WHERE watcher_id = %s ORDER BY timestamp",
             (watcher.watcher_id,),
         )
         assert len(rows) == 2

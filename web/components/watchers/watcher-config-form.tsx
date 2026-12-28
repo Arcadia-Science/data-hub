@@ -192,6 +192,8 @@ export function WatcherConfigForm({
     }
   }, [focusField]);
 
+  // Keep the `useMemo`: without it React Compiler caches the form as one block,
+  // and every field renders again on each keystroke.
   const { settings, errors } = useMemo(
     () => fieldErrors(toCandidate(state)),
     [state]

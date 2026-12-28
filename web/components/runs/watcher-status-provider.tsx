@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, type ReactNode, use, useMemo } from "react";
+import { createContext, type ReactNode, use } from "react";
 import type { InstrumentBadgeState } from "@/lib/instruments/connection";
 import {
   getRunUploadAvailability,
@@ -38,18 +38,16 @@ export function WatcherStatusProvider({
   instrumentName,
   lastHeartbeatAt,
 }: WatcherStatusInput & { children: ReactNode }) {
-  const value = useMemo<WatcherStatus>(
-    () => ({
-      badgeState,
-      instrumentId,
-      instrumentName,
-      lastHeartbeatAt,
-      upload: getRunUploadAvailability(badgeState),
-    }),
-    [badgeState, instrumentId, instrumentName, lastHeartbeatAt]
-  );
   return (
-    <WatcherStatusContext.Provider value={value}>
+    <WatcherStatusContext.Provider
+      value={{
+        badgeState,
+        instrumentId,
+        instrumentName,
+        lastHeartbeatAt,
+        upload: getRunUploadAvailability(badgeState),
+      }}
+    >
       {children}
     </WatcherStatusContext.Provider>
   );

@@ -21,20 +21,22 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Generator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal, cast, get_args
 from urllib.parse import urlsplit
 
 __all__ = ["MAX_RECORDED_BODY_BYTES", "FaultMode", "FaultProxy", "FaultRule", "RecordedRequest"]
 
-FaultMode = Literal["status", "delay", "reset", "drop_response"]
+FaultMode = Literal["status", "delay", "hold", "reset", "drop_response"]
 """What a fault rule does to a matching request.
 
 - ``"status"``: answer with a fixed status code and a small JSON body, without
   contacting the upstream server.
 - ``"delay"``: wait, then forward the request as usual. If the client has hung up by
   the end of the wait, the request is not forwarded.
+- ``"hold"``: like ``"delay"``, but the wait ends when the test calls
+  :meth:`FaultRule.release`, or removes the rule.
 - ``"reset"``: close the client's connection abruptly, without any response, and
   without contacting the upstream server.
 - ``"drop_response"``: forward the request so the upstream server fully processes it,
@@ -88,8 +90,8 @@ class RecordedRequest:
     with, or ``None`` when the upstream server was not contacted (or never answered).
     ``headers`` are the request headers as the client sent them, as ``(name, value)``
     pairs in order, with repeated headers kept and the names in the client's own case.
-    ``client_gone`` is true when a ``"delay"`` rule was waiting and the client hung up
-    before the wait ended, so the request was never forwarded. ``body`` is the request
+    ``client_gone`` is true when a ``"delay"`` or ``"hold"`` rule was waiting and the client
+    hung up before the wait ended, so the request was never forwarded. ``body`` is the request
     body when it has one of at most ``MAX_RECORDED_BODY_BYTES``, and ``None`` otherwise.
 
     A request is logged as soon as it arrives, and ``upstream_status`` is filled in once
@@ -135,6 +137,15 @@ class FaultRule:
     delay_seconds: float = 0.0
     count: int | None = None
     hits: int = 0
+    _releases: threading.Semaphore = field(
+        default_factory=lambda: threading.Semaphore(0), init=False, repr=False
+    )
+    _removed: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
+
+    def release(self) -> None:
+        """Let one request that a ``"hold"`` rule holds go on. A call made before the
+        request arrives lets the next one through."""
+        self._releases.release()
 
     @property
     def exhausted(self) -> bool:
@@ -414,14 +425,18 @@ class FaultProxy:
         return rule
 
     def remove_fault(self, rule: FaultRule) -> None:
-        """Remove one rule. Does nothing if it was already removed."""
+        """Remove one rule, and let go of every request it holds. Does nothing if it was
+        already removed."""
         with self._lock:
             if rule in self._rules:
                 self._rules.remove(rule)
+        rule._removed.set()
 
     def clear_faults(self) -> None:
         """Remove every rule, so all requests pass through again."""
         with self._lock:
+            for rule in self._rules:
+                rule._removed.set()
             self._rules.clear()
 
     @contextlib.contextmanager
@@ -704,8 +719,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if rule is not None and rule.mode == "delay":
-            if self._proxy_server.closing.wait(rule.delay_seconds):
+        if rule is not None and rule.mode in ("delay", "hold"):
+            if not self._wait_out(rule):
                 return  # The proxy went down while this request was waiting.
             if self._client_has_hung_up():
                 # Nobody is waiting for the answer, and forwarding the request now would
@@ -727,6 +742,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if rule is not None and rule.mode == "drop_response":
             return  # The upstream server has handled the request. The client gets silence.
         self._respond(status, reason, headers, payload)
+
+    def _wait_out(self, rule: FaultRule) -> bool:
+        """Wait as a ``"delay"`` or ``"hold"`` rule says. False if the proxy went down."""
+        closing = self._proxy_server.closing
+        if rule.mode == "delay":
+            return not closing.wait(rule.delay_seconds)
+        while not rule._removed.is_set() and not rule._releases.acquire(timeout=0.05):
+            if closing.is_set():
+                return False
+        return not closing.is_set()
 
     def _client_has_hung_up(self) -> bool:
         """True if the client closed its end of the connection while it was waiting.

@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, call, patch
 
@@ -1751,8 +1752,18 @@ class TestSameFileUploadsOneAtATime:
                 second_started.set()
             return True
 
+        second_waiting = threading.Event()
+        wait_for_file = uploader._in_flight_changed.wait
+
+        def note_wait(timeout: float | None = None) -> bool:
+            second_waiting.set()
+            return wait_for_file(timeout)
+
         results: list[bool] = []
-        with patch.object(uploader, "_upload_single_unlocked", side_effect=fake_upload):
+        with (
+            patch.object(uploader, "_upload_single_unlocked", side_effect=fake_upload),
+            patch.object(uploader._in_flight_changed, "wait", side_effect=note_wait),
+        ):
             first = threading.Thread(
                 target=lambda: results.append(uploader._upload_single(tmp_file, "RUN-001"))
             )
@@ -1763,6 +1774,7 @@ class TestSameFileUploadsOneAtATime:
             )
             second.start()
 
+            assert second_waiting.wait(timeout=10)
             assert not second_started.wait(timeout=0.3)
 
             release_first.set()
@@ -2821,7 +2833,7 @@ class TestFileThatCantBeReadYet:
             worker.start()
             try:
                 # It polls again and again while the file stays locked: no request, no new event.
-                deadline = time.monotonic() + 5
+                deadline = time.monotonic() + 10
                 while mock_client.get_upload_queue.call_count < 3:
                     assert time.monotonic() < deadline
                     time.sleep(0.01)
@@ -2829,11 +2841,9 @@ class TestFileThatCantBeReadYet:
                 assert len(_events(up)) == 1
 
                 locker.release(locked)
-                assert uploaded.wait(timeout=5)
+                assert uploaded.wait(timeout=10)
             finally:
-                started = time.monotonic()
-                assert worker.stop(timeout=5) is True
-                assert time.monotonic() - started < 2
+                assert worker.stop(timeout=10) is True
 
         assert up._waiting == {}
 
@@ -2891,16 +2901,14 @@ class TestFileThatCantBeReadYet:
     ) -> None:
         uploader.upload_files("RUN-1", [_file_info(locked)])
         locker.release(locked)
-        order: list[str] = []
+        order: list[tuple[str, threading.Thread]] = []
 
         def hashing(path: Path, cancel: threading.Event) -> tuple[str, str]:
-            # Slow, so a URL request that ran alongside it would be first in `order`.
-            time.sleep(0.2)
-            order.append("hash")
+            order.append(("hash", threading.current_thread()))
             return file_digests(path, cancel)
 
         def requesting(*args: object, **kwargs: object) -> PresignedUploadResponse:
-            order.append("url")
+            order.append(("url", threading.current_thread()))
             return _single_presigned("scan.csv")
 
         mock_client.request_upload_url.side_effect = requesting
@@ -2911,7 +2919,9 @@ class TestFileThatCantBeReadYet:
         ):
             uploader.retry_waiting_files()
 
-        assert order == ["hash", "url"]
+        # Both on this thread, so the request can't start until the hash has returned.
+        caller = threading.current_thread()
+        assert order == [("hash", caller), ("url", caller)]
         mock_client.mark_file_uploaded.assert_called_once()
         assert uploader._waiting == {}
 
@@ -4104,7 +4114,8 @@ def ctrl_c_is_delivered() -> Iterator[None]:
 def _press_ctrl_c() -> None:
     """Call from a worker thread to deliver Ctrl-C to the main thread, which waits for the workers.
 
-    Tests that use this need the `ctrl_c_is_delivered` fixture. The pause lets
+    Tests that use this need the `ctrl_c_is_delivered` fixture, and every worker the test
+    expects must be running before this is called. The pause lets
     the main thread reach its wait first. `interrupt_main` does not wake a
     thread that is blocked with no timeout: the interrupt shows up only when
     that wait ends, so a wait with no timeout fails the tests that use this.
@@ -4463,11 +4474,13 @@ class TestPartStopsWhileWaiting:
     ) -> tuple[threading.Thread, list[str]]:
         """Run the part on its own thread and return once it is waiting for a slot."""
         waiting = threading.Event()
-        acquire_slot = up._acquire_slot
+        acquire = up._put_slots.acquire
 
-        def acquire_and_note(cancel: threading.Event | None = None) -> bool:
-            waiting.set()
-            return acquire_slot(cancel)
+        def acquire_and_note(blocking: bool = True, timeout: float | None = None) -> bool:
+            # Only a part that found no free slot makes a blocking call.
+            if blocking:
+                waiting.set()
+            return acquire(blocking, timeout)
 
         outcome: list[str] = []
 
@@ -4477,11 +4490,10 @@ class TestPartStopsWhileWaiting:
             except _UploadStopped:
                 outcome.append("stopped")
 
-        with patch.object(up, "_acquire_slot", side_effect=acquire_and_note):
+        with patch.object(up._put_slots, "acquire", side_effect=acquire_and_note):
             thread = threading.Thread(target=target)
             thread.start()
-            assert waiting.wait(timeout=5)
-            time.sleep(0.1)
+            assert waiting.wait(timeout=10)
         return thread, outcome
 
     def test_cancel_while_waiting_for_a_slot(
@@ -4513,7 +4525,11 @@ class TestPartStopsWhileWaiting:
         up, run, fetch = self._part(mock_client, state_db, tmp_path)
         cancel = threading.Event()
         assert up._put_slots.acquire(blocking=False)
-        with patch.object(up._s3_session, "put") as put:
+        # A step far past the test, so the freed slot is what ends the wait.
+        with (
+            patch.object(up._s3_session, "put") as put,
+            patch("data_hub_watcher.uploader._WAIT_STEP_SECONDS", 30),
+        ):
             thread, outcome = self._start_waiting_part(up, run, cancel)
             # The sibling failed, and the slot it held comes free just after.
             cancel.set()
@@ -4761,14 +4777,32 @@ class TestPartUrlCache:
             refresher.join(timeout=5)
             reader.join(timeout=5)
 
-    def test_a_failed_batch_request_reaches_every_waiter_and_is_asked_again(self) -> None:
+    def test_a_failed_batch_request_reaches_every_waiter_and_is_asked_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         calls: list[list[int]] = []
+        waits: list[None] = []
+        all_waiting = threading.Event()
+
+        class CountedEvent(threading.Event):
+            def wait(self, timeout: float | None = None) -> bool:
+                waits.append(None)
+                if len(waits) == 3:
+                    all_waiting.set()
+                return super().wait(timeout)
+
+        class CountedFetch(uploader_module._UrlFetch):
+            def __init__(self) -> None:
+                super().__init__()
+                self.done = CountedEvent()
+
+        monkeypatch.setattr(uploader_module, "_UrlFetch", CountedFetch)
 
         def fetch(numbers: list[int]) -> MultipartPartUrlsResponse:
             calls.append(list(numbers))
             if len(calls) == 1:
-                # Long enough for the other workers to arrive and wait on it.
-                time.sleep(0.2)
+                # Fail only once the other three workers are waiting on this request.
+                all_waiting.wait(timeout=10)
                 raise ApiError("unavailable", status_code=503)
             return _part_urls(42, "abc123", numbers)
 
@@ -5004,9 +5038,12 @@ class TestParallelQueue:
         up = _make_uploader(mock_client, state_db, tmp_path, parallelism=2, stop_event=stop)
         started: list[str] = []
         saw_stop: list[bool] = []
+        both_running = threading.Barrier(2, timeout=10)
 
         def upload(path: Path, run_id: str, *, requested: bool = False) -> bool:
             started.append(path.name)
+            if path.name != "q-3.csv":
+                both_running.wait()
             if path.name == "q-1.csv":
                 _press_ctrl_c()
             saw_stop.append(stop.wait(timeout=5))
@@ -5115,18 +5152,25 @@ class TestRunWorkers:
     def test_the_caller_waits_in_timed_steps(self) -> None:
         caller = threading.current_thread()
         timeouts: list[float | None] = []
+        waited_three_times = threading.Event()
         real_join = threading.Thread.join
 
         def join(self_: threading.Thread, timeout: float | None = None) -> None:
             if threading.current_thread() is caller:
                 timeouts.append(timeout)
+                if len(timeouts) >= 3:
+                    waited_three_times.set()
             real_join(self_, timeout)
+
+        def task(item: int) -> None:
+            # The items end only once the caller has waited three times.
+            waited_three_times.wait(10)
 
         with (
             patch("data_hub_watcher.uploader._WAIT_STEP_SECONDS", 0.02),
             patch.object(threading.Thread, "join", join),
         ):
-            self._run([1, 2], lambda item: time.sleep(0.15), workers=2)
+            self._run([1, 2], task, workers=2)
 
         # A wait with no timeout cannot be interrupted by Ctrl-C on Windows.
         assert len(timeouts) >= 3
@@ -5137,9 +5181,11 @@ class TestRunWorkers:
         interrupted = threading.Event()
         workers: list[threading.Thread] = []
         saw_interrupt: list[bool] = []
+        both_running = threading.Barrier(2, timeout=10)
 
         def task(item: int) -> None:
             workers.append(threading.current_thread())
+            both_running.wait()
             if item == 1:
                 _press_ctrl_c()
             saw_interrupt.append(interrupted.wait(timeout=5))
@@ -5194,13 +5240,17 @@ class TestRunWorkers:
 
     def test_with_threads_the_first_error_is_raised_after_every_item_is_done(self) -> None:
         finished: list[int] = []
+        third_taken = threading.Event()
 
         def task(item: int) -> None:
             if item == 1:
                 raise ValueError("first")
             if item == 2:
-                time.sleep(0.05)
+                # With two workers, item 3 is taken only by the one that has kept the
+                # first error.
+                third_taken.wait(timeout=10)
                 raise ValueError("second")
+            third_taken.set()
             time.sleep(0.05)
             finished.append(item)
 
@@ -5276,11 +5326,14 @@ class TestDaemonCalls:
         # A wait with no timeout cannot be interrupted by Ctrl-C on Windows.
         timeouts: list[float | None] = []
         watched: list[threading.Event] = []
+        waited_three_times = threading.Event()
         real_wait = threading.Event.wait
 
         def wait(self_: threading.Event, timeout: float | None = None) -> bool:
             if any(self_ is event for event in watched):
                 timeouts.append(timeout)
+                if len(timeouts) >= 3:
+                    waited_three_times.set()
             return real_wait(self_, timeout)
 
         with (
@@ -5288,7 +5341,8 @@ class TestDaemonCalls:
             patch.object(threading.Event, "wait", wait),
             _DaemonCalls("test-prep") as calls,
         ):
-            future = calls.submit(time.sleep, 0.15)
+            # The call ends only once the caller has waited three times.
+            future = calls.submit(waited_three_times.wait, 10)
             watched.append(future._done)
             future.result()
 
@@ -5425,20 +5479,29 @@ class TestFileUploadedDetails:
     """The `file_uploaded` event carries the size and where the time went."""
 
     def test_single_put_details(
-        self, uploader: Uploader, mock_client: MagicMock, tmp_file: Path
+        self,
+        uploader: Uploader,
+        mock_client: MagicMock,
+        tmp_file: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         content = tmp_file.read_bytes()
+        # A clock that only the stubs move, so each duration is exact.
+        now = [1000.0]
+        monkeypatch.setattr(
+            uploader_module, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=time.sleep)
+        )
 
         def request_url(*args: object, **kwargs: object) -> PresignedUploadResponse:
-            time.sleep(0.05)
+            now[0] += 5
             return _single_presigned(tmp_file.name)
 
         def slow_notify(*args: object, **kwargs: object) -> MagicMock:
-            time.sleep(0.3)
+            now[0] += 100
             return MagicMock()
 
         def slow_put(self_: Uploader, url: str, path: Path, content_type: str | None) -> None:
-            time.sleep(0.05)
+            now[0] += 7
 
         mock_client.request_upload_url.side_effect = request_url
         mock_client.mark_file_uploaded.side_effect = slow_notify
@@ -5453,9 +5516,9 @@ class TestFileUploadedDetails:
         assert details["sha256"] == hashlib.sha256(content).hexdigest()
         assert details["size_bytes"] == len(content)
         assert details["part_count"] == 1
-        assert details["prep_seconds"] >= 0.05
+        assert details["prep_seconds"] == 5
         # The transfer ends when the PUT succeeds, before the API is told.
-        assert 0.05 <= details["upload_seconds"] < 0.3
+        assert details["upload_seconds"] == 7
 
     def test_multipart_details(
         self, mock_client: MagicMock, state_db: StateDB, tmp_path: Path

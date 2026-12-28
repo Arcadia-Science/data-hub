@@ -82,6 +82,15 @@ async function seedRun(name = "run"): Promise<TestRun> {
   return { id: run.id, runId };
 }
 
+// The app writes `updated_at` from its own clock and the column's default comes
+// from the database's, so a test that checks it moved on starts it in the past.
+async function setUpdatedAtInThePast(run: TestRun) {
+  await getTestDb()
+    .update(instrumentRuns)
+    .set({ updatedAt: new Date("2020-01-01T00:00:00Z") })
+    .where(eq(instrumentRuns.id, run.id));
+}
+
 // A raw file that reached S3 and was processed.
 async function seedRaw(
   run: TestRun,
@@ -919,15 +928,19 @@ describe("Deleting and restoring files", () => {
     it("changes its Last Updated on every delete and restore", async () => {
       const run = await seedRun();
       const file = await seedRaw(run, "a.tif");
+      await setUpdatedAtInThePast(run);
       const t0 = (await runRow(run)).updatedAt;
 
       await deleteOne(file.id);
       const t1 = (await runRow(run)).updatedAt;
       expect(t1.getTime()).toBeGreaterThan(t0.getTime());
 
+      // Moved back again: the restore can land in the same millisecond as the
+      // delete.
+      await setUpdatedAtInThePast(run);
       await restoreFiles([file.id], asToken(), { includeLinked: false });
       const t2 = (await runRow(run)).updatedAt;
-      expect(t2.getTime()).toBeGreaterThan(t1.getTime());
+      expect(t2.getTime()).toBeGreaterThan(t0.getTime());
     });
 
     it("stops counting a deleted failed file, so its status changes", async () => {
@@ -1155,7 +1168,9 @@ describe("Deleting and restoring files", () => {
         pending = restoreFiles([second.id], asToken(), {
           includeLinked: false,
         });
-        await new Promise((resolve) => setTimeout(resolve, 750));
+        // The restore has passed its check of the name and its update waits
+        // at the unique index.
+        await waitForLockWait('update "files"%');
       });
       const outcome = await pending;
 
@@ -1314,6 +1329,8 @@ describe("Deleting and restoring files", () => {
         errorMessage: "old",
       });
       await deleteOne(preview.id);
+      // The registration can land in the same millisecond as the delete.
+      await setUpdatedAtInThePast(run);
       const touched = (await runRow(run)).updatedAt;
 
       const res = await registerFile(run, {
@@ -1813,6 +1830,7 @@ describe("Deleting and restoring files", () => {
       const waiting = await seedPreUpload(waitingRun, "waiting.csv", {
         autoUploadExpectedAt: new Date(),
       });
+      await setUpdatedAtInThePast(waitingRun);
       const goneBefore = (await runRow(goneRun)).updatedAt;
       const waitingBefore = (await runRow(waitingRun)).updatedAt;
 
@@ -2016,19 +2034,20 @@ describe("Deleting and restoring files", () => {
   });
 });
 
-// Resolves once another connection waits for a row lock on `files`.
-async function waitForLockWait() {
+// Resolves once another connection waits for a lock in a query like
+// `statement`.
+async function waitForLockWait(statement = '%"files"%') {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const waiting = await getTestDb().execute(
       sql`select 1 from pg_stat_activity
           where datname = current_database()
             and wait_event_type = 'Lock'
-            and query ilike '%"files"%'`
+            and query ilike ${statement}`
     );
     if (waiting.rows.length > 0) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  throw new Error("The delete never waited for the row lock");
+  throw new Error(`No query like ${statement} waited for a lock`);
 }

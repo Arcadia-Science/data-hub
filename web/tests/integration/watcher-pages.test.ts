@@ -5,6 +5,7 @@ import {
   closeTestDb,
   getBaseUrl,
   getTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -230,7 +231,7 @@ describe("Watcher pages", () => {
 
     it.each(TABS)("$path loads for an admin", async ({ path, loaded }) => {
       const res = await page(path, adminCookie);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectTabLoaded(html, loaded);
       expect(textOf(html)).toContain("Watcher for Watcher Page Instrument A");
@@ -247,7 +248,7 @@ describe("Watcher pages", () => {
       "$path loads for a member, without the admin menu",
       async ({ path, loaded }) => {
         const res = await page(path, memberCookie);
-        const html = await res.text();
+        const html = await renderedHtml(res);
         expect(res.status).toBe(200);
         expectTabLoaded(html, loaded);
         expect(textOf(html)).toContain("Watcher for Watcher Page Instrument A");
@@ -260,7 +261,7 @@ describe("Watcher pages", () => {
         "/instruments/watcher-page-a/watcher/health",
         memberCookie
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(html).toMatch(
         /aria-current="page"[^>]*href="\/instruments\/watcher-page-a\/watcher\/health"|href="\/instruments\/watcher-page-a\/watcher\/health"[^>]*aria-current="page"/
       );
@@ -273,7 +274,7 @@ describe("Watcher pages", () => {
         "/instruments/watcher-page-a/watcher/settings",
         adminCookie
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       // The button's attribute, not its words: every signed-in page carries
       // the changelog, and an entry may mention "Edit settings".
       expect(html).toContain('aria-label="Edit settings"');
@@ -285,7 +286,7 @@ describe("Watcher pages", () => {
         "/instruments/watcher-page-a/watcher/settings",
         memberCookie
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(html).toContain("Raw config file (YAML)");
       expect(html).toContain("from the config file on the PC");
     });
@@ -295,7 +296,7 @@ describe("Watcher pages", () => {
         "/instruments/watcher-page-server-settings/watcher/settings",
         memberCookie
       );
-      const html = (await res.text()).replaceAll("<!-- -->", "");
+      const html = (await renderedHtml(res)).replaceAll("<!-- -->", "");
       expect(res.status).toBe(200);
       expect(html).toContain("Current settings");
       expect(html).not.toContain("Raw config file (YAML)");
@@ -310,7 +311,7 @@ describe("Watcher pages", () => {
         "/instruments/watcher-page-refused/watcher/settings",
         memberCookie
       );
-      const html = (await res.text()).replaceAll("<!-- -->", "");
+      const html = (await renderedHtml(res)).replaceAll("<!-- -->", "");
       expect(res.status).toBe(200);
       expect(html).toContain(REFUSED_TITLE);
       expect(html).toContain("instrument.run_detection.pattern: ");
@@ -325,7 +326,7 @@ describe("Watcher pages", () => {
         "/instruments/watcher-page-a/watcher/settings",
         memberCookie
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(html).toContain("Current settings");
       expect(html).toContain("Only admins can change watcher settings.");
       expect(html).not.toContain('aria-label="Edit settings"');
@@ -338,7 +339,7 @@ describe("Watcher pages", () => {
         `/instruments/watcher-page-a/watcher/settings?watcher=${pastId}`,
         adminCookie
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain("viewing a past watcher");
       expect(html).toContain("OLD-PC");
@@ -388,7 +389,7 @@ describe("Watcher pages", () => {
       "/instruments/watcher-page-none/watcher",
       adminCookie
     );
-    const html = await res.text();
+    const html = await renderedHtml(res);
     expect(res.status).toBe(200);
     expect(html).toContain("No watcher has connected yet.");
   });

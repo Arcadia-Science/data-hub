@@ -4,12 +4,11 @@ A scenario stops the watcher through the driver (``stop``, ``interrupt``, ``kill
 what the server ends up with: the stored status, the final heartbeat, the ``watcher_stopped``
 event. A graceful stop must exit with code 0 and tell the server; a kill tells it nothing, so
 the server learns only from the silence. No test sends a signal itself. The two that only make
-sense under the CLI driver (Ctrl+C, and a stop before the signal handlers exist) are marked
+sense under the CLI driver (Ctrl+C, and a stop during start-up) are marked
 ``platforms("cli")``.
 """
 
 from __future__ import annotations
-import time
 from pathlib import Path
 
 import pytest
@@ -367,10 +366,9 @@ def test_a_stop_starts_no_new_part_or_file_of_an_auto_upload(
 ) -> None:
     pc = watcher(upload_parallelism=1)
     start_watching(pc, server)
-    # Each part takes a second to arrive. A file of three parts is long enough that the stop
-    # arrives while the first is on its way, and the second file would start soon after if the
-    # stop didn't prevent it.
-    proxy.add_fault("delay", path=r"/api/local-s3/", method="PUT", delay_seconds=1)
+    # The first part is held on its way, so the stop arrives during it. Nothing else would
+    # keep the rest of the file, and the second file, from starting once it has arrived.
+    parts = proxy.add_fault("hold", path=r"/api/local-s3/", method="PUT")
     write_run(
         watch_dir,
         "RUN001",
@@ -383,21 +381,18 @@ def test_a_stop_starts_no_new_part_or_file_of_an_auto_upload(
         what="the first part to be on its way",
     )
 
+    mark = pc.mark_logs()
     pc.request_stop()
-    # Taken after the request returns: under the service `request_stop` spends a second or two in
-    # a command first, and a part that arrives meanwhile is not one the stop failed to prevent.
-    stopped_at = time.time()
+    # The stop tells the uploader to start nothing new before it stops the file monitor, so
+    # this line shows the uploader has been told. Only then is the held part let go.
+    pc.wait_for_log(r"FileMonitor stopp", since=mark)
+    started = part_puts(proxy)
+    assert len(started) == 1
+    proxy.remove_fault(parts)
     assert pc.wait_exit(25) == 0
 
-    # The proxy logs a part when it arrives, so a part logged after the stop (with some room for
-    # the signal to be handled) is one that was started after it.
-    started_after_stop = [
-        r.path for r in proxy.requests if r.method == "PUT" and r.timestamp > stopped_at + 0.5
-    ]
-    assert started_after_stop == [], (
-        f"{len(started_after_stop)} part(s) were started more than half a second after "
-        "the stop was requested"
-    )
+    # The proxy logs a part when it arrives, so a later one was started after the stop.
+    assert part_puts(proxy) == started
 
 
 @pytest.mark.covers("process.stop->event_before_stopped_heartbeat")

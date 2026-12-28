@@ -318,8 +318,6 @@ def test_a_file_that_still_has_the_settings_next_to_a_record_is_only_stripped(
     assert _history(admin, pc.watcher_id) == [(1, "pc", "applied")]
     assert _record(pc) == record
     pushes = [
-        e
-        for e in server.events(pc.watcher_id, event_type="config_synced")
-        if "trigger" in e.details
+        e for e in server.settled_events(pc, event_type="config_synced") if "trigger" in e.details
     ]
     assert pushes == []

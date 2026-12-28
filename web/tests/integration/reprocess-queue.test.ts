@@ -22,15 +22,17 @@ import {
   getTestDb,
   type LambdaInvocation,
   lambdaApi,
+  lambdaServerLogSize,
+  readLambdaServerLogSince,
   readServerLogSince,
+  releaseLambdaResponse,
   resetDb,
   seedSessionCookie,
   seedTestUser,
   serverLogSize,
   setLambdaResponse,
-  settleLambdaInvocations,
   waitForLambdaInvocations,
-  waitForLambdaQuiet,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // Reprocessing queues files, and a dispatcher starts a queued file only while
@@ -40,12 +42,9 @@ import {
 // helpers.ts). Files are seeded straight into the database so a run can hold
 // more files than the limit.
 //
-// A dispatch sends its Lambda calls after the response, so a test can end
-// before they land. The `afterEach` below waits for the stub to go quiet, so
-// the next test does not clear the stub's record while a call is on its way.
-// It skips the wait when the test sent no request to the Lambda-configured
-// server after it last waited for quiet (see `lambdaRequest`), because then
-// no call can be on its way.
+// A dispatch sends its Lambda calls after the response, so a test waits for
+// the calls it expects, or for the servers to be idle before it checks that
+// there are no more.
 
 // Must match CRON_SECRET set on the test server in global-setup.ts.
 const CRON_SECRET = "test-cron-secret";
@@ -59,28 +58,10 @@ const MINUTE_MS = 60 * 1000;
 
 let token: string;
 
-// Set by every request to the Lambda-configured server, and cleared when the
-// test waits for the stub to go quiet. The main server has no Lambda Function
-// URL, and the functions this file calls in-process invoke nothing, so only
-// these requests can lead to an invocation.
-let lambdaCallsMayFollow = false;
-
-function lambdaRequest(
-  path: string,
-  options?: Parameters<typeof lambdaApi>[1]
-): Promise<Response> {
-  lambdaCallsMayFollow = true;
-  return lambdaApi(path, options);
-}
-
-// What the stub has recorded once no invocation has reached it for half a
-// second, for asserting that no more arrive. A dispatch sends its invocations
-// together, just after the response, so an extra one would land well inside
-// that. A response the stub holds back (`delayMs`) can start the next queued
-// file later than that, so a test that sets one waits for it on its own.
-async function quietLambdaInvocations(): Promise<LambdaInvocation[]> {
-  await waitForLambdaQuiet();
-  lambdaCallsMayFollow = false;
+// What the stub has recorded once the servers have finished every dispatch,
+// for asserting that no more invocations arrive.
+async function invocationsWhenIdle(): Promise<LambdaInvocation[]> {
+  await waitForServerIdle();
   return await getLambdaInvocations();
 }
 
@@ -149,21 +130,21 @@ async function finishFiles(ids: number[]) {
 }
 
 function reprocessRunRequest(runId: string) {
-  return lambdaRequest(
+  return lambdaApi(
     `/api/v1/instruments/${instrumentId}/runs/${runId}/reprocess`,
     { method: "POST", token }
   );
 }
 
 function reprocessFileRequest(fileId: number) {
-  return lambdaRequest(`/api/v1/files/${fileId}/reprocess`, {
+  return lambdaApi(`/api/v1/files/${fileId}/reprocess`, {
     method: "POST",
     token,
   });
 }
 
 function patchFileRequest(fileId: number, status: string) {
-  return lambdaRequest(`/api/v1/files/${fileId}`, {
+  return lambdaApi(`/api/v1/files/${fileId}`, {
     method: "PATCH",
     token,
     body: { status },
@@ -179,7 +160,7 @@ async function startedMinutesAgo(ids: number[], minutes: number) {
 }
 
 function runCron(secret?: string) {
-  return lambdaRequest("/api/cron/reprocess-queue", {
+  return lambdaApi("/api/cron/reprocess-queue", {
     headers: secret ? { Authorization: `Bearer ${secret}` } : {},
   });
 }
@@ -195,13 +176,12 @@ describe("Reprocess queue", () => {
       instrumentType: "fplc",
     });
     await clearLambdaInvocations();
-    lambdaCallsMayFollow = false;
   });
 
   afterEach(async () => {
-    if (lambdaCallsMayFollow) {
-      await waitForLambdaQuiet();
-    }
+    // Answers anything the stub still holds, which the next `resetDb` would
+    // otherwise wait for.
+    await clearLambdaInvocations();
   });
 
   afterAll(async () => {
@@ -224,7 +204,7 @@ describe("Reprocess queue", () => {
       expect(data.files_failed).toBe(0);
 
       const invocations = await waitForLambdaInvocations(LIMIT);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
 
       const rows = await fileRows(fileIds);
       const processing = rows.filter((r) => r.status === "processing");
@@ -329,7 +309,7 @@ describe("Reprocess queue", () => {
       const csvIds = csvs.map((r) => r.id);
       const csvsBefore = await fileRows(csvIds);
 
-      const res = await lambdaRequest(
+      const res = await lambdaApi(
         `/api/v1/instruments/${tapeStationId}/runs/${runId}/reprocess`,
         { method: "POST", token }
       );
@@ -340,7 +320,7 @@ describe("Reprocess queue", () => {
 
       // Only the PDF is invoked, and nothing else starts later.
       const invocations = await waitForLambdaInvocations(1);
-      expect(await quietLambdaInvocations()).toHaveLength(1);
+      expect(await invocationsWhenIdle()).toHaveLength(1);
       expect(invocations.map((i) => i.key)).toEqual([
         `${tapeStationId}/${runId}/report.pdf`,
       ]);
@@ -383,7 +363,7 @@ describe("Reprocess queue", () => {
         processedAt: new Date(),
       });
 
-      const res = await lambdaRequest(
+      const res = await lambdaApi(
         `/api/v1/instruments/${tapeStationId}/runs/${runId}/reprocess`,
         { method: "POST", token }
       );
@@ -391,7 +371,7 @@ describe("Reprocess queue", () => {
       const data = runReprocessed.parse(await res.json());
       expect(data.files_queued).toBe(0);
       expect(data.files_failed).toBe(0);
-      expect(await quietLambdaInvocations()).toHaveLength(0);
+      expect(await invocationsWhenIdle()).toHaveLength(0);
     });
 
     it("starts the oldest queued files first, across runs", async () => {
@@ -403,7 +383,7 @@ describe("Reprocess queue", () => {
       // The limit is reached, so the newer run's files all wait.
       const bRes = await reprocessRunRequest("newer-run");
       expect(runReprocessed.parse(await bRes.json()).files_queued).toBe(3);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
 
       // Three slots open: the older run's two waiting files go first.
       await finishFiles(a.fileIds.slice(0, 3));
@@ -430,7 +410,7 @@ describe("Reprocess queue", () => {
       const data = runReprocessed.parse(await again.json());
       expect(data.files_queued).toBe(0);
       expect(data.files_failed).toBe(0);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
       expect(await idsWithStatus(fileIds, "queued")).toHaveLength(5);
     });
   });
@@ -457,7 +437,7 @@ describe("Reprocess queue", () => {
         "queued",
       ]);
       await waitForLambdaInvocations(LIMIT);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
     });
 
     it("counts files that started another way toward the limit", async () => {
@@ -468,7 +448,7 @@ describe("Reprocess queue", () => {
       const res = await reprocessFileRequest(fileIds[0]);
       expect(res.status).toBe(200);
       expect(fileReprocessed.parse(await res.json()).status).toBe("queued");
-      expect(await quietLambdaInvocations()).toHaveLength(0);
+      expect(await invocationsWhenIdle()).toHaveLength(0);
     });
 
     it("returns 409 for a file that is already queued", async () => {
@@ -500,7 +480,7 @@ describe("Reprocess queue", () => {
 
       expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
       await waitForLambdaInvocations(1);
-      expect(await quietLambdaInvocations()).toHaveLength(1);
+      expect(await invocationsWhenIdle()).toHaveLength(1);
     });
 
     it("starts exactly the limit when many requests arrive together", async () => {
@@ -518,7 +498,7 @@ describe("Reprocess queue", () => {
       // all 25 and fills the slots that are left. The dispatches that came
       // before it started fewer files, but their count adds up to the limit.
       await waitForLambdaInvocations(LIMIT);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
       expect(await idsWithStatus(fileIds, "processing")).toHaveLength(LIMIT);
       expect(await idsWithStatus(fileIds, "queued")).toHaveLength(15);
 
@@ -549,7 +529,7 @@ describe("Reprocess queue", () => {
 
       expect((await patchFileRequest(fileIds[1], "failed")).status).toBe(200);
       await waitForLambdaInvocations(LIMIT + 2);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT + 2);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT + 2);
       expect(await idsWithStatus(fileIds, "queued")).toEqual(
         fileIds.slice(LIMIT + 2)
       );
@@ -562,13 +542,13 @@ describe("Reprocess queue", () => {
       // A slot is open, but nothing has asked the dispatcher to look.
       await finishFiles([fileIds[0]]);
 
-      const res = await lambdaRequest(`/api/v1/files/${fileIds[1]}`, {
+      const res = await lambdaApi(`/api/v1/files/${fileIds[1]}`, {
         method: "PATCH",
         token,
         body: { metadata: { note: "still running" } },
       });
       expect(res.status).toBe(200);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
     });
 
     it("starts queued files from the cron once there is room, and needs CRON_SECRET", async () => {
@@ -579,7 +559,7 @@ describe("Reprocess queue", () => {
 
       expect((await runCron()).status).toBe(401);
       expect((await runCron("wrong-secret")).status).toBe(401);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
 
       const res = await runCron(CRON_SECRET);
       expect(res.status).toBe(200);
@@ -589,7 +569,7 @@ describe("Reprocess queue", () => {
       // Full again: one file is still queued, and a second run starts none.
       const second = await runCron(CRON_SECRET);
       expect(await second.json()).toEqual({ started_files: 0 });
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT + 1);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT + 1);
       expect(await idsWithStatus(fileIds, "queued")).toEqual([fileIds[11]]);
     });
 
@@ -730,7 +710,7 @@ describe("Reprocess queue", () => {
         // Ten files start, the first one fails, and its slot goes to the
         // eleventh file, which makes eleven invocations.
         await waitForLambdaInvocations(LIMIT + 1);
-        expect(await quietLambdaInvocations()).toHaveLength(LIMIT + 1);
+        expect(await invocationsWhenIdle()).toHaveLength(LIMIT + 1);
 
         const [failed] = await fileRows(fileIds);
         expect(failed.status).toBe("failed");
@@ -758,7 +738,7 @@ describe("Reprocess queue", () => {
 
       // Nothing starts in the place of the throttled file.
       await waitForLambdaInvocations(LIMIT);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
       const rows = await fileRows(fileIds);
       expect(rows[0].status).toBe("queued");
       expect(rows[0].processingStartedAt).toBeNull();
@@ -791,7 +771,7 @@ describe("Reprocess queue", () => {
       // The Lambda may still be running, so nothing changes and no other file
       // takes the slot.
       await waitForLambdaInvocations(LIMIT);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
       const [first] = await fileRows(fileIds);
       expect(first.status).toBe("processing");
       expect(first.errorMessage).toBeNull();
@@ -801,7 +781,7 @@ describe("Reprocess queue", () => {
     it("does not overwrite a final status that the Lambda already wrote", async () => {
       const runId = "already-done";
       const { fileIds } = await seedRun(runId, 1);
-      await setLambdaResponse(keyOf(runId, 0), { status: 502, delayMs: 800 });
+      await setLambdaResponse(keyOf(runId, 0), { status: 502, hold: true });
 
       await reprocessRunRequest(runId);
       await waitForLambdaInvocations(1);
@@ -810,7 +790,8 @@ describe("Reprocess queue", () => {
       expect((await patchFileRequest(fileIds[0], "completed")).status).toBe(
         200
       );
-      await settleLambdaInvocations(1200);
+      await releaseLambdaResponse(keyOf(runId, 0));
+      await waitForServerIdle();
 
       const [row] = await fileRows(fileIds);
       expect(row.status).toBe("completed");
@@ -820,7 +801,7 @@ describe("Reprocess queue", () => {
     it("does not fail a start that a newer dispatch has replaced", async () => {
       const runId = "restarted";
       const { fileIds } = await seedRun(runId, 1);
-      await setLambdaResponse(keyOf(runId, 0), { status: 502, delayMs: 800 });
+      await setLambdaResponse(keyOf(runId, 0), { status: 502, hold: true });
 
       await reprocessRunRequest(runId);
       await waitForLambdaInvocations(1);
@@ -830,7 +811,8 @@ describe("Reprocess queue", () => {
         .update(files)
         .set({ dispatchId: newerDispatchId })
         .where(eq(files.id, fileIds[0]));
-      await settleLambdaInvocations(1200);
+      await releaseLambdaResponse(keyOf(runId, 0));
+      await waitForServerIdle();
 
       const [row] = await fileRows(fileIds);
       expect(row.status).toBe("processing");
@@ -845,7 +827,7 @@ describe("Reprocess queue", () => {
       // stalls. The dispatch ID is not touched by that update.
       const runId = "crashed-after-start";
       const { fileIds } = await seedRun(runId, LIMIT + 1);
-      await setLambdaResponse(keyOf(runId, 0), { status: 502, delayMs: 1500 });
+      await setLambdaResponse(keyOf(runId, 0), { status: 502, hold: true });
       // The Lambda's own token only needs `files:update`.
       const { token: lambdaToken } = await seedTestUser({
         scopes: ["files:update"],
@@ -857,7 +839,7 @@ describe("Reprocess queue", () => {
       expect(claimed.status).toBe("processing");
       expect(claimed.dispatchId).not.toBeNull();
 
-      const res = await lambdaRequest(`/api/v1/files/${fileIds[0]}`, {
+      const res = await lambdaApi(`/api/v1/files/${fileIds[0]}`, {
         method: "PATCH",
         token: lambdaToken,
         body: { status: "processing" },
@@ -873,8 +855,9 @@ describe("Reprocess queue", () => {
 
       // The Lambda then crashes without saving `failed`, and the Function URL
       // answers 502. The eleventh file takes the freed slot.
+      await releaseLambdaResponse(keyOf(runId, 0));
       await waitForLambdaInvocations(LIMIT + 1);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT + 1);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT + 1);
 
       const [failed] = await fileRows(fileIds);
       expect(failed.status).toBe("failed");
@@ -895,7 +878,7 @@ describe("Reprocess queue", () => {
         const { fileIds } = await seedRun(runId, 1);
         await setLambdaResponse(keyOf(runId, 0), {
           status: 502,
-          delayMs: 1000,
+          hold: true,
         });
 
         await reprocessRunRequest(runId);
@@ -918,7 +901,8 @@ describe("Reprocess queue", () => {
           200
         );
         expect((await fileRows(fileIds))[0].dispatchId).toBeNull();
-        await settleLambdaInvocations(1500);
+        await releaseLambdaResponse(keyOf(runId, 0));
+        await waitForServerIdle();
 
         const [row] = await fileRows(fileIds);
         expect(row.status).toBe("processing");
@@ -984,26 +968,22 @@ describe("Reprocess queue", () => {
 
   describe("the dispatch lock", () => {
     // Holds the dispatch lock in a transaction of its own, the way a slow
-    // dispatcher would. Resolves once the lock is held, with a `released`
-    // promise that settles when the lock is let go. That happens after
-    // `holdMs`, or sooner if the test calls `release`. The promise is wrapped
-    // in an object: returning it from an async function would make the call
-    // wait for the release too.
-    async function holdDispatchLock(
-      holdMs: number
-    ): Promise<{ release: () => void; released: Promise<void> }> {
+    // dispatcher would, until the test calls `release`. The `released` promise
+    // settles when the lock is let go. It is wrapped in an object: returning
+    // it from an async function would make the call wait for the release too.
+    async function holdDispatchLock(): Promise<{
+      release: () => void;
+      released: Promise<void>;
+    }> {
       let acquired!: () => void;
       const hasLock = new Promise<void>((resolve) => {
         acquired = resolve;
       });
       let release!: () => void;
       const letGo = new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, holdMs);
-        release = () => {
-          clearTimeout(timer);
-          resolve();
-        };
+        release = resolve;
       });
+      releaseDispatchLock = release;
       const released = getTestDb().transaction(async (tx) => {
         await tx.execute(
           sql`select pg_advisory_xact_lock(hashtext(${DISPATCH_LOCK_NAME}))`
@@ -1015,54 +995,89 @@ describe("Reprocess queue", () => {
       return { release, released };
     }
 
+    let releaseDispatchLock: (() => void) | undefined;
+
+    // A test that fails while it holds the lock would leave it held.
+    afterEach(() => {
+      releaseDispatchLock?.();
+    });
+
+    // Resolves once `count` dispatchers are waiting for the lock.
+    async function waitForLockWaiters(count: number) {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const waiting = await getTestDb().execute(
+          sql`select 1 from pg_stat_activity
+              where datname = current_database()
+                and wait_event_type = 'Lock' and wait_event = 'advisory'`
+        );
+        if (waiting.rows.length >= count) {
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error(`Never saw ${count} dispatchers waiting for the lock`);
+    }
+
     it("waits for the dispatcher that holds the lock, and then starts its file", async () => {
       const { fileIds } = await seedRun("lock-wait", 1);
-      const { released } = await holdDispatchLock(1500);
+      const { release, released } = await holdDispatchLock();
 
-      const started = Date.now();
-      const res = await reprocessFileRequest(fileIds[0]);
-      const waitedMs = Date.now() - started;
+      const request = reprocessFileRequest(fileIds[0]);
+      // A try-lock would answer `queued` at once and never wait.
+      await waitForLockWaiters(1);
+      release();
+      const res = await request;
       await released;
 
       expect(res.status).toBe(200);
-      // A try-lock would have answered `queued` at once.
-      expect(waitedMs).toBeGreaterThanOrEqual(1000);
       expect(fileReprocessed.parse(await res.json()).status).toBe("processing");
       await waitForLambdaInvocations(1);
     });
 
     it("starts exactly the limit when a burst arrives while another dispatcher holds the lock", async () => {
-      // The burst test above races on its own. Here every request reaches the
-      // dispatcher while the lock is taken, so a try-lock would start nothing.
+      // The burst test above races on its own. Here the dispatchers pile up
+      // behind a taken lock, so a try-lock would start nothing.
       const { fileIds } = await seedRun("burst-locked", 25);
-      const { released } = await holdDispatchLock(1500);
+      const { release, released } = await holdDispatchLock();
 
-      const responses = await Promise.all(
+      const requests = Promise.all(
         fileIds.map((id) => reprocessFileRequest(id))
       );
+      // Every connection in the server's pool of 10 is now held by a waiting
+      // dispatcher, and the other requests are queued behind them.
+      await waitForLockWaiters(10);
+      release();
+      const responses = await requests;
       await released;
 
       expect(responses.every((r) => r.status === 200)).toBe(true);
       await waitForLambdaInvocations(LIMIT);
-      expect(await quietLambdaInvocations()).toHaveLength(LIMIT);
+      expect(await invocationsWhenIdle()).toHaveLength(LIMIT);
       expect(await idsWithStatus(fileIds, "processing")).toHaveLength(LIMIT);
       expect(await idsWithStatus(fileIds, "queued")).toHaveLength(15);
     });
 
     it("gives up after five seconds on a reprocess request, which still succeeds and leaves its file queued", async () => {
       const { fileIds } = await seedRun("lock-timeout", 1);
-      const { release, released } = await holdDispatchLock(6500);
+      // The lock stays held until the answer is in, so an answer at all means
+      // the dispatcher gave up.
+      const { release, released } = await holdDispatchLock();
 
+      const offset = lambdaServerLogSize();
       const started = Date.now();
       const res = await reprocessFileRequest(fileIds[0]);
       const waitedMs = Date.now() - started;
 
       expect(res.status).toBe(200);
       expect(waitedMs).toBeGreaterThanOrEqual(4500);
-      expect(waitedMs).toBeLessThan(6500);
+      // It was the lock timeout that ended the wait, and no longer limit.
+      expect(await readLambdaServerLogSince(offset)).toContain(
+        "Gave up waiting 5s for the reprocess queue lock"
+      );
       expect(fileReprocessed.parse(await res.json()).status).toBe("queued");
       expect(await idsWithStatus(fileIds, "queued")).toEqual(fileIds);
-      expect(await settleLambdaInvocations(200)).toHaveLength(0);
+      expect(await invocationsWhenIdle()).toHaveLength(0);
 
       // Once the lock is free, the cron starts the file.
       release();
@@ -1077,8 +1092,11 @@ describe("Reprocess queue", () => {
       // The cron has no caller to absorb an error, so a lock timeout must not
       // reach it as a 500.
       const { fileIds } = await seedRun("lock-timeout-cron", 1, "queued");
-      const { release, released } = await holdDispatchLock(6500);
+      // The lock stays held until the answer is in, so an answer at all means
+      // the dispatcher gave up.
+      const { release, released } = await holdDispatchLock();
 
+      const offset = lambdaServerLogSize();
       const started = Date.now();
       const res = await runCron(CRON_SECRET);
       const waitedMs = Date.now() - started;
@@ -1086,7 +1104,10 @@ describe("Reprocess queue", () => {
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual({ started_files: 0 });
       expect(waitedMs).toBeGreaterThanOrEqual(4500);
-      expect(waitedMs).toBeLessThan(6500);
+      // It was the lock timeout that ended the wait, and no longer limit.
+      expect(await readLambdaServerLogSince(offset)).toContain(
+        "Gave up waiting 5s for the reprocess queue lock"
+      );
       expect(await idsWithStatus(fileIds, "queued")).toEqual(fileIds);
 
       release();
@@ -1219,7 +1240,7 @@ describe("Reprocess queue", () => {
       expect(await (await runCron(CRON_SECRET)).json()).toEqual({
         started_files: 0,
       });
-      expect(await quietLambdaInvocations()).toHaveLength(2);
+      expect(await invocationsWhenIdle()).toHaveLength(2);
       const [third] = await fileRows(fileIds);
       expect(third.status).toBe("processing");
       expect(third.stallRequeues).toBe(1);
@@ -1259,7 +1280,7 @@ describe("Reprocess queue", () => {
       expect(await (await runCron(CRON_SECRET)).json()).toEqual({
         started_files: 0,
       });
-      expect(await quietLambdaInvocations()).toHaveLength(0);
+      expect(await invocationsWhenIdle()).toHaveLength(0);
       const [row] = await fileRows(fileIds);
       expect(row.status).toBe("processing");
       expect(row.dispatchId).toBeNull();
@@ -1452,6 +1473,12 @@ describe("Reprocess queue", () => {
         .returning({ id: files.id });
       const extraIds = extraRows.map((r) => r.id);
       const extraBefore = await fileRows(extraIds);
+      // The app writes `updated_at` from its own clock and the column's default
+      // comes from the database's, so start it in the past.
+      await db
+        .update(instrumentRuns)
+        .set({ updatedAt: new Date("2020-01-01T00:00:00Z") })
+        .where(eq(instrumentRuns.id, run.id));
       const updatedBefore = await runUpdatedAt(run.id);
 
       const res = await cancelRequest("cancel-me");
@@ -1567,7 +1594,7 @@ describe("Reprocess queue", () => {
       expect(await (await runCron(CRON_SECRET)).json()).toEqual({
         started_files: 0,
       });
-      expect(await settleLambdaInvocations(300)).toHaveLength(0);
+      expect(await invocationsWhenIdle()).toHaveLength(0);
 
       // A cancelled file can be reprocessed like any failed file.
       const res = await reprocessFileRequest(fileIds[0]);

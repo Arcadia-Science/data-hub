@@ -4,8 +4,6 @@ import { useRouter } from "next/navigation";
 import {
   createContext,
   type ReactNode,
-  useCallback,
-  useMemo,
   useRef,
   useState,
   useTransition,
@@ -54,29 +52,26 @@ export function ClaimPromptProvider({
   const runsRef = useRef<ClaimPromptRun[]>([]);
   const [isPending, startTransition] = useTransition();
 
-  const showRuns = useCallback((next: ClaimPromptRun[]) => {
+  function showRuns(next: ClaimPromptRun[]) {
     runsRef.current = next;
     setRuns(next);
-  }, []);
+  }
 
-  const ask = useCallback(
-    (candidates: readonly ClaimPromptCandidate[]) => {
-      const toAsk = selectRunsToPrompt({
-        candidates,
-        dismissed: readDismissedClaimPrompts(),
-        userId,
-      });
-      const { current } = runsRef;
-      const merged = mergeClaimPromptRuns(current, toAsk);
-      const added = merged.length - current.length;
-      if (added === 0) {
-        return;
-      }
-      showRuns(merged);
-      trackClientEvent("claim_prompt_shown", { runs: added });
-    },
-    [showRuns, userId]
-  );
+  function ask(candidates: readonly ClaimPromptCandidate[]) {
+    const toAsk = selectRunsToPrompt({
+      candidates,
+      dismissed: readDismissedClaimPrompts(),
+      userId,
+    });
+    const { current } = runsRef;
+    const merged = mergeClaimPromptRuns(current, toAsk);
+    const added = merged.length - current.length;
+    if (added === 0) {
+      return;
+    }
+    showRuns(merged);
+    trackClientEvent("claim_prompt_shown", { runs: added });
+  }
 
   function claim() {
     const target = runsRef.current;
@@ -123,10 +118,8 @@ export function ClaimPromptProvider({
     showRuns([]);
   }
 
-  const value = useMemo(() => ({ ask }), [ask]);
-
   return (
-    <ClaimPromptContext.Provider value={value}>
+    <ClaimPromptContext.Provider value={{ ask }}>
       {children}
       <ClaimPromptCard
         isPending={isPending}

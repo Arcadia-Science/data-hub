@@ -32,6 +32,7 @@ export function localCopyToRest(copy: LocalCopy) {
     files_not_found: copy.filesNotFound,
     files_kept: copy.filesKept,
     files_not_uploaded: copy.filesNotUploaded,
+    files_unchecked: copy.filesUnchecked,
   };
 }
 

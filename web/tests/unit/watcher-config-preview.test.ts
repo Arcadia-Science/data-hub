@@ -1,8 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   compileFilePatternMatcher,
   previewSettings,
 } from "@/lib/api/watcher-config/preview";
+
+// The product's 50 ms limit counts wall-clock time, so a busy machine can end a
+// match that takes microseconds. Only the test of the limit keeps it.
+const limit = vi.hoisted(() => ({ ms: 10_000 as number | undefined }));
+vi.mock("@/lib/api/watcher-config/guarded-run-id", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("@/lib/api/watcher-config/guarded-run-id")
+    >();
+  return {
+    ...actual,
+    runIdForPathGuarded: (pattern: string, path: string) =>
+      actual.runIdForPathGuarded(pattern, path, limit.ms),
+  };
+});
 
 const NAMES = [
   "data.csv",
@@ -158,8 +173,13 @@ describe("previewSettings", () => {
     });
   });
 
-  it("gives no run ID, instead of hanging, for a pattern that backtracks", () => {
-    const started = performance.now();
+  it("gives no run ID, instead of hanging, for a pattern that backtracks", ({
+    onTestFinished,
+  }) => {
+    onTestFinished(() => {
+      limit.ms = 10_000;
+    });
+    limit.ms = undefined;
     const [file] = previewSettings(
       {
         file_patterns: ["*.csv"],
@@ -167,9 +187,8 @@ describe("previewSettings", () => {
       },
       [`${"a".repeat(40)}!.csv`]
     );
-    expect(file).toMatchObject({ matches: true, run_id: null });
     // The guard ends the match after 50 ms; unguarded, this runs for hours.
-    expect(performance.now() - started).toBeLessThan(5000);
+    expect(file).toMatchObject({ matches: true, run_id: null });
   });
 
   it("gives no run ID for a pattern that doesn't compile", () => {

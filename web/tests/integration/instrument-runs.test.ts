@@ -12,11 +12,12 @@ import {
   api,
   clearCapturedSlackMessages,
   closeTestDb,
+  getCapturedSlackMessages,
   getTestDb,
   resetDb,
   seedSessionCookie,
   seedTestUser,
-  waitForCapturedSlackMessages,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // What an operator reads in the Event Log when a deleted run refuses a request.
@@ -734,7 +735,10 @@ describe("Run creation Slack notification", () => {
     });
     expect(duplicate.status).toBe(200);
 
-    const messages = await waitForCapturedSlackMessages(1);
+    // Messages are sent after the response.
+    await waitForServerIdle();
+    const messages = await getCapturedSlackMessages();
+    expect(messages).toHaveLength(1);
     expect(messages[0].text).toContain(instrumentDisplayName);
     expect(messages[0].text).toContain(runId);
     expect(messages[0].text).toContain(
@@ -886,7 +890,7 @@ describe("Run acquired_at", () => {
     // should still place them after the current-day runs because their
     // acquired_at is older — even though they were inserted later (so
     // their created_at is newer).
-    const newest = "2030-01-01T00:00:00.000Z";
+    const newest = "9000-01-01T00:00:00.000Z";
     const oldest = "2010-01-01T00:00:00.000Z";
 
     await api(`/api/v1/instruments/${instrumentId}/runs`, {
@@ -915,7 +919,7 @@ describe("Run acquired_at", () => {
     const body = await res.json();
     const ids: string[] = body.data.map((r: { run_id: string }) => r.run_id);
     expect(ids.indexOf("sort-newest")).toBeLessThan(ids.indexOf("sort-oldest"));
-    // sort-newest should be first overall — its acquired_at (year 2030)
+    // sort-newest should be first overall — its acquired_at (year 9000)
     // is later than every other run's acquired_at OR created_at.
     expect(ids[0]).toBe("sort-newest");
   });

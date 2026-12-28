@@ -1,12 +1,7 @@
 "use client";
 
 import { BookOpen } from "lucide-react";
-import {
-  type ComponentPropsWithoutRef,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import { type ComponentPropsWithoutRef, useEffect, useState } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -122,15 +117,12 @@ export function ChangelogFeed({
   sections: readonly ChangelogDaySection[];
 }) {
   const unseenIds = useChangelogUnseenIds();
-  const ids = useMemo(
-    () => sections.flatMap((section) => section.entries.map((e) => e.id)),
-    [sections]
-  );
   // Held from the first render. Closing a linked window clears the link from
   // the address, and that must not reshuffle the entries as it fades out.
   const [openedFor] = useState(linkedId);
   const [chosen, setChosen] = useState<string[] | null>(null);
 
+  const ids = sections.flatMap((section) => section.entries.map((e) => e.id));
   const linkIsKnown = openedFor !== null && ids.includes(openedFor);
   // Until storage is read, nothing is known to be new. Waiting keeps the
   // newest entry from flashing open and then closing.
