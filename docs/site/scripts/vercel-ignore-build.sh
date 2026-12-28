@@ -2,9 +2,10 @@
 # Ignored Build Step for the docs Vercel project (Root Directory: docs/site).
 # Exit 0 skips the build. Exit 1 runs it.
 #
-# The built site depends on files under docs/site and on the shared
-# microfrontends config in web/. A push that changes only other files (the web
-# app, the Python packages, docs/developer) produces the same site, so skip it.
+# The built site depends on files under docs/site and on two things in web/: the
+# microfrontends config and the components the two sites share. A push that
+# changes only other files (the rest of the web app, the Python packages,
+# docs/developer) produces the same site, so skip it.
 #
 # Vercel sets VERCEL_GIT_PREVIOUS_SHA to the commit of the last successful
 # deployment on this branch. When it is unset, or that commit is not in the
@@ -19,7 +20,7 @@ if [ -z "$PREVIOUS" ] || ! git cat-file -e "${PREVIOUS}^{commit}" 2>/dev/null; t
 fi
 
 # ':(top)' makes each path relative to the repository root, not to docs/site.
-if ! CHANGED=$(git diff --name-only "$PREVIOUS" HEAD -- ':(top)docs/site' ':(top)web/microfrontends.json'); then
+if ! CHANGED=$(git diff --name-only "$PREVIOUS" HEAD -- ':(top)docs/site' ':(top)web/components/display' ':(top)web/microfrontends.json'); then
   echo "git diff failed. Building."
   exit 1
 fi

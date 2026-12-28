@@ -12,6 +12,7 @@ import {
   Trash2,
   TriangleAlert,
 } from "lucide-react";
+import { COMPLETED_STATUS_COLORS } from "@/components/display/badge-colors";
 import type { RunFileRow } from "@/lib/api/instrument-runs";
 
 // The gray of a deleted file's text, #6b6b6b in light mode: 5.3 to 1 against a
@@ -152,7 +153,7 @@ export const FILE_STATUS_CONFIG: Record<
     label: "Completed",
     description: "processed OK",
     Icon: CircleCheck,
-    className: "text-green-700 dark:text-green-500",
+    className: COMPLETED_STATUS_COLORS,
   },
   failed: {
     label: "Failed",

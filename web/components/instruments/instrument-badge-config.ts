@@ -10,7 +10,12 @@ import type {
   InstrumentBadgeState,
   UploadMode,
 } from "@/lib/instruments/connection";
-import { GREEN_BADGE_COLORS, RED_BADGE_COLORS } from "@/lib/ui-classes";
+import {
+  GREEN_BADGE_COLORS,
+  PENDING_BADGE_COLORS,
+  RED_BADGE_COLORS,
+  SLATE_BADGE_COLORS,
+} from "@/lib/ui-classes";
 
 /**
  * What each state of the instrument badge looks like and says, kept apart from
@@ -38,14 +43,12 @@ export const INSTRUMENT_BADGE_CONFIG: Record<
   restarting: {
     label: "Restarting",
     Icon: RefreshCw,
-    className:
-      "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300",
+    className: SLATE_BADGE_COLORS,
   },
   connecting: {
     label: "Connecting",
     Icon: Clock,
-    className:
-      "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300",
+    className: SLATE_BADGE_COLORS,
   },
   offline: {
     label: "Offline",
@@ -55,8 +58,7 @@ export const INSTRUMENT_BADGE_CONFIG: Record<
   pending: {
     label: "Pending",
     Icon: Clock,
-    className:
-      "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
+    className: PENDING_BADGE_COLORS,
   },
   retired: {
     label: "Retired",

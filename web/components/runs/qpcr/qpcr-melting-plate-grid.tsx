@@ -1,12 +1,12 @@
 "use client";
 
 import { memo, useCallback, useMemo } from "react";
-import { PlateGrid } from "@/components/runs/plate-grid";
-import { usePlateWellsActions } from "@/components/runs/plate-wells-provider";
 import {
   QpcrMeltingSparkline,
   type QpcrMeltingSparklineLine,
-} from "@/components/runs/qpcr/qpcr-melting-sparkline";
+} from "@/components/display/qpcr-melting-sparkline";
+import { PlateGrid } from "@/components/runs/plate-grid";
+import { usePlateWellsActions } from "@/components/runs/plate-wells-provider";
 import { sparklineGeometry } from "@/lib/runs/plate-wells";
 import {
   QPCR_MELTING_SERIES_META,

@@ -31,7 +31,7 @@ Runs when a change touches `lambda/`, `packages/`, `watcher/` (which includes th
 
 ### Docs lint, typecheck, and link check (`docs-lint.yml`)
 
-Runs when `docs/**`, `web/lib/docs.ts`, `web/lib/mcp/docs/docs-bundle.snapshot.json`, `web/content/changelog/**`, or `web/microfrontends.json` changes. It works in `docs/site` with Node.js 24:
+Runs when `docs/**`, `web/components/display/**`, `web/lib/docs.ts`, `web/lib/mcp/docs/docs-bundle.snapshot.json`, `web/content/changelog/**`, or `web/microfrontends.json` changes. It works in `docs/site` with Node.js 24:
 
 1. Install dependencies with `npm ci`.
 2. `npm run lint:check` — Biome (via Ultracite), combined formatter + linter check.
@@ -198,9 +198,15 @@ The project's settings:
 | Git repository | `Arcadia-Science/data-hub` |
 | Root Directory | `docs/site` |
 | Production branch | `production` |
-| Include source files outside of the Root Directory in the Build Step | On (the build reads `web/microfrontends.json`) |
+| Include source files outside of the Root Directory in the Build Step | On (the build reads `web/microfrontends.json` and `web/components/display/`) |
 
-Production deploys when `staging` is promoted to `production`, at the same moment as the web app changes the docs describe. Every other branch and pull request gets a preview deployment. `docs/site/vercel.json` sets `ignoreCommand` to `docs/site/scripts/vercel-ignore-build.sh`, which skips the build when nothing under `docs/site/` or `web/microfrontends.json` changed since the last successful deployment. Changes to `docs/developer/` never rebuild the site, because the site does not render them.
+Production deploys when `staging` is promoted to `production`, at the same moment as the web app changes the docs describe. Every other branch and pull request gets a preview deployment. `docs/site/vercel.json` sets `ignoreCommand` to `docs/site/scripts/vercel-ignore-build.sh`, which skips the build when nothing under `docs/site/`, `web/components/display/` or `web/microfrontends.json` changed since the last successful deployment. Changes to `docs/developer/` never rebuild the site, because the site does not render them.
+
+The folder `web/components/display/` holds the parts of the web app that the docs site can draw too, such as the plate map. `docs/site/package.json` links to it as `@data-hub/display`, so both sites run the same code.
+
+- Files there may import only React and each other, because `@/` points to a different folder in each app. `web/tests/unit/display-imports.test.ts` checks this.
+- The docs site can import every `.tsx` file in the folder. A plain `.ts` file also needs its own line under `exports` in the folder's `package.json`.
+- `preserveSymlinks` in `docs/site/tsconfig.json` lets the type check find React for these files when `web/node_modules` is missing, as it is in CI and on Vercel.
 
 The docs build needs no network. The API, MCP, and watcher CLI reference pages render from the three snapshot files in `docs/site/src/lib/`, which CI keeps in sync with the code (see the TypeScript lint and Python tests workflows above).
 
