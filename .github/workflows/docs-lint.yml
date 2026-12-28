@@ -8,6 +8,7 @@ on:
     paths:
       - .github/workflows/docs-lint.yml
       - docs/**
+      - web/components/display/**
       - web/lib/docs.ts
       - web/lib/mcp/docs/docs-bundle.snapshot.json
       - web/content/changelog/**
@@ -20,6 +21,7 @@ on:
     paths:
       - .github/workflows/docs-lint.yml
       - docs/**
+      - web/components/display/**
       - web/lib/docs.ts
       - web/lib/mcp/docs/docs-bundle.snapshot.json
       - web/content/changelog/**

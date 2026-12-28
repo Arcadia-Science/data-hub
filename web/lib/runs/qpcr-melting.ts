@@ -1,4 +1,16 @@
+import {
+  QPCR_MELTING_SERIES_IDS,
+  type QpcrMeltingSeriesId,
+} from "@/components/display/qpcr-melting-series";
 import type { PlatePoint } from "@/lib/runs/plate-wells";
+
+// biome-ignore lint/performance/noBarrelFile: the docs site can import the series and their colors only from the shared folder.
+export {
+  QPCR_MELTING_SERIES_IDS,
+  QPCR_MELTING_SERIES_META,
+  type QpcrMeltingSeriesId,
+  type QpcrMeltingSeriesMeta,
+} from "@/components/display/qpcr-melting-series";
 
 // Written by the lambda's melting-curve processor. Both the loaders that
 // resolve them and the run page, which hides them from the generic file list
@@ -22,36 +34,7 @@ export function isQpcrMeltingArtifact(filename: string): boolean {
 
 export type QpcrMeltingPoint = PlatePoint;
 
-export const QPCR_MELTING_SERIES_IDS = ["derivative", "fluorescence"] as const;
-
-export type QpcrMeltingSeriesId = (typeof QPCR_MELTING_SERIES_IDS)[number];
-
-export interface QpcrMeltingSeriesMeta {
-  color: string;
-  id: QpcrMeltingSeriesId;
-  label: string;
-  yLabel: string;
-}
-
 export const QPCR_MELTING_X_LABEL = "Temperature (\u00b0C)";
-
-export const QPCR_MELTING_SERIES_META: Record<
-  QpcrMeltingSeriesId,
-  QpcrMeltingSeriesMeta
-> = {
-  derivative: {
-    id: "derivative",
-    label: "Derivative",
-    yLabel: "\u2212dF%/dT",
-    color: "#0d9488",
-  },
-  fluorescence: {
-    id: "fluorescence",
-    label: "Melt curve",
-    yLabel: "Fluorescence (% of max)",
-    color: "#2563eb",
-  },
-};
 
 // The plate opens on the derivative alone. Ninety-six tiles of two overlaid
 // curves is a lot to scan, and the derivative peak is what a plate is read

@@ -3,6 +3,10 @@
 @import "fumadocs-ui/css/preset.css";
 @import "fumadocs-openapi/css/preset.css";
 
+/* `@data-hub/display`. Tailwind doesn't scan the packages in node_modules, so
+   it needs the folder the link points to. */
+@source "../../../../web/components/display";
+
 @keyframes accordion-down {
   from {
     height: 0;

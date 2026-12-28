@@ -16,14 +16,18 @@ export const CODE_BADGE_COLORS =
 export const TABLE_EDGE_PADDING =
   "[&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4";
 
+// biome-ignore lint/performance/noBarrelFile: the docs site can import these colors only from the shared folder.
+export {
+  GREEN_BADGE_COLORS,
+  PENDING_BADGE_COLORS,
+  SLATE_BADGE_COLORS,
+} from "@/components/display/badge-colors";
+
 /**
- * Green and red status badges, such as Online and Offline, Applied and
- * Rejected, or a watcher event's success and error. Dark mode uses the 900
- * fills, which are about as light as the file pattern badge, with near-white
- * text.
+ * Red status badges, such as Offline, Rejected, or a watcher event's error.
+ * They pair with `GREEN_BADGE_COLORS`: dark mode uses the 900 fill with
+ * near-white text.
  */
-export const GREEN_BADGE_COLORS =
-  "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-100";
 export const RED_BADGE_COLORS =
   "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-100";
 

@@ -17,6 +17,7 @@ import {
   useState,
   useTransition,
 } from "react";
+import { FILE_CATEGORY_COLORS } from "@/components/display/badge-colors";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { useRunDownloadClaimPrompt } from "@/components/runs/claim-prompt/run-claim-target";
 import { ColonyDataTableView } from "@/components/runs/colony-data-table";
@@ -423,8 +424,8 @@ export function FilePreviewDialog({
                   deleted
                     ? DELETED_BADGE_CLASS
                     : row.category === "raw"
-                      ? "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300"
-                      : "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300"
+                      ? FILE_CATEGORY_COLORS.raw
+                      : FILE_CATEGORY_COLORS.processed
                 )}
               >
                 {row.category}
