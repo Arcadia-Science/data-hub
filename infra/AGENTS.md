@@ -9,6 +9,7 @@ Read `docs/developer/ci-and-deployment.md` before you change a template. It expl
 - A new `${{ … }}` expression in the deploy step of `.github/workflows/deploy-lambda.yml` needs a stand-in value in `WORKFLOW_VALUES` in `.github/scripts/check_sam_deploy_overrides.py`, or `make sam-check-overrides` fails.
 - Bucket policies, lifecycle rules, the first CORS grant, the VPC and NAT gateway, alarms, and IAM roles or boundaries need an admin `make sam-deploy`, because the CI role can't change them. A lifecycle write replaces every rule, so copy any hand-added rule into the template first.
 - Preview deployments may assume staging roles only. Never trust preview OIDC subjects on production.
+- `test-watchers.yaml` is a separate stack for staging that only an admin deploys, with `make test-watchers-deploy`. See `docs/developer/test-watchers-on-aws.md`.
 - After you edit a template, run `make sam-validate` and `make sam-check-overrides`. They need the SAM CLI and aren't part of `make check`.
 
 ## Docs

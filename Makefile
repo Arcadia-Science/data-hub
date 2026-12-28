@@ -44,9 +44,12 @@ py-test:
 #
 # `faulthandler_timeout` makes pytest print the stack of every thread when one test takes longer
 # than 5 minutes, so a hang in CI shows where it hangs. It doesn't stop the test.
+#
+# The ignored test needs the Windows service. Only to load it, a release of the watcher would
+# depend on the `test-watchers` command.
 .PHONY: py-test-e2e
 py-test-e2e:
-	uv run pytest watcher/e2e -m e2e -v -o faulthandler_timeout=300
+	uv run pytest watcher/e2e --ignore=watcher/e2e/test_test_watchers.py -m e2e -v -o faulthandler_timeout=300
 
 # Used by the publish-watcher workflow to refuse releases where the git tag
 # (e.g. `watcher-v0.3.0`) doesn't match `[project].version` in
@@ -252,13 +255,14 @@ endif
 	@echo "Pushed $(ECR_REGISTRY)/data-hub-$(ENV):$(IMAGE_TAG)"
 
 # SAM infrastructure.
-# Lint both CloudFormation templates with cfn-lint (via `sam validate --lint`).
+# Lint the CloudFormation templates with cfn-lint (via `sam validate --lint`).
 # Offline and credential-free, so it's safe to run anywhere; kept out of
 # `check` because it needs the SAM CLI, which only deployers install.
 .PHONY: sam-validate
 sam-validate:
 	cd infra && sam validate --lint --region us-west-1 --template template.yaml
 	cd infra && sam validate --lint --region us-west-1 --template bootstrap.yaml
+	cd infra && sam validate --lint --region us-west-1 --template test-watchers.yaml
 
 # Runs the CI and Makefile `sam deploy` commands with dummy credentials and no
 # reachable AWS endpoint, to catch parameter overrides SAM rejects before AWS.
@@ -322,3 +326,21 @@ endif
 	-aws s3 rb s3://arcadia-data-hub-processed-$(ENV) --force
 	-aws s3 rb s3://arcadia-data-hub-archives-$(ENV) --force
 	@echo "Teardown complete."
+
+# The two machines that run test watchers against staging. Staging only, and for an admin.
+# It turns new machines on, and replaces the old ones when AWS has a newer image.
+# See docs/developer/test-watchers-on-aws.md.
+.PHONY: test-watchers-deploy
+test-watchers-deploy:
+	aws cloudformation deploy \
+		--template-file infra/test-watchers.yaml \
+		--stack-name data-hub-test-watchers \
+		--region us-west-1 \
+		--capabilities CAPABILITY_IAM \
+		--no-fail-on-empty-changeset \
+		--tags project=arcadia-data-hub purpose=test-watchers
+
+.PHONY: test-watchers-teardown
+test-watchers-teardown:
+	aws cloudformation delete-stack --stack-name data-hub-test-watchers --region us-west-1
+	aws cloudformation wait stack-delete-complete --stack-name data-hub-test-watchers --region us-west-1

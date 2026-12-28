@@ -1,11 +1,15 @@
-"""The pretend lab PCs: one for each instrument that the seed shows as online."""
+"""The pretend lab PCs: one for each instrument that the seed shows as online, and on staging a
+Windows one."""
 
 from __future__ import annotations
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from test_watchers.states import RECIPES, WINDOWS_RECIPES, Recipe, State
 
 # A run is named after its file, without the extension.
 _FILE_IS_RUN = r"^(?:.+/)?([^/]+?)\.[^/.]+$"
@@ -27,6 +31,12 @@ class Pc:
     recursive: bool = True
     upload_mode: str = "auto"
     stability_period_seconds: int = 5
+    windows: bool = False
+
+    @property
+    def recipes(self) -> Mapping[State, Recipe]:
+        """The states this PC can be put into, and how."""
+        return WINDOWS_RECIPES if self.windows else RECIPES
 
     def settings(self, watch_folder: Path) -> dict[str, Any]:
         """The settings the watcher runs at the baseline, as a config revision has them."""
@@ -138,3 +148,14 @@ PCS: dict[str, Pc] = {
         ),
     )
 }
+
+# The instrument that only a staging reseed adds (`STAGING_INSTRUMENTS` in web/lib/db/seed.ts).
+# It has no seeded watcher, so nothing to copy but its ID. AWS names the machine.
+WINDOWS_PC = Pc(
+    "windows-test-pc",
+    hostname="",
+    file_patterns=("*.csv",),
+    run_pattern=_FOLDER_IS_RUN,
+    sample_files=("Run_%Y%m%d_%H%M%S/readings.csv", "Run_%Y%m%d_%H%M%S/summary.csv"),
+    windows=True,
+)

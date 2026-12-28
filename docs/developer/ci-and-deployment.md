@@ -49,7 +49,7 @@ Runs when `docs/**`, `web/lib/docs.ts`, `web/lib/mcp/docs/docs-bundle.snapshot.j
 
 Runs when `infra/**`, `deploy-lambda.yml`, `.github/scripts/check_sam_deploy_overrides.py`, or the `Makefile` changes:
 
-1. `make sam-validate` — lints both CloudFormation templates with cfn-lint.
+1. `make sam-validate` — lints the three CloudFormation templates with cfn-lint.
 2. `make sam-check-overrides` — runs the CI and Makefile `sam deploy` commands with dummy credentials and no reachable AWS endpoint, to catch parameter overrides SAM rejects before they reach AWS.
 
 ### Apply database migrations (`apply-migrations.yml`)
@@ -116,7 +116,7 @@ The job is a matrix of three shards that run at the same time, each on its own r
 
 | Shard | Runs |
 | --- | --- |
-| `service` | `test_windows_service.py`, what only a Windows service has |
+| `service` | `test_windows_service.py`, what only a Windows service has. When you start the workflow by hand, also `test_test_watchers.py`, which installs the [test watchers](test-watchers-on-aws.md) of the commit from GitHub and drives them. A release skips that one, because it tests a developer tool |
 | `updates-uploads` | `test_self_update.py`, `test_upload_auto.py` and `test_upload_queue.py`, the slow shared files |
 | `rest` | everything else in `watcher/e2e`: it ignores the files the other two name, so a new test file is picked up here and can't be left out. A file that is renamed makes the shard that names it fail with "file or directory not found" |
 
@@ -319,6 +319,10 @@ make docker-push-lambda ENV=staging
 # Deploy to staging (loads infra/.env.staging automatically).
 make sam-deploy ENV=staging
 ```
+
+#### The test watchers' stack
+
+[infra/test-watchers.yaml](../../infra/test-watchers.yaml) is a stack of its own, `data-hub-test-watchers`, with the two machines of the [test watchers on AWS](test-watchers-on-aws.md). It is for staging only. An admin deploys it with `make test-watchers-deploy`, and no workflow does. A change to that file still starts `deploy-lambda.yml`, which runs for everything under `infra/` and deploys the main stack again.
 
 #### S3 notifications
 

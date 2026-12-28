@@ -716,7 +716,7 @@ See [CI and deployment](ci-and-deployment.md#watcher-end-to-end-tests-watcher-e2
 ## Trying a watcher state by hand
 
 `uv run test-watchers set <instrument> <state> --env local` puts a real watcher into any state
-the app can show, in your local app. Use it to look at a screen, not to test the watcher: the
+the app can show, in your local app. `--env staging` does the same [on staging](test-watchers-on-aws.md). Use it to look at a screen, not to test the watcher: the
 [end-to-end suite](#end-to-end-tests-of-the-watcher) does that.
 [Test watchers](local-development.md#test-watchers) has the commands and the list of states.
 
@@ -726,6 +726,12 @@ Data Hub and the watcher: every state from every other one, a reseed and a power
 state, and a kill at each call and each write on the way to a state. `test_pcs.py` compares the
 pretend PCs with `SEED_INSTRUMENTS` in `web/lib/db/seed.ts`, so change `pcs.py` when you change a
 seeded instrument that is online.
+
+What runs on AWS is tested in three parts:
+
+- **Unit tests**, with stand-ins for AWS and Windows: `test_aws.py` has the machines' power states, the commands that are sent, the error messages and what the template allows. `test_windows.py` has the service, a restart and a switch to a new version.
+- **`watcher/e2e/test_test_watchers.py`**, on a real Windows. It runs the install script and then every state but `restarting` with the real service, against the test server. It asks Windows for a restart only to take that back. It installs the commit from GitHub, so push first. Start **Actions > Watcher end-to-end tests > Run workflow** on your branch. It runs in the job **Windows (service)**. A release of the watcher doesn't run it.
+- **By hand after a deploy**: AWS itself, and a real restart of Windows with `set windows-test-pc restarting`.
 
 ## In CI
 

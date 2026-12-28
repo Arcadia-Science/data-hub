@@ -107,9 +107,15 @@ exclude = [
 ]
 
 [tool.ty.analysis]
-# pywin32 comes with the watcher's `windows-service` extra, which only Windows installs use,
+# pywin32 only installs on Windows (the watcher's `windows-service` extra, and test-watchers),
 # so it is missing on macOS, Linux and CI.
-allowed-unresolved-imports = ["pywintypes", "servicemanager", "win32service", "win32serviceutil"]
+allowed-unresolved-imports = [
+    "pywintypes",
+    "servicemanager",
+    "win32api",
+    "win32service",
+    "win32serviceutil",
+]
 
 [tool.ty.terminal]
 # Fail on warnings too, so they don't pile up.

@@ -7,6 +7,7 @@ import pytest
 
 from test_watchers.states import (
     RECIPES,
+    WINDOWS_RECIPES,
     Enrollment,
     Shown,
     State,
@@ -21,6 +22,16 @@ ONLINE = RECIPES[State.ONLINE].shows
 
 def test_every_state_has_a_recipe() -> None:
     assert set(RECIPES) == set(State)
+
+
+def test_windows_differs_in_two_states() -> None:
+    assert set(State) - set(WINDOWS_RECIPES) == {State.SETTINGS_UNAVAILABLE}
+    different = {state for state in WINDOWS_RECIPES if WINDOWS_RECIPES[state] != RECIPES[state]}
+    assert different == {State.RESTARTING}
+    assert [state for state in WINDOWS_RECIPES if WINDOWS_RECIPES[state].restarts_pc] == [
+        State.RESTARTING
+    ]
+    assert not any(recipe.restarts_pc for recipe in RECIPES.values())
 
 
 @pytest.mark.parametrize("state", State)

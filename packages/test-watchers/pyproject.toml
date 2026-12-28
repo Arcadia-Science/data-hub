@@ -10,10 +10,13 @@ authors = [
 ]
 classifiers = ["Private :: Do Not Upload"]
 dependencies = [
+    "boto3>=1.35",
     "click>=8.2.1",
     "data-hub-shared",
     "data-hub-watcher",
     "python-dotenv>=1.0",
+    # What the watcher's `windows-service` extra adds.
+    "pywin32; sys_platform == 'win32'",
     "requests>=2.32.0",
 ]
 

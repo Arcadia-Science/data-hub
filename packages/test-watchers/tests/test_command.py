@@ -16,7 +16,8 @@ from test_watchers.cli import cli, help_with, note
 from test_watchers.containers import PcOff
 from test_watchers.local import Local, database_on_this_computer, token
 from test_watchers.pcs import PCS
-from test_watchers.states import RECIPES, Shown, State
+from test_watchers.process import watcher_variables
+from test_watchers.states import RECIPES, WINDOWS_RECIPES, Shown, State
 
 WEB_ENV = {
     "AUTH_SECRET": "a-secret-for-this-test",
@@ -107,11 +108,12 @@ def test_only_an_app_on_this_computer_is_local(web_env: pytest.MonkeyPatch) -> N
         Local()
 
 
-def test_staging_is_not_available() -> None:
-    for command in (["up"], ["status"], ["set", "jolene-fplc", "stopped"], ["down"]):
-        result = CliRunner().invoke(cli, [*command, "--env", "staging"])
-        assert result.exit_code == 1
-        assert "aren't available on staging yet" in result.output
+def test_local_has_no_windows_pc_and_no_ref(web_env: pytest.MonkeyPatch) -> None:
+    result = CliRunner().invoke(cli, ["set", "windows-test-pc", "stopped", "--env", "local"])
+    assert result.exit_code == 1
+    assert "windows-test-pc is only on staging" in result.output
+    with pytest.raises(click.ClickException, match="--ref is for staging"):
+        Local().up("staging")
 
 
 def test_docker_never_gets_the_token_where_it_can_be_read_back(
@@ -125,6 +127,23 @@ def test_docker_never_gets_the_token_where_it_can_be_read_back(
     assert {name: each["hostname"] for name, each in compose["services"].items()} == {
         pc.instrument_id: pc.hostname for pc in PCS.values()
     }
+
+
+def test_a_container_reports_to_local_unless_it_is_told_otherwise() -> None:
+    """`preview` is what keeps a local watcher from updating itself."""
+    local = containers.compose_file(PCS.values(), "http://host.docker.internal:3000")
+    staging = containers.compose_file(
+        PCS.values(), "https://datahub.example.org", image="other", environment="staging"
+    )
+    pc = "jolene-fplc"
+    assert local["services"][pc]["environment"] == {
+        "TEST_WATCHER_INSTRUMENT": pc,
+        "TEST_WATCHER_APP_URL": "http://host.docker.internal:3000",
+    }
+    assert staging["services"][pc]["environment"]["TEST_WATCHER_ENVIRONMENT"] == "staging"
+    assert staging["services"][pc]["image"] == "other"
+    assert "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS" not in watcher_variables("preview", "t")
+    assert "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS" in watcher_variables("staging", "t")
 
 
 def test_docker_compose_only_touches_the_test_watchers(
@@ -155,25 +174,37 @@ def test_help_ignores_a_step_that_is_already_done() -> None:
         help_with(cast("Api", _RefusingApi(403)), needs)
 
 
-def test_up_stops_waiting_when_a_pc_is_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    asked = []
+def test_up_stops_waiting_when_a_pc_is_off(
+    web_env: pytest.MonkeyPatch, docker_calls: list[tuple[Any, dict[str, Any]]]
+) -> None:
+    first, asked = next(iter(PCS)), []
 
-    class OneOff:
-        api = type("NoApi", (), {"instruments": staticmethod(lambda: [])})
+    def look(_self: Local, instrument: str) -> dict[str, Any]:
+        asked.append(instrument)
+        if instrument == first:
+            raise PcOff("no such container")
+        return _look(State.ONLINE, reached_at=None)
 
-        def up(self) -> None: ...
-
-        def look(self, instrument: str) -> dict[str, Any]:
-            asked.append(instrument)
-            if instrument == next(iter(PCS)):
-                raise PcOff("no such container")
-            return _look(State.ONLINE, reached_at=None)
-
-    monkeypatch.setattr("test_watchers.cli.Local", OneOff)
-    monkeypatch.setattr("test_watchers.cli._WAIT_SECONDS", 1)
+    web_env.setattr(Local, "look", look)
+    web_env.setattr(Api, "instruments", lambda _: [])
     result = CliRunner().invoke(cli, ["up", "--env", "local"])
-    assert "isn't running" in result.output
-    assert len(asked) == 1
+    assert f"isn't running. Start it with `up`. ({first})" in result.output
+    assert len(asked) == len(PCS)
+
+
+def test_up_says_which_pc_took_too_long(
+    web_env: pytest.MonkeyPatch, docker_calls: list[tuple[Any, dict[str, Any]]]
+) -> None:
+    slow = _look(State.ONLINE, reached_at=None, problem="no network")
+    web_env.setattr(
+        Local,
+        "look",
+        lambda _, instrument: slow if instrument == "jolene-fplc" else _look(State.ONLINE),
+    )
+    web_env.setattr(Api, "instruments", lambda _: [])
+    web_env.setattr("test_watchers.cli._WAIT_SECONDS", 0)
+    result = CliRunner().invoke(cli, ["up", "--env", "local"])
+    assert "took too long. jolene-fplc: no network." in result.output
 
 
 def _look(state: State, **changes: Any) -> dict[str, Any]:
@@ -231,3 +262,15 @@ def test_note(
 ) -> None:
     monkeypatch.setattr("test_watchers.cli._clock_time", lambda when: when.strftime("%H:%M"))
     assert note(now, look) == expected
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        (None, "Asked for restarting, and Windows restarts now"),
+        ("Windows refused to restart", "Asked for restarting, Windows refused to restart"),
+    ],
+)
+def test_the_note_of_a_windows_restart(problem: str | None, expected: str) -> None:
+    look = _look(State.RESTARTING, problem=problem)
+    assert note(RECIPES[State.ONLINE].shows, look, WINDOWS_RECIPES) == expected

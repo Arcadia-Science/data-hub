@@ -12,18 +12,25 @@ from typing import Any, cast
 import pytest
 
 from data_hub_watcher.config_io import load_config
-from data_hub_watcher.constants import state_db_path
+from data_hub_watcher.constants import SYSTEM_SHUTDOWN_STATUS_REASON, state_db_path
 from test_watchers import program
 from test_watchers.api import Api, ApiError, shown
 from test_watchers.cli import help_with
 from test_watchers.mailbox import ask, look, write
-from test_watchers.pcs import PCS
+from test_watchers.pcs import PCS, WINDOWS_PC, Pc
 from test_watchers.program import Program
 from test_watchers.states import RECIPES, Shown, State
 
 APP_URL = "http://datahub.test"
 PC = PCS["jolene-fplc"]
 SEEDED_SETTINGS = PC.settings(Path("C:/Users/Peanut/Documents"))
+
+EACH_STATE = [(pc, state) for pc in (PC, WINDOWS_PC) for state in pc.recipes]
+each_state = pytest.mark.parametrize(("pc", "state"), EACH_STATE)
+# A Windows PC doesn't stay in `restarting`.
+each_lasting_state = pytest.mark.parametrize(
+    ("pc", "state"), [(pc, state) for pc, state in EACH_STATE if not pc.recipes[state].restarts_pc]
+)
 
 
 class CutOff(BaseException):
@@ -246,7 +253,8 @@ class Watcher:
 class Lab:
     """A PC with a program on it, and someone who runs commands."""
 
-    def __init__(self, folder: Path) -> None:
+    def __init__(self, folder: Path, pc: Pc = PC) -> None:
+        self.pc = pc
         self.data_hub = DataHub()
         self.config_folder = folder / ".data-hub"
         self.run_folder = folder / "run"
@@ -254,6 +262,7 @@ class Lab:
         self.config_folder.mkdir()
         self.run_folder.mkdir()
         self.command_is_there = True
+        self.restart_at: datetime | None = None
         self.switch_on()
 
     @property
@@ -261,16 +270,21 @@ class Lab:
         return cast("Api", self.data_hub)
 
     def start_program(self) -> None:
-        """Start the program, which first ends the watcher that an earlier one left."""
-        self.watcher = Watcher(self.data_hub, self.config_folder)
+        """Start the program. In a container it first ends the watcher that an earlier one left.
+        The Windows service goes on without the program."""
+        if not (self.pc.windows and hasattr(self, "watcher")):
+            self.watcher = Watcher(self.data_hub, self.config_folder)
         self.program = Program(
-            PC,
+            self.pc,
             api=self.api,
             app_url=APP_URL,
+            environment="preview",
             process=self.watcher,
             config_folder=self.config_folder,
             watch_folder=self.watch_folder,
             run_folder=self.run_folder,
+            restart_pc=self.restart_pc if self.pc.windows else None,
+            cancel_restart=self.cancel_restart if self.pc.windows else None,
             sleep=self.sleep,
             clock=lambda: self.data_hub.now,
         )
@@ -278,7 +292,25 @@ class Lab:
     def switch_on(self) -> None:
         shutil.rmtree(self.run_folder)
         self.run_folder.mkdir()
+        self.watcher = Watcher(self.data_hub, self.config_folder)
         self.start_program()
+
+    def restart_pc(self) -> None:
+        """What Windows does: nothing yet, and nothing more if it is asked again."""
+        self.restart_at = self.restart_at or self.data_hub.now + timedelta(seconds=15)
+
+    def cancel_restart(self) -> None:
+        self.restart_at = None
+
+    def _restart_if_due(self) -> None:
+        if self.restart_at is None or self.data_hub.now < self.restart_at:
+            return
+        self.restart_at = None
+        body = {"status": "stopped", "status_reason": SYSTEM_SHUTDOWN_STATUS_REASON}
+        if watcher_id := self.data_hub.active():
+            self.data_hub.heartbeat(watcher_id, body)
+            assert self.shows() == Shown("restarting", None, "applied")
+        self.switch_on()
 
     def sleep(self, seconds: float) -> None:
         self.data_hub.on_call()
@@ -297,6 +329,7 @@ class Lab:
         while self.data_hub.now < until:
             self.program.one_pass()
             self.sleep(5)
+            self._restart_if_due()
 
     def ask(self, state: State) -> str:
         return ask(self.run_folder, {"do": "set", "state": state})
@@ -314,11 +347,11 @@ class Lab:
         return look(self.run_folder)["wanted"]
 
     def shows(self) -> Shown:
-        return shown(self.data_hub.instrument(PC.instrument_id))
+        return shown(self.data_hub.instrument(self.pc.instrument_id))
 
     def assert_in(self, state: State) -> None:
         """Data Hub shows *state*, now or once the time it takes has passed."""
-        recipe = RECIPES[state]
+        recipe = self.pc.recipes[state]
         now = self.data_hub.now
         if recipe.shown_after:
             assert self.shows() != recipe.shows
@@ -329,8 +362,14 @@ class Lab:
 
 
 @pytest.fixture
-def lab(tmp_path: Path) -> Lab:
-    return Lab(tmp_path)
+def pc() -> Pc:
+    """The PC of `lab`. A test with a parameter of this name gets that one."""
+    return PC
+
+
+@pytest.fixture
+def lab(tmp_path: Path, pc: Pc) -> Lab:
+    return Lab(tmp_path, pc)
 
 
 def test_a_pc_that_is_switched_on_takes_over_the_seeded_watcher(lab: Lab) -> None:
@@ -342,26 +381,26 @@ def test_a_pc_that_is_switched_on_takes_over_the_seeded_watcher(lab: Lab) -> Non
     assert record is not None and record["settings"] == PC.settings(lab.watch_folder)
 
 
-@pytest.mark.parametrize("target", State)
-def test_every_state_is_reached_from_every_state(lab: Lab, target: State) -> None:
-    for before in State:
+@each_state
+def test_every_state_is_reached_from_every_state(lab: Lab, pc: Pc, state: State) -> None:
+    for before in pc.recipes:
         lab.set(before)
-        lab.set(target)
-        lab.assert_in(target)
+        lab.set(state)
+        lab.assert_in(state)
 
 
-@pytest.mark.parametrize("target", State)
-def test_a_state_lasts(lab: Lab, target: State) -> None:
-    lab.set(target)
+@each_lasting_state
+def test_a_state_lasts(lab: Lab, state: State) -> None:
+    lab.set(state)
     shows = lab.shows()
     lab.passes(4 * 60)
-    assert lab.wanted == target
+    assert lab.wanted == state
     assert lab.shows() == shows
 
 
-@pytest.mark.parametrize("target", State)
+@pytest.mark.parametrize(("pc", "target"), EACH_STATE)
 def test_a_program_that_is_killed_anywhere_finishes_after_a_restart(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: State
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pc: Pc, target: State
 ) -> None:
     """Kill it at its first write or call to Data Hub, the watcher or the clock, then in a new lab
     at its second, and so on until it gets to the end."""
@@ -369,7 +408,7 @@ def test_a_program_that_is_killed_anywhere_finishes_after_a_restart(
     for cut_at in itertools.count(1):
         folder = tmp_path / str(cut_at)
         folder.mkdir()
-        lab = Lab(folder)
+        lab = Lab(folder, pc)
         lab.set(before)
         name = lab.ask(target)
         calls = itertools.count(1)
@@ -390,6 +429,13 @@ def test_a_program_that_is_killed_anywhere_finishes_after_a_restart(
         except CutOff:
             lab.data_hub.on_call = lambda: None
             lab.start_program()
+            if pc.recipes[target].restarts_pc:
+                lab.program.one_pass()
+                assert lab.answer(name) == {}, cut_at
+                lab.passes(60)
+                assert lab.answer(name) is None, "it never restarted"
+                lab.assert_in(State.ONLINE)
+                continue
             lab.passes(30)
             assert lab.answer(name) == {}, cut_at
             lab.assert_in(target)
@@ -408,7 +454,7 @@ def test_the_second_of_two_requests_waits_and_then_wins(lab: Lab) -> None:
     assert lab.answer(second) == {}
 
 
-@pytest.mark.parametrize("state", State)
+@each_state
 def test_asking_again_starts_over_only_if_the_state_expires(lab: Lab, state: State) -> None:
     lab.set(state)
     before = lab.data_hub.active(), lab.watcher.starts, look(lab.run_folder)["reached_at"]
@@ -416,14 +462,14 @@ def test_asking_again_starts_over_only_if_the_state_expires(lab: Lab, state: Sta
     lab.watcher.beat()
     lab.set(state)
     after = lab.data_hub.active(), lab.watcher.starts, look(lab.run_folder)["reached_at"]
-    if state in (State.CONNECTING, State.RESTARTING):
+    if lab.pc.recipes[state].becomes:
         assert after != before
     else:
         assert after[:2] == before[:2]
     lab.assert_in(state)
 
 
-@pytest.mark.parametrize("state", State)
+@each_lasting_state
 def test_asking_again_right_after_a_reseed_starts_over(lab: Lab, state: State) -> None:
     """Before the program has noticed that its watcher is gone."""
     lab.set(state)
@@ -434,7 +480,7 @@ def test_asking_again_right_after_a_reseed_starts_over(lab: Lab, state: State) -
     assert lab.wanted == state
 
 
-@pytest.mark.parametrize("state", State)
+@each_state
 def test_asking_again_after_a_change_in_the_app_gets_there(lab: Lab, state: State) -> None:
     """A saved change shows as pending until a watcher takes it, and here none may be running."""
     lab.set(state)
@@ -442,7 +488,7 @@ def test_asking_again_after_a_change_in_the_app_gets_there(lab: Lab, state: Stat
     if watcher_id is None or lab.data_hub.watchers[watcher_id]["heard"] is None:
         return
     newest = lab.data_hub.newest_revision(watcher_id)
-    changed = {**PC.settings(lab.watch_folder), "upload_parallelism": 9}
+    changed = {**lab.pc.settings(lab.watch_folder), "upload_parallelism": 9}
     lab.data_hub.save_settings(watcher_id, newest["revision"] if newest else None, changed)
     lab.set(state)
     lab.assert_in(state)
@@ -452,7 +498,7 @@ def test_online_brings_back_our_settings(lab: Lab) -> None:
     lab.set(State.ONLINE)
     watcher_id = lab.data_hub.active()
     assert watcher_id is not None
-    changed = {**PC.settings(lab.watch_folder), "upload_parallelism": 9}
+    changed = {**lab.pc.settings(lab.watch_folder), "upload_parallelism": 9}
     lab.data_hub.save_settings(watcher_id, 2, changed)
     lab.watcher.beat()
     assert (lab.watcher.record() or {})["settings"] == changed
@@ -483,7 +529,7 @@ def test_a_request_is_taken_once(lab: Lab) -> None:
     assert not request.exists()
 
 
-@pytest.mark.parametrize("state", State)
+@each_state
 def test_a_reseed_brings_every_state_back_online(lab: Lab, state: State) -> None:
     lab.set(state)
     lab.data_hub.reseed()
@@ -497,7 +543,7 @@ def test_a_reseed_brings_every_state_back_online(lab: Lab, state: State) -> None
     assert record is not None and record["settings"]["upload_parallelism"] == 2
 
 
-@pytest.mark.parametrize("state", State)
+@each_state
 def test_a_deregistered_watcher_enrolls_again_unless_that_is_wanted(lab: Lab, state: State) -> None:
     lab.set(state)
     if watcher_id := lab.data_hub.active():
@@ -506,7 +552,7 @@ def test_a_deregistered_watcher_enrolls_again_unless_that_is_wanted(lab: Lab, st
     lab.assert_in(State.DEREGISTERED if state is State.DEREGISTERED else State.ONLINE)
 
 
-@pytest.mark.parametrize("state", State)
+@each_state
 def test_a_pc_that_is_switched_off_and_on_goes_online(lab: Lab, state: State) -> None:
     lab.set(state)
     lab.switch_on()
@@ -529,7 +575,7 @@ def test_a_state_that_expires_turns_into_the_next(
     assert (lab.wanted, lab.shows()) == (next_state, RECIPES[next_state].shows)
 
 
-@pytest.mark.parametrize("state", State)
+@each_lasting_state
 def test_a_state_lasts_when_the_watcher_or_the_program_dies(lab: Lab, state: State) -> None:
     lab.set(state)
     before = lab.data_hub.active(), lab.shows()
@@ -540,6 +586,43 @@ def test_a_state_lasts_when_the_watcher_or_the_program_dies(lab: Lab, state: Sta
     lab.passes(10)
     lab.assert_in(state)
     assert (lab.data_hub.active(), lab.shows()) == before
+
+
+@pytest.mark.parametrize("pc", [WINDOWS_PC])
+def test_a_windows_restart_is_answered_first_and_ends_online(lab: Lab) -> None:
+    """The restart takes the mailbox with it, so an answer that isn't out by then is lost."""
+    lab.set(State.CHANGE_APPLIED)
+    name = lab.ask(State.RESTARTING)
+    lab.program.one_pass()
+    assert (lab.answer(name), lab.restart_at) == ({}, None)
+    lab.program.one_pass()
+    assert lab.restart_at is not None
+    lab.passes(60)
+    assert lab.answer(name) is None
+    assert lab.wanted == State.ONLINE
+    lab.assert_in(State.ONLINE)
+    lab.passes(4 * 60)
+    assert lab.restart_at is None
+
+
+@pytest.mark.parametrize("pc", [WINDOWS_PC])
+def test_a_state_that_is_asked_for_before_windows_goes_down_lasts(lab: Lab) -> None:
+    lab.set(State.RESTARTING)
+    lab.program.one_pass()
+    assert lab.restart_at is not None
+    lab.set(State.STOPPED)
+    lab.passes(60)
+    assert lab.wanted == State.STOPPED
+    lab.assert_in(State.STOPPED)
+
+
+@pytest.mark.parametrize("pc", [WINDOWS_PC])
+def test_a_state_that_windows_does_not_have_is_refused(lab: Lab) -> None:
+    lab.set(State.ONLINE)
+    name = lab.ask(State.SETTINGS_UNAVAILABLE)
+    lab.program.one_pass()
+    assert "settings-unavailable" in (lab.answer(name) or {})["error"]
+    lab.assert_in(State.ONLINE)
 
 
 def test_a_late_heartbeat_does_not_undo_a_restart(lab: Lab) -> None:

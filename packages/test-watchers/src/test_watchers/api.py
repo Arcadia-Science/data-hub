@@ -6,6 +6,7 @@ to any token that has.
 """
 
 from __future__ import annotations
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
@@ -17,9 +18,11 @@ from test_watchers.states import Shown
 class ApiError(Exception):
     """Data Hub refused a request (*status*), or didn't answer (*status* is None)."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(self, message: str, status: int | None = None, hint: str = "") -> None:
         super().__init__(message)
         self.status = status
+        # What the person can do about it.
+        self.hint = hint
 
 
 def shown(instrument: dict[str, Any]) -> Shown:
@@ -31,7 +34,11 @@ def shown(instrument: dict[str, Any]) -> Shown:
 
 
 class Api:
-    def __init__(self, base_url: str, token: str) -> None:
+    def __init__(
+        self, base_url: str, token: str, hints: Mapping[int | None, str] | None = None
+    ) -> None:
+        """*hints* says what to do about an error, by status (None for no answer)."""
+        self._hints = hints or {}
         self._base_url = f"{base_url.rstrip('/')}/api/v1"
         self._session = requests.Session()
         # The developer's proxy, if they have one, can't reach an app on their own computer.
@@ -44,15 +51,17 @@ class Api:
                 method, f"{self._base_url}{path}", json=json, timeout=30
             )
         except requests.RequestException as exc:
-            raise ApiError(f"Data Hub isn't answering ({type(exc).__name__})") from exc
+            message = f"Data Hub isn't answering ({type(exc).__name__})"
+            raise ApiError(message, hint=self._hints.get(None, "")) from exc
         if response.ok:
             return response.json()
         try:
             reason = response.json()["error"]["message"]
         except (ValueError, KeyError, TypeError):
             reason = "no reason given"
+        status = response.status_code
         raise ApiError(
-            f"{method} {path} answered {response.status_code}: {reason}", response.status_code
+            f"{method} {path} answered {status}: {reason}", status, self._hints.get(status, "")
         )
 
     def instruments(self) -> list[dict[str, Any]]:

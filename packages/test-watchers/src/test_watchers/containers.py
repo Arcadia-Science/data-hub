@@ -1,4 +1,8 @@
-"""The pretend PCs as Docker containers on this computer, one for each instrument."""
+"""The pretend PCs as Docker containers, one for each instrument.
+
+`up`, `down` and `talk` are for this computer. The Linux machine on AWS runs the same containers,
+and `staging` builds its commands from the rest.
+"""
 
 from __future__ import annotations
 import json
@@ -8,14 +12,23 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from test_watchers.pc import APP_URL_VARIABLE, INSTRUMENT_VARIABLE, RUN_FOLDER, TOKEN_FILE
+from test_watchers.pc import (
+    APP_URL_VARIABLE,
+    ENVIRONMENT_VARIABLE,
+    INSTRUMENT_VARIABLE,
+    RUN_FOLDER,
+    TOKEN_FILE,
+)
 from test_watchers.pcs import Pc
 
 IMAGE = "data-hub-test-watcher"
 _PROJECT = "data-hub-test-watchers"
 # With `-p`, because COMPOSE_PROJECT_NAME wins over the name in the file.
 _COMPOSE = ("docker", "compose", "-p", _PROJECT)
-_TOKEN_VARIABLE = "TEST_WATCHERS_TOKEN"
+TOKEN_VARIABLE = "TEST_WATCHERS_TOKEN"
+# Compose reads the file of the folder this runs in, if there is one. The test watchers aren't in
+# it, which makes them orphans.
+DOWN = (*_COMPOSE, "down", "--remove-orphans")
 
 
 class PcOff(Exception):
@@ -26,16 +39,21 @@ def _name(instrument_id: str) -> str:
     return f"test-watcher-{instrument_id}"
 
 
-def compose_file(pcs: Iterable[Pc], app_url: str) -> dict[str, Any]:
+def compose_file(
+    pcs: Iterable[Pc], app_url: str, *, image: str = IMAGE, environment: str | None = None
+) -> dict[str, Any]:
     """What `docker compose` runs. It names the variable that holds the token, not the token."""
+    variables = {APP_URL_VARIABLE: app_url}
+    if environment is not None:
+        variables[ENVIRONMENT_VARIABLE] = environment
     return {
         "name": _PROJECT,
         "services": {
             pc.instrument_id: {
-                "image": IMAGE,
+                "image": image,
                 "container_name": _name(pc.instrument_id),
                 "hostname": pc.hostname,
-                "environment": {INSTRUMENT_VARIABLE: pc.instrument_id, APP_URL_VARIABLE: app_url},
+                "environment": {INSTRUMENT_VARIABLE: pc.instrument_id, **variables},
                 "secrets": [TOKEN_FILE.name],
                 # In memory, so it is empty again after a restart of the container.
                 "tmpfs": [f"{RUN_FOLDER}:mode=1777"],
@@ -49,7 +67,7 @@ def compose_file(pcs: Iterable[Pc], app_url: str) -> dict[str, Any]:
             }
             for pc in pcs
         },
-        "secrets": {TOKEN_FILE.name: {"environment": _TOKEN_VARIABLE}},
+        "secrets": {TOKEN_FILE.name: {"environment": TOKEN_VARIABLE}},
     }
 
 
@@ -60,7 +78,7 @@ def up(repo: Path, pcs: Iterable[Pc], app_url: str, token: str) -> None:
     subprocess.run(
         [*_COMPOSE, "-f", "-", "up", "-d", "--force-recreate", "--remove-orphans"],
         input=json.dumps(compose_file(pcs, app_url)),
-        env={**os.environ, _TOKEN_VARIABLE: token},
+        env={**os.environ, TOKEN_VARIABLE: token},
         text=True,
         check=True,
     )
@@ -68,18 +86,17 @@ def up(repo: Path, pcs: Iterable[Pc], app_url: str, token: str) -> None:
 
 def down() -> None:
     """Stop the watchers, and remove the containers and everything in them."""
-    # Compose reads the file of the folder this runs in, if there is one. The test watchers
-    # aren't in it, which makes them orphans.
-    subprocess.run([*_COMPOSE, "down", "--remove-orphans"], check=True)
+    subprocess.run([*DOWN], check=True)
+
+
+def talk_command(instrument_id: str, *command: str) -> list[str]:
+    """How to run one of the commands of `test_watchers.pc` on a PC."""
+    return ["docker", "exec", _name(instrument_id), "python", "-m", "test_watchers.pc", *command]
 
 
 def talk(instrument_id: str, *command: str) -> str:
     """Run one of the commands of `test_watchers.pc` on a PC, and return what it prints."""
-    result = subprocess.run(
-        ["docker", "exec", _name(instrument_id), "python", "-m", "test_watchers.pc", *command],
-        capture_output=True,
-        text=True,
-    )
+    result = subprocess.run(talk_command(instrument_id, *command), capture_output=True, text=True)
     if result.returncode != 0:
         raise PcOff(result.stderr.strip())
     return result.stdout
