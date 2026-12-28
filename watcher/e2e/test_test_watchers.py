@@ -163,7 +163,7 @@ def test_the_windows_test_pc(install: Any, integration_env: IntegrationEnv, tmp_
         if recipe.restarts_pc:
             continue
         # The command waits until Data Hub shows the state, unless that takes minutes.
-        output = run("set", PC, state)
+        output = run("set", PC, state.value)
         assert f"Asked for {state}" in output
         assert "something else" not in output
         status = host.status()
