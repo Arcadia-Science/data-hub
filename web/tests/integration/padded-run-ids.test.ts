@@ -18,6 +18,7 @@ import {
   getTestDb,
   resetDb,
   seedTestUser,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 import { TEST_RAW_BUCKET } from "@/tests/integration/test-buckets";
 
@@ -367,12 +368,9 @@ describe("Run IDs with spaces at the start or end", () => {
     });
     expect(res.status).toBe(201);
 
-    const deadline = Date.now() + 3000;
-    let dms = await getCapturedSlackDms();
-    while (dms.length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      dms = await getCapturedSlackDms();
-    }
+    // DMs are sent after the response.
+    await waitForServerIdle();
+    const dms = await getCapturedSlackDms();
     expect(dms).toHaveLength(1);
     const text = JSON.stringify(dms[0].blocks);
     expect(text).toContain(`/instruments/${instrumentId}/runs/${storedRunId}#`);

@@ -4,6 +4,7 @@ import {
   api,
   closeTestDb,
   getTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -92,7 +93,13 @@ describe("Lab notebook pages", () => {
     const run = await api(`/api/v1/instruments/${INSTRUMENT}/runs`, {
       method: "POST",
       token: user.token,
-      body: { run_id: RUN_ID, source: "lambda" },
+      // A day ahead, so the run is still in "today" and "this week" if a day
+      // ends between here and a page render. Those filters have no upper bound.
+      body: {
+        run_id: RUN_ID,
+        source: "lambda",
+        acquired_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      },
     });
     expect(run.status).toBe(201);
 
@@ -127,7 +134,7 @@ describe("Lab notebook pages", () => {
   describe("/lab-notebooks", () => {
     it("lists live lab notebooks and leaves deleted ones out", async () => {
       const res = await page("/lab-notebooks");
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectRendered(html);
       expect(html).toContain("<title>Lab Notebooks | Data Hub</title>");
@@ -140,7 +147,7 @@ describe("Lab notebook pages", () => {
 
     it("shows deleted lab notebooks when asked", async () => {
       const res = await page("/lab-notebooks?include_deleted=true");
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain(rowLink(DELETED_NAME));
       expect(html).toContain(rowLink(LIVE_NAME));
@@ -149,7 +156,7 @@ describe("Lab notebook pages", () => {
     it("finds a lab notebook by a pasted link, and only that one", async () => {
       const q = encodeURIComponent(`${notionUrl("Renamed-title", 1)}?pvs=4`);
       const res = await page(`/lab-notebooks?q=${q}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain(rowLink(LIVE_NAME));
       expect(html).not.toContain(EMPTY_NAME);
@@ -157,7 +164,7 @@ describe("Lab notebook pages", () => {
 
     it("says when nothing matches", async () => {
       const res = await page("/lab-notebooks?q=no-such-notebook-text");
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain("No lab notebooks match your search.");
       expect(html).not.toContain(rowLink(LIVE_NAME));
@@ -167,7 +174,7 @@ describe("Lab notebook pages", () => {
   describe("lab notebooks on Home and profiles", () => {
     it("lists the lab notebooks a person owns on their page, under the runs", async () => {
       const res = await page(`/users/${userId}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectRendered(html);
       expect(html).toContain(">Instrument runs</h2>");
@@ -190,7 +197,7 @@ describe("Lab notebook pages", () => {
     it("counts a person's lab notebooks that got a run this week, in place of runs today", async () => {
       // Nora owns one live lab notebook, which got today's run, and one deleted
       // one, which doesn't count.
-      const html = textOf(await (await page(`/users/${userId}`)).text());
+      const html = textOf(await renderedHtml(await page(`/users/${userId}`)));
       expect(html).toMatch(
         />Lab notebooks this week<\/p><p[^>]*>1<\/p><p[^>]*>of 1 owned<\/p>/
       );
@@ -207,7 +214,7 @@ describe("Lab notebook pages", () => {
 
     it("lists the lab notebooks that got a run today on Home", async () => {
       const res = await page(`/?${NO_RUNS}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectRendered(html);
       expect(html).toContain(">Instrument runs</h2>");
@@ -224,56 +231,58 @@ describe("Lab notebook pages", () => {
     });
 
     it("lists every live lab notebook on Home for all time", async () => {
-      const html = await (await page(`/?${NO_RUNS}&notebooks_from=all`)).text();
+      const html = await renderedHtml(
+        await page(`/?${NO_RUNS}&notebooks_from=all`)
+      );
       expect(html).toContain(rowLink(LIVE_NAME));
       expect(html).toContain(rowLink(EMPTY_NAME));
       expect(html).not.toContain(DELETED_NAME);
     });
 
     it("leaves out lab notebooks with no run in the picked range", async () => {
-      const html = await (
+      const html = await renderedHtml(
         await page(
           `/?${NO_RUNS}&notebooks_from=2000-01-01T00:00:00.000Z&notebooks_to=2000-01-02T00:00:00.000Z`
         )
-      ).text();
+      );
       expect(html).not.toContain(rowLink(LIVE_NAME));
       expect(html).toContain("No lab notebooks match these filters.");
     });
 
     it("searches Home's lab notebooks from the Name header", async () => {
-      const html = await (
+      const html = await renderedHtml(
         await page(`/?${NO_RUNS}&notebooks_from=all&notebooks_q=scratch`)
-      ).text();
+      );
       expect(html).toMatch(/>Name<\/button>/);
       expect(html).toContain(rowLink(EMPTY_NAME));
       expect(html).not.toContain(rowLink(LIVE_NAME));
     });
 
     it("filters Home's lab notebooks by owner, or to the ones with none", async () => {
-      const mine = await (
+      const mine = await renderedHtml(
         await page(`/?${NO_RUNS}&notebooks_from=all&notebooks_owner=${userId}`)
-      ).text();
+      );
       expect(mine).toContain(rowLink(LIVE_NAME));
       expect(mine).not.toContain(rowLink(EMPTY_NAME));
 
-      const unowned = await (
+      const unowned = await renderedHtml(
         await page(`/?${NO_RUNS}&notebooks_from=all&notebooks_owner=none`)
-      ).text();
+      );
       expect(unowned).toContain(rowLink(EMPTY_NAME));
       expect(unowned).not.toContain(rowLink(LIVE_NAME));
     });
 
     it("filters by Owner on Home, and leaves the column off a person's own list", async () => {
       // On Home the header is the Owner filter's menu button.
-      const home = await (await page("/")).text();
+      const home = await renderedHtml(await page("/"));
       expect(home).toMatch(/>Owner<\/button>/);
-      const profile = await (await page(`/users/${userId}`)).text();
+      const profile = await renderedHtml(await page(`/users/${userId}`));
       expect(profile).not.toMatch(/>Owner<\/(th|button)>/);
     });
 
     it("filters runs from the Run ID and Instrument headers, not a toolbar search", async () => {
       // Today's run fills the runs table, so its headers render.
-      const html = await (await page("/")).text();
+      const html = await renderedHtml(await page("/"));
       expect(html).toMatch(/>Run ID<\/button>/);
       expect(html).toMatch(/>Instrument<\/button>/);
       expect(html).not.toContain('aria-label="Search runs"');
@@ -281,7 +290,7 @@ describe("Lab notebook pages", () => {
 
     it("calls the sidebar link to a person's page My activity", async () => {
       const res = await page("/");
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain(`href="/users/${userId}"`);
       expect(html).toContain("<span>My activity</span>");
@@ -304,24 +313,26 @@ describe("Lab notebook pages", () => {
       const instrumentLink = `href="/instruments/${INSTRUMENT}"`;
       const notebookLink = `href="/lab-notebooks/${liveId}"`;
 
-      const fresh = await (await pageWith("/lab-notebooks")).text();
+      const fresh = await renderedHtml(await pageWith("/lab-notebooks"));
       expect(fresh).toContain(instrumentLink);
-      const freshInstruments = await (await pageWith("/instruments")).text();
+      const freshInstruments = await renderedHtml(
+        await pageWith("/instruments")
+      );
       expect(freshInstruments).toContain(notebookLink);
 
-      const instrumentsClosed = await (
+      const instrumentsClosed = await renderedHtml(
         await pageWith("/lab-notebooks", "sidebar_instruments_state=false")
-      ).text();
+      );
       expect(instrumentsClosed).not.toContain(instrumentLink);
       // Each group has its own cookie, so the other one stays open.
-      const onlyInstrumentsClosed = await (
+      const onlyInstrumentsClosed = await renderedHtml(
         await pageWith("/instruments", "sidebar_instruments_state=false")
-      ).text();
+      );
       expect(onlyInstrumentsClosed).toContain(notebookLink);
 
-      const notebooksClosed = await (
+      const notebooksClosed = await renderedHtml(
         await pageWith("/instruments", "sidebar_notebooks_state=false")
-      ).text();
+      );
       expect(notebooksClosed).not.toContain(notebookLink);
     });
   });
@@ -329,7 +340,7 @@ describe("Lab notebook pages", () => {
   describe("/lab-notebooks/:id", () => {
     it("shows the lab notebook, its owner and counts, and its runs", async () => {
       const res = await page(`/lab-notebooks/${liveId}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectRendered(html);
       expect(html).toContain(`<title>${LIVE_NAME} | Data Hub</title>`);
@@ -350,7 +361,7 @@ describe("Lab notebook pages", () => {
 
     it("says an empty lab notebook has no runs yet", async () => {
       const res = await page(`/lab-notebooks/${emptyId}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain(EMPTY_NAME);
       expect(html).toContain("No runs yet");
@@ -359,7 +370,7 @@ describe("Lab notebook pages", () => {
 
     it("shows a deleted lab notebook with who deleted it and a Restore button", async () => {
       const res = await page(`/lab-notebooks/${deletedId}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectRendered(html);
       expect(html).toContain(DELETED_NAME);
@@ -382,7 +393,7 @@ describe("Lab notebook pages", () => {
 
     it("unfurls for a signed-out visitor with the name but nothing else", async () => {
       const res = await page(`/lab-notebooks/${liveId}`, false);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain(`property="og:title" content="${LIVE_NAME}"`);
       expect(html).not.toContain(LIVE_DESCRIPTION);
@@ -393,7 +404,7 @@ describe("Lab notebook pages", () => {
   describe("links to lab notebook pages", () => {
     it("lists lab notebooks that got a run in the sidebar, but not deleted or empty ones", async () => {
       const res = await page("/instruments");
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain('href="/lab-notebooks"');
       expect(html).toContain(`href="/lab-notebooks/${liveId}"`);
@@ -403,7 +414,7 @@ describe("Lab notebook pages", () => {
 
     it("links the Lab Notebook column to the lab notebook page, with the page itself a click away", async () => {
       const res = await page(`/instruments/${INSTRUMENT}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain(`href="/lab-notebooks/${liveId}"`);
       expect(html).toContain(rowLink(LIVE_NAME));
@@ -411,7 +422,7 @@ describe("Lab notebook pages", () => {
 
     it("links the run page's Lab Notebooks rows to the lab notebook page", async () => {
       const res = await page(`/instruments/${INSTRUMENT}/runs/${RUN_ID}`);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expectRendered(html);
       expect(html).toContain(`href="/lab-notebooks/${liveId}"`);
@@ -436,7 +447,7 @@ describe("Lab notebook pages", () => {
     });
 
     it("shows five at a time, paged by its own param", async () => {
-      const first = await (await page(`/users/${userId}`)).text();
+      const first = await renderedHtml(await page(`/users/${userId}`));
       expect(first).toContain(rowLink(LIVE_NAME));
       expect(first).toContain(rowLink(pagingName(4)));
       expect(first).not.toContain(rowLink(pagingName(5)));
@@ -445,16 +456,16 @@ describe("Lab notebook pages", () => {
       );
       expect(first).toContain(`href="/users/${userId}?notebooks_page=2"`);
 
-      const second = await (
+      const second = await renderedHtml(
         await page(`/users/${userId}?notebooks_page=2`)
-      ).text();
+      );
       expect(second).toContain(rowLink(pagingName(5)));
       expect(second).not.toContain(rowLink(LIVE_NAME));
     });
 
     it("pages Home's lab notebooks the same way", async () => {
       // All time, so the ones without a run are listed: seven in all.
-      const html = await (await page("/?notebooks_from=all")).text();
+      const html = await renderedHtml(await page("/?notebooks_from=all"));
       expect(textOf(html)).toMatch(
         /Showing <span[^>]*>5<\/span> of <span[^>]*>7<\/span>/
       );
@@ -464,7 +475,7 @@ describe("Lab notebook pages", () => {
     });
 
     it("stays on its own page when the runs table pages", async () => {
-      const html = await (await page(`/users/${userId}?page=2`)).text();
+      const html = await renderedHtml(await page(`/users/${userId}?page=2`));
       expect(html).toContain(rowLink(LIVE_NAME));
       expect(html).not.toContain(rowLink(pagingName(5)));
       // Its page links keep the runs table's page.

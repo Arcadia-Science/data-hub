@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   api,
   closeTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -49,7 +50,7 @@ describe("Settings pages", () => {
       headers: { Accept: "text/html", Cookie: adminCookie },
       redirect: "manual",
     });
-    const html = await res.text();
+    const html = await renderedHtml(res);
     expect(html).not.toContain("This page couldn’t load");
     expect(html).not.toContain("Couldn’t load this.");
     expect(res.status).toBe(200);
@@ -62,7 +63,7 @@ describe("Settings pages", () => {
         headers: { Accept: "text/html", Cookie: memberCookie },
         redirect: "manual",
       });
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain("Admins only");
       expect(html).not.toContain("App credentials");

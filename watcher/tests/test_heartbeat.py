@@ -204,37 +204,29 @@ class TestHeartbeatStartupBeat:
             self._stop(loop)
 
     def test_startup_beat_fires_before_loop_would_have(self) -> None:
-        """End-to-end timing guard: the first heartbeat must land
-        well before the configured ``interval``. With the old
-        loop-only behaviour the first beat was deferred by the full
-        interval, so this test would fail (or hang) without the
-        synchronous startup beat. We use a generous 1 s interval and
-        a 100 ms ceiling so the assertion is robust against CI
-        scheduling jitter.
+        """The first heartbeat is sent by ``start()`` itself, on the caller's thread, and
+        so doesn't wait for the loop's first ``interval``.
         """
+        beat_threads: list[threading.Thread] = []
         client = MagicMock()
+        client.send_heartbeat.side_effect = lambda *_a, **_k: beat_threads.append(
+            threading.current_thread()
+        )
         reporter = MagicMock(spec=EventReporter)
         loop = HeartbeatLoop(
             client=client,
             watcher_id="w-test",
-            # 1 s is plenty long enough that a loop-driven first beat
-            # would not have fired by the time we measure.
-            interval_seconds=1,
+            # Long enough that the loop itself sends nothing during the test.
+            interval_seconds=60,
             event_reporter=reporter,
             instrument_id="inst-1",
             watch_directory="/tmp/watch",
             upload_mode="auto",
         )
 
-        before = time.monotonic()
         loop.start()
         try:
-            elapsed = time.monotonic() - before
-            assert client.send_heartbeat.call_count >= 1
-            assert elapsed < 0.1, (
-                f"Startup heartbeat took {elapsed:.3f}s — must fire "
-                "synchronously, not via the loop's interval wait."
-            )
+            assert beat_threads == [threading.current_thread()]
         finally:
             self._stop(loop)
 

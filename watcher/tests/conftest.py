@@ -9,13 +9,14 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from data_hub_watcher import cli, config_io, constants, runtime, service, testing_overrides
 from data_hub_watcher import monitor as monitor_module
-from data_hub_watcher import testing_overrides
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +31,25 @@ def _no_test_only_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in testing_overrides.ALL_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
     testing_overrides.reset_warning_state()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_data_hub_dir(
+    request: pytest.FixtureRequest,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """Keep unit tests away from the `~/.data-hub` of whoever runs them.
+
+    The env files there are loaded into the process, and a runtime with no `config_dir`
+    reads and deletes the upgrade files there.
+    """
+    if request.node.get_closest_marker("integration"):
+        return
+    home: Path = tmp_path_factory.mktemp("data-hub-home")
+    # Each of these imported the constant by name, so it has a binding of its own.
+    for module in (constants, cli, config_io, runtime, service):
+        monkeypatch.setattr(module, "DEFAULT_CONFIG_DIR", home)
 
 
 @pytest.fixture(autouse=True)

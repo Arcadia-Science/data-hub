@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   notebookCreated,
@@ -9,7 +10,7 @@ import {
   runListResponse,
 } from "@/lib/api/openapi";
 import type { GlobalSearchResult } from "@/lib/api/search";
-import { instruments } from "@/lib/db/schema";
+import { instrumentRuns, instruments } from "@/lib/db/schema";
 import {
   NOTEBOOK_LINK_URL_SPACE_MESSAGE,
   NOTEBOOK_RUNS_PER_REQUEST_MAX,
@@ -1037,6 +1038,12 @@ describe("Lab notebooks API", () => {
 
     it("bumps a run's updated time when it joins or leaves a lab notebook, but not when the lab notebook changes", async () => {
       await createRun("touch-run");
+      // The app writes `updated_at` from its own clock and the column's default
+      // comes from the database's, so start it in the past.
+      await getTestDb()
+        .update(instrumentRuns)
+        .set({ updatedAt: new Date("2020-01-01T00:00:00Z") })
+        .where(eq(instrumentRuns.runId, "touch-run"));
       const updatedAt = async (): Promise<string> =>
         runDetail.parse(
           await (await api(runPath("touch-run"), { token })).json()

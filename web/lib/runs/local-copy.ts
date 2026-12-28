@@ -10,17 +10,23 @@ import { countOf } from "@/lib/watchers/local-retention";
 //
 //   deleted          Every file the watcher found in the run is gone from the
 //                    PC.
-//   partly_deleted   Some are gone, and none of the others will follow: each
-//                    was kept, or isn't uploaded.
+//   partly_deleted   Some are gone, and none of `folder_changed`, `overdue` and
+//                    `due` fits. Each of the others was kept, isn't uploaded,
+//                    or is an unchecked one the watcher isn't going to delete.
 //   folder_changed   The watcher deletes files, but the uploaded ones left on
 //                    the PC came from a folder it no longer runs.
-//   kept             The run is due in the mode `delete`, and every file left on
-//                    the PC was kept.
+//   kept             Every file left on the PC is one the watcher kept.
 //   overdue          The run is due, and files wait for the watcher to delete
 //                    them.
 //   due              The watcher will delete files once the date has passed.
-//   none             Anything else. That covers `off` and `dry_run`, a watcher
-//                    that can't delete, and a run with no files from the PC.
+//   none             Anything else. That covers a run the watcher hasn't
+//                    touched in `off` or `dry_run` or with a watcher that can't
+//                    delete, and a run with no files from the PC.
+//
+// `deleted`, `partly_deleted` and `kept` say what the watcher did, so they don't
+// need the mode `delete`. `folder_changed`, `overdue` and `due` say what it is
+// about to do, so they need a watcher that deletes. A run that is partly deleted
+// gets one of those three while it fits.
 export const LOCAL_COPY_STATES = [
   "deleted",
   "partly_deleted",
@@ -57,14 +63,19 @@ export interface LocalCopy extends LocalCopyCounts {
    * run's files are due to leave it (`due`, `overdue`). Null in other states.
    */
   date: Date | null;
+  /**
+   * Uploaded files whose `local_state` is null. A dry run leaves it null, so
+   * files that only a dry run checked are in here too. In `due` and `overdue`
+   * the watcher will delete the ones from the folder it runs, and in the other
+   * states none.
+   */
+  filesUnchecked: number;
   state: LocalCopyState;
 }
 
 export interface LocalCopyInput extends LocalCopyCounts {
   /** When the run's files are due. Null when nothing says when. */
   dueAt: Date | null;
-  /** The mode is `delete`. */
-  isDeleteMode: boolean;
   /** When the last file left the PC. Null when none has. */
   leftAt: Date | null;
   now: Date;
@@ -91,12 +102,13 @@ export function deriveLocalCopy(input: LocalCopyInput): LocalCopy {
     filesKept,
     filesNotFound,
     filesNotUploaded,
-    isDeleteMode,
     leftAt,
     now,
     untouched,
     watcherDeletes,
   } = input;
+  const filesUnchecked =
+    untouched.otherFolder + untouched.runningFolder + untouched.unknownFolder;
   const inState = (
     state: LocalCopyState,
     date: Date | null = null
@@ -106,36 +118,37 @@ export function deriveLocalCopy(input: LocalCopyInput): LocalCopy {
     filesKept,
     filesNotFound,
     filesNotUploaded,
+    filesUnchecked,
     state,
   });
 
   const gone = filesDeleted + filesNotFound;
-  const allUntouched =
-    untouched.otherFolder + untouched.runningFolder + untouched.unknownFolder;
   // A run whose date has come is due, as in `runActiveSinceSql`.
   const isDue = dueAt !== null && dueAt <= now;
+  // What the watcher is about to do with the unchecked files, if anything.
+  const willDelete =
+    watcherDeletes && dueAt !== null && untouched.runningFolder > 0;
+  const leavesForFolder =
+    watcherDeletes &&
+    untouched.otherFolder > 0 &&
+    untouched.runningFolder === 0;
 
-  if (gone > 0 && allUntouched === 0) {
-    return filesKept + filesNotUploaded === 0
+  // Unchecked files don't stand in the way when the watcher has no plans for
+  // them: after a change to `off`, say, with half of a run deleted.
+  if (gone > 0 && !(willDelete || leavesForFolder)) {
+    return filesKept + filesNotUploaded + filesUnchecked === 0
       ? inState("deleted", leftAt)
       : inState("partly_deleted", leftAt);
   }
-  if (
-    watcherDeletes &&
-    untouched.otherFolder > 0 &&
-    untouched.runningFolder === 0
-  ) {
+  if (leavesForFolder) {
     return inState("folder_changed");
   }
-  if (
-    isDeleteMode &&
-    isDue &&
-    filesKept > 0 &&
-    filesNotUploaded + allUntouched === 0
-  ) {
+  // No file is gone when this fits: a run with one that is gone gets this far
+  // only with unchecked files.
+  if (filesKept > 0 && filesNotUploaded + filesUnchecked === 0) {
     return inState("kept");
   }
-  if (watcherDeletes && dueAt !== null && untouched.runningFolder > 0) {
+  if (willDelete) {
     return inState(isDue ? "overdue" : "due", dueAt);
   }
   return inState("none");
@@ -165,7 +178,7 @@ export function localCopyText(
     case "deleted":
       return `${gone} the PC ${formatDate(date)}`;
     case "partly_deleted":
-      return `${gone} the PC ${formatDate(date)}, except ${countOf(copy.filesKept + copy.filesNotUploaded, "file")}`;
+      return `${gone} the PC ${formatDate(date)}, except ${countOf(copy.filesKept + copy.filesNotUploaded + copy.filesUnchecked, "file")}`;
     case "overdue":
       return `Due to leave the PC ${formatDate(date)}`;
     case "due":

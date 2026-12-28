@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  createContext,
-  type ReactNode,
-  use,
-  useCallback,
-  useMemo,
-} from "react";
+import { createContext, type ReactNode, use } from "react";
 import { useClaimPrompt } from "@/hooks/use-claim-prompt";
 import type { ClaimPromptCandidate } from "@/lib/runs/claim-prompt";
 
@@ -20,12 +14,8 @@ export function RunClaimTargetProvider({
   runId,
   unclaimed,
 }: ClaimPromptCandidate & { children: ReactNode }) {
-  const value = useMemo(
-    () => ({ instrumentId, runId, unclaimed }),
-    [instrumentId, runId, unclaimed]
-  );
   return (
-    <RunClaimTargetContext.Provider value={value}>
+    <RunClaimTargetContext.Provider value={{ instrumentId, runId, unclaimed }}>
       {children}
     </RunClaimTargetContext.Provider>
   );
@@ -38,9 +28,9 @@ export function RunClaimTargetProvider({
 export function useRunDownloadClaimPrompt(): () => void {
   const target = use(RunClaimTargetContext);
   const { ask } = useClaimPrompt();
-  return useCallback(() => {
+  return () => {
     if (target) {
       ask([target]);
     }
-  }, [ask, target]);
+  };
 }

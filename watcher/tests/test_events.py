@@ -264,7 +264,8 @@ class TestFlushWithADeadline:
     ) -> None:
         self._queue(reporter)
 
-        reporter.flush(deadline=time.monotonic() + 2)
+        with patch("data_hub_watcher.events.time.monotonic", return_value=100.0):
+            reporter.flush(deadline=102.0)
 
         connect, read = client.send_events.call_args.kwargs["timeout"]
         assert 0 < connect + read <= 2
@@ -338,8 +339,11 @@ class TestFlushWithADeadline:
         client.send_events.side_effect = ApiError("dead", status_code=0)
 
         # The retry would wait 1 s and have less than a second left.
-        with patch("data_hub_watcher.events.time.sleep") as sleep:
-            reporter.flush(deadline=time.monotonic() + 1.5)
+        with (
+            patch("data_hub_watcher.events.time.monotonic", return_value=100.0),
+            patch("data_hub_watcher.events.time.sleep") as sleep,
+        ):
+            reporter.flush(deadline=101.5)
 
         assert client.send_events.call_count == 1
         sleep.assert_not_called()
@@ -520,8 +524,10 @@ class TestBatches:
         first.start()
         assert in_request.wait(5)
 
-        # A flush with a deadline gives up on the lock when the deadline comes.
-        reporter.flush(deadline=time.monotonic() + 0.2)
+        # A flush with a deadline gives up on the lock when the deadline comes. The clock
+        # stands still, so the deadline has not passed before the flush reaches the lock.
+        with patch("data_hub_watcher.events.time.monotonic", return_value=100.0):
+            reporter.flush(deadline=100.2)
         release.set()
         first.join(5)
 
@@ -1230,10 +1236,12 @@ class TestDetachingWhileAFlushRuns:
         # batch and the next start sends it again, a duplicate that is accepted.
         saving.queue_event(_event(1))
         tick, release, stored = self._flush_in_a_thread(saving, client)
+        flush_lock = MagicMock(wraps=saving._flush_lock)
+        saving._flush_lock = flush_lock
 
-        began = time.monotonic()
         saving.detach_store(wait_for_flush=0.1)
-        assert time.monotonic() - began < 2
+        flush_lock.acquire.assert_called_once_with(timeout=0.1)
+        assert stored == []  # The request is still waiting.
         release.set()
         tick.join(5)
 
@@ -1245,15 +1253,16 @@ class TestDetachingWhileAFlushRuns:
         self, saving: EventReporter, client: MagicMock, state: StateDB
     ) -> None:
         saving.queue_event(_event(1))
-        tick, release, _stored = self._flush_in_a_thread(saving, client)
+        tick, release, stored = self._flush_in_a_thread(saving, client)
+        flush_lock = MagicMock(wraps=saving._flush_lock)
+        saving._flush_lock = flush_lock
 
-        began = time.monotonic()
         saving.detach_store()
-        elapsed = time.monotonic() - began
+        flush_lock.acquire.assert_called_once_with(timeout=0.0)
+        assert stored == []  # The request is still waiting.
         release.set()
         tick.join(5)
 
-        assert elapsed < 1
         assert saving._store is None
 
     def test_a_flush_that_starts_after_the_detach_sends_from_memory(

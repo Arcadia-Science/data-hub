@@ -12,13 +12,15 @@ the suite shows.
 
 from __future__ import annotations
 import base64
+import contextlib
 import os
 import stat
 import struct
 import sys
 import textwrap
+import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -593,7 +595,9 @@ class FakeMachine:
         self.reuse_pid: int | None = None  # The pid the next start gets (a reused one).
         self.lingering_pids: dict[int, int] = {}  # pid -> `tasklist` calls that still list it
         self.worker_pids: list[int] = []  # Processes whose command line has the worker script.
-        self.reinstall_delay = 0.0  # Between the install and the start of a reinstall.
+        # Run between the install and the start of a reinstall.
+        self.before_reinstall_start: Callable[[], object] = lambda: None
+        self.recovery_off = threading.Event()  # Set once the installed recovery is taken away.
         self.failure_at_start: str | None = None
         self.kill_reports_failure = False  # `taskkill /T` that fails after it killed the tree.
 
@@ -664,6 +668,8 @@ class FakeMachine:
             return CommandResult(0)
         if verb == "failure":
             self.failure = "none" if args[-1] == "" else "custom"
+            if self.failure == "none":
+                self.recovery_off.set()
             return CommandResult(0)
         if verb == "failureflag":
             return CommandResult(0)
@@ -765,6 +771,7 @@ class FakeMachine:
                 "EnvPath": command[command.index("--env-path") + 1],
             }
             self.task = True
+            self.recovery_off.clear()
             self.failure = "product"
             return CliResult(tuple(args), 0, "✓ Service installed.\n", "")
         if command[:2] == ["service", "start"]:
@@ -799,7 +806,7 @@ class FakeMachine:
             self.cli(["service", "stop"], ())
             self.cli(["service", "uninstall"], ())
             self.cli(["service", "install", *command[2:]], global_args)
-            time.sleep(self.reinstall_delay)  # The worker is installed, then the start.
+            self.before_reinstall_start()
             self.cli(["service", "start"], ())
             return CliResult(
                 tuple(args),
@@ -997,8 +1004,8 @@ class TestReinstalling:
     ) -> None:
         driver = make_driver(tmp_path, machine, monkeypatch)
         driver.start()
-        # The install sets the product's recovery, and the start comes half a second later.
-        machine.reinstall_delay = 0.5
+        # The install sets the product's recovery, and the start comes once it is taken away.
+        machine.before_reinstall_start = lambda: machine.recovery_off.wait(30)
 
         result = driver.reinstall_service(poll_seconds=0.02)
 
@@ -1012,8 +1019,12 @@ class TestReinstalling:
     ) -> None:
         driver = make_driver(tmp_path, machine, monkeypatch)
         driver.start()
+        # A thread that never wins the race against the start.
+        monkeypatch.setattr(
+            driver, "_recovery_off_once_set", lambda *_args: contextlib.nullcontext()
+        )
 
-        driver.reinstall_service(poll_seconds=30)  # Too slow to win the race.
+        driver.reinstall_service()
 
         assert machine.failure_at_start == "product"
         assert machine.failure == "none"
@@ -1023,7 +1034,8 @@ class TestReinstalling:
     ) -> None:
         driver = make_driver(tmp_path, machine, monkeypatch)
         driver.start()
-        machine.reinstall_delay = 0.2
+        # Time for a thread that should not be there to take the recovery away.
+        machine.before_reinstall_start = lambda: time.sleep(0.2)
 
         driver.reinstall_service(failure_actions="product", poll_seconds=0.02)
 

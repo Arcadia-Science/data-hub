@@ -1449,6 +1449,7 @@ describe("MCP Server (HTTP)", () => {
       filesNotFound: 0,
       filesKept: 1,
       filesNotUploaded: 0,
+      filesUnchecked: 0,
     });
     const listed = await read("list_run_files", runArgs);
     for (const files of [runBody.files, listed.data]) {

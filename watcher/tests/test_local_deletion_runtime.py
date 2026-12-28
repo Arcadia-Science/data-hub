@@ -447,7 +447,7 @@ class TestIdle:
             answers: list[bool] = []
             asking = threading.Thread(target=lambda: answers.append(self._is_idle(rt)))
             asking.start()
-            asking.join(5)
+            asking.join(10)
         assert answers == [True]
 
 
@@ -699,6 +699,10 @@ class TestStop:
         monkeypatch: pytest.MonkeyPatch,
         kind: dict[str, Any],
     ) -> None:
+        # A stop waits only briefly for the worker, and for the monitor when Windows shuts
+        # down. This test is about the order, so neither limit may run out.
+        monkeypatch.setattr(runtime, "LOCAL_DELETION_STOP_FIRST_SECONDS", 10)
+        monkeypatch.setattr(runtime, "SYSTEM_SHUTDOWN_JOIN_SECONDS", 10)
         rt = build()
         worker = rt.local_deletion
         assert worker is not None
@@ -748,19 +752,29 @@ class TestStop:
 
         def hang() -> None:
             asked.set()
-            answer.wait(20)
+            answer.wait(60)
 
         server.during_confirm = hang
         server.list_file(41, "RUN1/a.csv")
         _start(rt)
         assert asked.wait(10)
 
-        started = time.monotonic()
-        stop_runtime(rt, stopped_message="stopped", **kind)
-        took = time.monotonic() - started
+        worker = rt.local_deletion
+        assert worker is not None
+        real_stop = worker.stop
+        limits: list[float | None] = []
 
-        # The stop kept to its budget, and left the state database open for the thread.
-        assert took < 5
+        def stop(timeout: float | None = None) -> bool:
+            limits.append(timeout)
+            return real_stop(timeout)
+
+        monkeypatch.setattr(worker, "stop", stop)
+        stop_runtime(rt, stopped_message="stopped", **kind)
+
+        # The stop's waits for the worker fit in its budget, and it gave up while the request
+        # was still out, leaving the state database open for the thread.
+        assert limits
+        assert sum(float("inf") if limit is None else limit for limit in limits) <= 3
         assert rt.local_deletion is not None and not rt.local_deletion.has_exited()
         assert rt.state_db._connections
         # The go arrives after the stop.
@@ -865,6 +879,7 @@ class TestSupervisor:
         supervise: Callable[[], WatcherSupervisor],
         server: Server,
         watch_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         path = _write(watch_dir, "RUN1/a.csv")
         asked = threading.Event()
@@ -880,16 +895,19 @@ class TestSupervisor:
         old = _running(sup).local_deletion
         assert old is not None
         assert asked.wait(20)
-        stop_event = old._stop_event
+        real_stop = old.stop
+        waits: list[float | None] = []
 
-        def go_once_told_to_stop() -> None:
-            stop_event.wait(20)
-            time.sleep(0.8)
-            server.go = True
-            server.listed.clear()
-            rebuilding.set()
+        def stop(timeout: float | None = None) -> bool:
+            waits.append(timeout)
+            # The first wait is the short one. At the second, the teardown is waiting for the
+            # request to end, so the go comes now.
+            if len(waits) == 2:
+                server.listed.clear()
+                rebuilding.set()
+            return real_stop(timeout)
 
-        threading.Thread(target=go_once_told_to_stop, daemon=True).start()
+        monkeypatch.setattr(old, "stop", stop)
         sup._teardown_for_rebuild()
 
         # The teardown waited for the request, and the go in its answer deleted nothing.
@@ -924,6 +942,12 @@ class TestSupervisor:
 
         sup._move_to_waiting("watch_directory not found: x")
         assert [c.rt for c in sup._cut_off] == [old]
+        # The short waits of the move may end before the other threads do. Once they have,
+        # only the deletion worker holds the old runtime.
+        _wait_for(old.monitor.has_exited)
+        _wait_for(old.heartbeat.has_exited)
+        assert old.upload_worker is not None
+        _wait_for(old.upload_worker.has_exited)
         sup._check_waiting_folder()
         assert sup.rt is None
 

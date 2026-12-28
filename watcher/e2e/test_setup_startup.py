@@ -705,7 +705,7 @@ def test_a_watch_folder_that_vanishes_puts_the_watcher_back_to_waiting(
     # The folder goes away while the watcher runs, as when a network drive drops.
     shutil.rmtree(folder)
 
-    row = server.wait_for_watcher_status(pc.watcher_id, "waiting", timeout=12)
+    row = server.wait_for_watcher_status(pc.watcher_id, "waiting")
     assert row.status_reason is not None
     assert row.status_reason.startswith("watch_directory not found")
     # The move reports why, once, and the watcher did not start again: it never stopped.

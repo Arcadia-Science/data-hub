@@ -18,6 +18,7 @@ import time
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 from unittest.mock import MagicMock
 
@@ -248,6 +249,14 @@ def lab(tmp_path: Path) -> Generator[Lab, None, None]:
     )
     yield Lab(watch_dir, state_db, FakeDataHub(), uploader)
     state_db.close()
+
+
+@pytest.fixture()
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The worker's clock, which stands still until the test moves `clock[0]`."""
+    now = [1000.0]
+    monkeypatch.setattr(local_deletion, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
 
 
 def _raise_on(monkeypatch: pytest.MonkeyPatch, name: str, path: Path, error: OSError) -> list[Path]:
@@ -881,17 +890,24 @@ class TestTheUploadersHold:
 
         uploading = threading.Thread(target=upload, daemon=True)
         real_unlink = os.unlink
+        waiting = threading.Event()
+        real_wait = lab.uploader._in_flight_changed.wait
+
+        def note_wait(timeout: float | None = None) -> bool:
+            waiting.set()
+            return real_wait(timeout)
+
+        monkeypatch.setattr(lab.uploader._in_flight_changed, "wait", note_wait)
 
         def unlink(target: Any) -> None:
             uploading.start()
-            uploading.join(0.2)
-            assert uploading.is_alive()
+            assert waiting.wait(10)
             real_unlink(target)
             order.append("deleted")
 
         monkeypatch.setattr(local_deletion.os, "unlink", unlink)
         lab.check(file)
-        uploading.join(5)
+        uploading.join(10)
 
         assert order == ["deleted", "upload (waited: True, file there: False)"]
         assert not lab.uploader.has_uploads_in_flight()
@@ -1136,7 +1152,7 @@ class TestRecovery:
 
         worker = lab.worker(interval=60)
         worker.start()
-        assert worker.stop(5)
+        assert worker.stop(10)
         assert lab.state_db.local_deletion_intents("w-old") == []
         assert lab.state_db.local_deletion_outcomes("w-old") == []
 
@@ -1230,7 +1246,8 @@ class TestWorkerPolls:
         beside.parent.mkdir()
         beside.write_text("not listed")
 
-        lab.worker()._poll_once()
+        # Results go out during a batch once an interval has passed, and this one counts them.
+        lab.worker(interval=60)._poll_once()
 
         assert lab.on_disk() == {"run_b", "run_b/not_listed.tif"}
         assert lab.server.lists == [str(lab.watch_dir)]
@@ -1545,10 +1562,10 @@ class TestWorkerWithoutTheRoutes:
 
         assert len(lab.server.lists) == 2
 
-    def test_saved_outcomes_wait_too_and_are_kept(self, lab: Lab) -> None:
+    def test_saved_outcomes_wait_too_and_are_kept(self, lab: Lab, clock: list[float]) -> None:
         file = lab.add("run_a/img.tif")
         lab.server.results_error = ROUTE_MISSING
-        worker = lab.worker(interval=0.01)
+        worker = lab.worker(interval=60)
         # The delete goes through, and its report is the first request to find no route.
         worker._poll_once()
         assert lab.outcomes == [(file.file_id, "deleted", None, False)]
@@ -1557,7 +1574,7 @@ class TestWorkerWithoutTheRoutes:
         worker._poll_once()
         assert (len(lab.server.lists), lab.server.result_requests) == asked
 
-        time.sleep(0.15)
+        clock[0] += 601
         lab.server.results_error = None
         worker._poll_once()
         assert lab.server.reported == [(file.file_id, "deleted", None)]
@@ -1573,15 +1590,23 @@ class TestWorkerIdle:
         assert lab.server.confirms == []
         assert lab.on_disk() == {"run_a", "run_a/img.tif"}
 
-    def test_it_goes_on_with_the_batch_once_the_watcher_is_idle_again(self, lab: Lab) -> None:
+    def test_it_goes_on_with_the_batch_once_the_watcher_is_idle_again(
+        self, lab: Lab, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         lab.add("run_a/img.tif")
         lab.idle = False
-        threading.Timer(0.2, lambda: setattr(lab, "idle", True)).start()
-        lab.worker(interval=30)._poll_once()
+        worker = lab.worker(interval=30)
+
+        def become_idle(timeout: float | None = None) -> bool:
+            lab.idle = True
+            return False
+
+        monkeypatch.setattr(worker._stop_event, "wait", become_idle)
+        worker._poll_once()
         assert lab.on_disk() == set()
 
     def test_after_a_cancel_the_next_file_is_tried_before_the_same_one(
-        self, lab: Lab, monkeypatch: pytest.MonkeyPatch
+        self, lab: Lab, monkeypatch: pytest.MonkeyPatch, clock: list[float]
     ) -> None:
         big, small = lab.add("run_a/big.tif"), lab.add("run_a/small.tif")
         hashed: list[str] = []
@@ -1598,7 +1623,7 @@ class TestWorkerIdle:
             return file_digests(path, cancel)
 
         monkeypatch.setattr(local_deletion, "file_digests", digests)
-        worker = lab.worker(interval=0.1)
+        worker = lab.worker(interval=60)
         worker._poll_once()
         # The one that was cut off isn't tried again before an interval has passed.
         worker._poll_once()
@@ -1607,19 +1632,27 @@ class TestWorkerIdle:
 
         # And then it comes after a file that has had no try.
         lab.add("run_a/new.tif")
-        time.sleep(0.12)
+        clock[0] += 61
         worker._poll_once()
         assert hashed == ["big.tif", "small.tif", "new.tif", "big.tif"]
         assert big.file_id not in lab.server.confirmed
 
-    def test_a_stop_ends_the_wait_for_idle(self, lab: Lab) -> None:
+    def test_a_stop_ends_the_wait_for_idle(self, lab: Lab, monkeypatch: pytest.MonkeyPatch) -> None:
         lab.add("run_a/img.tif")
         lab.idle = False
         worker = lab.worker(interval=60)
-        threading.Timer(0.1, worker._stop_event.set).start()
-        started = time.monotonic()
+        real_wait = worker._stop_event.wait
+        waits: list[bool] = []
+
+        def stop_during_the_wait(timeout: float | None = None) -> bool:
+            worker._stop_event.set()
+            waits.append(real_wait(timeout))
+            return waits[-1]
+
+        monkeypatch.setattr(worker._stop_event, "wait", stop_during_the_wait)
         assert worker._poll_once() is False
-        assert time.monotonic() - started < 5
+        # The wait that the stop ended was the last one.
+        assert waits == [True]
 
 
 class TestWorkerResults:
@@ -1671,7 +1704,8 @@ class TestWorkerResults:
     def test_only_what_was_left_out_is_sent_again(self, lab: Lab) -> None:
         first, second = lab.add("run_a/1.tif"), lab.add("run_a/2.tif")
         lab.server.unacknowledged = {second.file_id}
-        worker = lab.worker()
+        # An interval that passes during the batch would send the results in the middle of it.
+        worker = lab.worker(interval=60)
 
         worker._poll_once()
         assert lab.forgotten == ["run_a/1.tif"]
@@ -1785,7 +1819,7 @@ class TestWorkerThread:
         while len(lab.server.lists) < 3 and time.monotonic() < deadline:
             time.sleep(0.01)
         assert not worker.has_exited()
-        assert worker.stop(5) is True
+        assert worker.stop(10) is True
         assert worker.has_exited()
         lists = len(lab.server.lists)
         time.sleep(0.05)
@@ -1813,7 +1847,7 @@ class TestWorkerThread:
         lab.server.files = [file]
 
         wait_for(lambda: not path.exists())
-        assert worker.stop(5)
+        assert worker.stop(10)
 
     def test_a_server_without_the_routes_doesnt_end_it(self, lab: Lab) -> None:
         # A build that was rolled back to for a few minutes answers like an older server.
@@ -1828,7 +1862,7 @@ class TestWorkerThread:
         lab.server.list_error = None
         while lab.on_disk() and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert worker.stop(5)
+        assert worker.stop(10)
         assert lab.on_disk() == set()
 
     @pytest.mark.parametrize(
@@ -1855,7 +1889,7 @@ class TestWorkerThread:
         deadline = time.monotonic() + 10
         while lab.on_disk() and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert worker.stop(5)
+        assert worker.stop(10)
         assert lab.on_disk() == set()
 
     def test_a_stop_during_a_request_gives_up_waiting_and_nothing_is_deleted(
@@ -1873,11 +1907,11 @@ class TestWorkerThread:
         worker._should_stop = worker._stop_event.is_set
         worker._deleter._should_stop = worker._stop_event.is_set
         worker.start()
-        assert asked.wait(5)
+        assert asked.wait(10)
 
         assert worker.stop(0.05) is False
         # The go arrives after the stop.
         answer.set()
-        assert worker.stop(5) is True
+        assert worker.stop(10) is True
         assert lab.on_disk() == {"run_a", "run_a/img.tif"}
         assert (lab.intents, lab.outcomes) == ([], [])
