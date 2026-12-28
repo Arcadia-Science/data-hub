@@ -1,6 +1,6 @@
 # Test watchers on AWS
 
-`uv run test-watchers <command> --env staging` runs real watchers that report to staging, and puts them into any state the app can show. It is the staging side of the [local test watchers](local-development.md#test-watchers), with the same commands and states. They run on two machines in AWS:
+`uv run test-watchers <command> --env staging` runs real watchers that report to staging, and puts them into any state the app can show. It is the staging side of the [local test watchers](local-development.md#test-watchers), with the same commands and states, and one command more, `resume`. They run on two machines in AWS:
 
 - **Linux:** one container for each of the 10 instruments that the seed shows as online, the same containers as locally.
 - **Windows:** one watcher as the real Windows service, for the instrument **Windows Test PC**, which only staging has.
@@ -54,6 +54,7 @@ To replace the watchers' token, revoke the old one on staging first. Its watcher
 ```sh
 uv run test-watchers up --env staging                             # turn the machines on, install, start all 11
 uv run test-watchers up --ref my-branch --env staging             # the same, with the code of a branch
+uv run test-watchers resume --env staging                         # turn the machines on again, and keep the files
 uv run test-watchers status --env staging                         # what the app shows, and what was asked for
 uv run test-watchers set hina-microscope unresponsive --env staging
 uv run test-watchers set windows-test-pc restarting --env staging
@@ -61,13 +62,19 @@ uv run test-watchers drop-files jolene-fplc --env staging         # one new run;
 uv run test-watchers down --env staging                           # stop the watchers, then turn the machines off
 ```
 
-- **`up` installs the newest commit of the `staging` branch**, whatever you have checked out. `--ref` takes another branch of this repository that is on GitHub, and nothing else, because that code gets the watchers' token. Run `up` again to update. It always starts over with 11 watchers that are online.
+- **`up` installs the newest commit of the `staging` branch**, whatever you have checked out. `--ref` takes another branch of this repository that is on GitHub, and nothing else, because that code gets the watchers' token. Run `up` again to update. It always starts over with 11 watchers that are online and empty watch folders.
+- **`resume` keeps the files on the PCs.** It only turns on the machines that are off, and waits until the PCs are back. It installs nothing and changes nothing on the machines. Use it after the nightly power-off to go on with the same version and files, such as when files have to sit on a PC for days before they are due to be deleted. Use `up` for a new version or a fresh start.
+- **After `resume`, a PC that was off is `online`,** whatever state it was in before. A PC that was on keeps its state.
+- **After `down`, you need `up`.** `down` deletes the Linux containers and the files in them, and keeps the Windows watcher from starting by itself. `resume` gives up after 5 minutes then, and says so.
+- **If a PC isn't running, `set` and `drop-files` name the command that starts it.** That is `up` when its machine was deleted or has no test watcher installed. Otherwise it is `resume`, such as when the machine is only off, starting or shutting down. A machine that has only just come on may not take commands yet. They then say to try again in a few minutes.
+- **If a machine is turned off while `resume` waits for its PCs, it stops and says so.** It doesn't turn the machine on again, because that could undo someone's `down`. Run `resume` again.
 - **`up` can be run in any state**, and again after it was cut off. The version that was running stays until the new one is ready.
-- **Both machines turn off every night at 8 pm Pacific time.** Run `up` the next day.
+- **Both machines turn off every night at 8 pm Pacific time.** The next day, run `resume` to go on with the same files, or `up` to start over.
 - **Several people can use it at once.** There is one set of machines, so the last command wins.
 
 ## What differs from local
 
+- **Only staging has `resume`.** Local containers start again by themselves whenever Docker does.
 - **`unresponsive` and `never-checked-in` take their 5 and 15 minutes.** Local changes a time in the database to skip the wait. Staging never does that, and `set` says when the state will show.
 - **Windows Test PC really restarts.** `restarting` restarts Windows. The app shows Restarting, and Online again once Windows is back. Another `set` in the seconds before Windows goes down cancels the restart.
 - **Windows Test PC has no `settings-unavailable`.** Something has to sit between the service and Data Hub for that, and nothing on that machine does.
@@ -93,7 +100,7 @@ So 8 hours on cost about $1, and a month without ever turning them off about $99
 - **People can get alerts.** Turning the machines off makes 11 instruments go offline, and about half an hour later their subscribers are told, where staging's [offline alerts](ci-and-deployment.md#web-application-vercel) run. `down` shows them as stopped. The nightly power-off shows the Windows one as Restarting first, and as Unresponsive after 15 minutes.
 - **The nightly power-off can miss.** AWS may refuse it if someone turns a machine on in the seconds around 8 pm. Both machines then run until the next night, or until `down`.
 - **A release marked mandatory is tried and fails.** A setting (`DATA_HUB_WATCHER_UPDATE_IDLE_TICKS`) keeps the watchers from updating themselves, but a [mandatory release](https://datahub.arcadiascience.com/docs/watcher-releases) ignores it. These watchers aren't installed the way a lab PC's is, so the update fails and the version under test stays. Each watcher tries again about every 15 minutes, and reports an `update_failed` event each time.
-- **Uploaded files are never deleted from the test PCs.** Outside production that is always a dry run.
+- **Only four PCs can delete uploaded files:** Windows Test PC, Agilent 4150 TapeStation, Shaker Incubator E and SpectraMax iD5 Plate Reader. They do it only once someone sets the instrument to **Delete** in the app. The other seven do a dry run then, as every watcher outside production does unless its PC [allows deleting](watcher.md#outside-production). `may_delete_files` in `pcs.py` says which PCs do. Data Hub turns Delete back into a dry run when a watcher registers again, which `set` does for `no-settings`, `connecting` and `never-checked-in`, and for the next state after `deregistered`.
 - **Staging only.** Nothing here can be pointed at production: `up` refuses it, because it has no Windows Test PC.
 
 ## When something is wrong

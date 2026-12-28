@@ -6,7 +6,7 @@ import os
 import sys
 
 from test_watchers.containers import TOKEN_VARIABLE, compose_file
-from test_watchers.pcs import PCS
+from test_watchers.pcs import PCS, WINDOWS_PC
 from test_watchers.process import WatcherEnvironment, watcher_variables
 
 REGION = "us-west-1"
@@ -39,7 +39,9 @@ def main(arguments: list[str]) -> None:
         case ["switch", app_url]:
             from test_watchers import windows
 
-            windows.switch(app_url, watcher_variables(ENVIRONMENT, _token()))
+            may_delete = WINDOWS_PC.may_delete_files
+            variables = watcher_variables(ENVIRONMENT, _token(), may_delete_files=may_delete)
+            windows.switch(app_url, variables)
         case ["stop"]:
             from test_watchers import windows
 

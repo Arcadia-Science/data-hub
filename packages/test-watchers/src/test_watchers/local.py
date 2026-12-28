@@ -56,7 +56,7 @@ def database_on_this_computer(url: str) -> dict[str, str]:
 
 class Local:
     """`--env local`. `staging.Staging` is the other one, and has the same methods, except
-    `skip_wait`."""
+    `skip_wait`. Only that one has `resume`."""
 
     pcs = PCS
     # How long to wait between two looks at a PC.

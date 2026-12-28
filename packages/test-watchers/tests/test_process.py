@@ -2,9 +2,12 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from test_watchers import pc, process, program
+from test_watchers.pcs import PCS
 from test_watchers.process import LinuxWatcher
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the stand-in is a shell script")
@@ -49,3 +52,36 @@ def test_another_watcher_on_the_computer_is_left_alone(stand_in: Path) -> None:
 def test_a_watcher_that_refuses_to_start_is_an_error(stand_in: Path) -> None:
     with pytest.raises(RuntimeError, match="code 7"):
         LinuxWatcher({"BROKEN": "1"}).start()
+
+
+@pytest.mark.parametrize("environment", ["preview", "staging"])
+@pytest.mark.parametrize("instrument", PCS)
+def test_a_container_lets_its_watcher_delete_files_only_if_its_pc_may(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, instrument: str, environment: str
+) -> None:
+    given: list[dict[str, str]] = []
+
+    class Stand:
+        """In place of the watcher and of the program."""
+
+        def __init__(self, first: Any, **_: Any) -> None:
+            if isinstance(first, dict):
+                given.append(first)
+
+        def run(self) -> None: ...
+
+        def stop(self) -> None: ...
+
+    (tmp_path / "token").write_text("dhub_secret\n")
+    monkeypatch.setattr(pc, "TOKEN_FILE", tmp_path / "token")
+    monkeypatch.setattr(pc.signal, "signal", lambda *_: None)
+    # It would end every watcher on this computer.
+    monkeypatch.setattr(process, "kill_leftovers", lambda: None)
+    monkeypatch.setattr(process, "LinuxWatcher", Stand)
+    monkeypatch.setattr(program, "Program", Stand)
+    monkeypatch.setenv(pc.APP_URL_VARIABLE, "https://datahub.example.org")
+    monkeypatch.setenv(pc.INSTRUMENT_VARIABLE, instrument)
+    monkeypatch.setenv(pc.ENVIRONMENT_VARIABLE, environment)
+    pc._run_in_container()
+    allowed = "1" if PCS[instrument].may_delete_files else None
+    assert [each.get("DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION") for each in given] == [allowed]

@@ -142,8 +142,10 @@ def test_a_container_reports_to_local_unless_it_is_told_otherwise() -> None:
     }
     assert staging["services"][pc]["environment"]["TEST_WATCHER_ENVIRONMENT"] == "staging"
     assert staging["services"][pc]["image"] == "other"
-    assert "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS" not in watcher_variables("preview", "t")
-    assert "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS" in watcher_variables("staging", "t")
+    preview_variables = watcher_variables("preview", "t", may_delete_files=False)
+    staging_variables = watcher_variables("staging", "t", may_delete_files=False)
+    assert "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS" not in preview_variables
+    assert "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS" in staging_variables
 
 
 def test_docker_compose_only_touches_the_test_watchers(
@@ -205,6 +207,15 @@ def test_up_says_which_pc_took_too_long(
     web_env.setattr("test_watchers.cli._WAIT_SECONDS", 0)
     result = CliRunner().invoke(cli, ["up", "--env", "local"])
     assert "took too long. jolene-fplc: no network." in result.output
+
+
+def test_resume_is_only_for_staging(
+    web_env: pytest.MonkeyPatch, docker_calls: list[tuple[Any, dict[str, Any]]]
+) -> None:
+    result = CliRunner().invoke(cli, ["resume", "--env", "local"])
+    assert result.exit_code == 1
+    assert "come back by themselves when Docker does" in result.output
+    assert docker_calls == []
 
 
 def _look(state: State, **changes: Any) -> dict[str, Any]:

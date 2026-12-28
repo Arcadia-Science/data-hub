@@ -286,6 +286,7 @@ What to expect:
 - **A state lasts** until you ask for another, even if the watcher crashes. Restarting the container, a reseed, and deregistering the watcher in the app all bring it back to `online`.
 - **You can reseed while they run.** They come back online by themselves within about a minute. Runs from `drop-files` come back too, because the files are still on the pretend PCs. `up` starts with empty ones.
 - **`unresponsive` and `never-checked-in` are immediate.** The command changes the last heartbeat or the registration time in the database from `DATABASE_URL`, and refuses to unless that database is on your computer.
+- **Agilent 4150 TapeStation, Shaker Incubator E and SpectraMax iD5 Plate Reader can delete uploaded files** from their pretend PCs, once you set the instrument to **Delete** in the app. The others do a [dry run](watcher.md#outside-production).
 - **Files from `drop-files` have realistic names and a line of text inside**, so previews of images and reports don't work. Hina Microscope and Shaker Incubator E are in manual mode, so their files wait until you request them. Uploads need `LOCAL_S3_MIRROR`.
 
 If a watcher does something you don't expect, `docker logs test-watcher-<instrument-id>` has its log and what the test watcher did.
