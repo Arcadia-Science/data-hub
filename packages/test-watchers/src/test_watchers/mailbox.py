@@ -1,7 +1,7 @@
 """How commands and the program on a PC talk: files in one folder.
 
-A command leaves a request and reads the status, and only the program writes the status. The PC
-empties the folder when it is switched off, so a PC that is switched on again has forgotten
+A command leaves a request and reads the status, and only the program writes the status. The
+folder is empty after the PC was switched off, so a PC that is switched on again has forgotten
 what it was asked for and goes to `online`.
 """
 
@@ -10,6 +10,7 @@ import json
 import os
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -46,14 +47,50 @@ def look(run_folder: Path) -> dict[str, Any]:
     # In this order, a request that is taken in between is in one place or the other.
     waiting = [path.stem for path in (run_folder / "requests").glob("*.json")]
     try:
-        status = json.loads((run_folder / "status.json").read_text(encoding="utf-8"))
+        text = patiently(lambda: (run_folder / "status.json").read_text(encoding="utf-8"))
+        status = json.loads(text)
     except FileNotFoundError:
         status = asdict(Status(problem="The PC is starting"))
     return {**status, "waiting": waiting}
 
 
+def follow(run_folder: Path, name: str, seconds: float = 20) -> dict[str, Any]:
+    """`look`, once the request *name* is answered or forgotten or needs the command's help.
+
+    It gives up after *seconds*. The answers to other requests are left out. For a command that
+    pays for each look with a round trip through AWS.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        status = look(run_folder)
+        in_progress = name in (status["request"], *status["waiting"])
+        needs_help = status["request"] == name and status["needs"]
+        if name in status["answers"] or not in_progress or needs_help:
+            break
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.2)
+    return {**status, "answers": {k: v for k, v in status["answers"].items() if k == name}}
+
+
 def write(path: Path, content: dict[str, Any]) -> None:
+    write_text(path, json.dumps(content))
+
+
+def write_text(path: Path, text: str) -> None:
     # In one step, so nobody reads half a file.
     unfinished = path.with_suffix(".tmp")
-    unfinished.write_text(json.dumps(content), encoding="utf-8")
-    os.replace(unfinished, path)
+    unfinished.write_text(text, encoding="utf-8")
+    patiently(lambda: os.replace(unfinished, path))
+
+
+def patiently[T](action: Callable[[], T], seconds: float = 5) -> T:
+    """Do *action*, again while Windows refuses it because another process has the file open."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)

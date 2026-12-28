@@ -113,6 +113,8 @@ jobs:
   #   * `rest` is everything in watcher/e2e except those files, so a new test file is picked up
   #     by `rest` and can't be left out. A renamed file makes the shard that names it fail
   #     with "file or directory not found".
+  # `service` also runs the test of the `test-watchers` command, unless this is a release: that is
+  # a developer tool, which must not hold a release of the watcher back.
   # See docs/developer/ci-and-deployment.md.
   windows:
     name: Windows (${{ matrix.shard }})
@@ -127,6 +129,7 @@ jobs:
         include:
           - shard: service
             targets: watcher/e2e/test_windows_service.py
+            not-for-a-release: watcher/e2e/test_test_watchers.py
           - shard: updates-uploads
             targets: >-
               watcher/e2e/test_self_update.py
@@ -139,6 +142,7 @@ jobs:
               --ignore=watcher/e2e/test_self_update.py
               --ignore=watcher/e2e/test_upload_auto.py
               --ignore=watcher/e2e/test_upload_queue.py
+              --ignore=watcher/e2e/test_test_watchers.py
 
     env:
       DATA_HUB_TEST_PGHOST: "127.0.0.1"
@@ -265,7 +269,7 @@ jobs:
           uv run pytest $PYTEST_TARGETS -m e2e -v --durations=50 -o faulthandler_timeout=300
         timeout-minutes: 75
         env:
-          PYTEST_TARGETS: ${{ matrix.targets }}
+          PYTEST_TARGETS: ${{ matrix.targets }} ${{ inputs.wheel-artifact == '' && matrix.not-for-a-release || '' }}
           DATA_HUB_E2E_DRIVER: service
           DATA_HUB_E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           DATA_HUB_E2E_WHEEL: ${{ inputs.wheel-artifact != '' && format('{0}/wheel', runner.temp) || '' }}

@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -54,7 +55,12 @@ def database_on_this_computer(url: str) -> dict[str, str]:
 
 
 class Local:
-    """`--env local`. The command uses nothing else of an environment than what is here."""
+    """`--env local`. `staging.Staging` is the other one, and has the same methods, except
+    `skip_wait`."""
+
+    pcs = PCS
+    # How long to wait between two looks at a PC.
+    pause = 0.5
 
     def __init__(self) -> None:
         # Like Next.js, a variable that is set wins over the file. `${...}` stays as it is, because
@@ -76,9 +82,18 @@ class Local:
         self._url_in_container = f"http://host.docker.internal:{parts.port or 80}"
         self._watcher_token = token(secret, "watcher")
         self._database_url = database_url
-        self.api = Api(self.url, token(secret, "command"))
+        self.api = Api(
+            self.url,
+            token(secret, "command"),
+            hints={
+                401: "Run `make db-reseed`, which adds the tokens of the test watchers.",
+                None: "Is the web app running?",
+            },
+        )
 
-    def up(self) -> None:
+    def up(self, ref: str | None) -> None:
+        if ref is not None:
+            raise click.ClickException("--ref is for staging. Local runs the code you have here.")
         containers.up(_REPO, PCS.values(), self._url_in_container, self._watcher_token)
 
     def down(self) -> None:
@@ -89,6 +104,21 @@ class Local:
 
     def look(self, instrument_id: str) -> dict[str, Any]:
         return json.loads(containers.talk(instrument_id, "look"))
+
+    def follow(self, instrument_id: str, _request: str) -> dict[str, Any]:
+        return self.look(instrument_id)
+
+    def looks(self) -> dict[str, dict[str, Any] | None]:
+        """What `look` returns for each PC, or None for one that is off."""
+
+        def look(instrument_id: str) -> dict[str, Any] | None:
+            try:
+                return self.look(instrument_id)
+            except containers.PcOff:
+                return None
+
+        with ThreadPoolExecutor(len(self.pcs)) as pool:
+            return dict(zip(self.pcs, pool.map(look, self.pcs), strict=True))
 
     def skip_wait(self, state: State, watcher_id: str) -> None:
         """Make Data Hub show *state* now, by changing a time in the local database."""

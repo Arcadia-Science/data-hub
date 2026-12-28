@@ -26,11 +26,10 @@ from data_hub_watcher.constants import (
 )
 from data_hub_watcher.models import InstrumentIdentity, WatcherConfig
 from test_watchers.api import Api, shown
-from test_watchers.mailbox import Status, look, write
+from test_watchers.mailbox import Status, look, patiently, write
 from test_watchers.pcs import Pc
-from test_watchers.process import WatcherProcess
+from test_watchers.process import WatcherEnvironment, WatcherProcess
 from test_watchers.states import (
-    RECIPES,
     Enrollment,
     Shown,
     State,
@@ -41,9 +40,6 @@ from test_watchers.states import (
 )
 
 logger = logging.getLogger(__name__)
-
-# `preview` keeps the watcher from updating itself and from deleting files.
-ENVIRONMENT = "preview"
 
 # How often to check that Data Hub still has this PC's watcher.
 CHECK_SECONDS = 60
@@ -69,17 +65,21 @@ class Program:
         *,
         api: Api,
         app_url: str,
+        environment: WatcherEnvironment,
         process: WatcherProcess,
         config_folder: Path,
         watch_folder: Path,
         run_folder: Path,
+        restart_pc: Callable[[], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
         self._pc = pc
         self._api = api
         self._app_url = app_url
+        self._environment = environment
         self._process = process
+        self._restart_pc = restart_pc
         self._config_folder = config_folder
         self._config_path = config_folder / DEFAULT_CONFIG_FILENAME
         self._watch_folder = watch_folder
@@ -106,12 +106,9 @@ class Program:
         }
 
     def run(self) -> None:
-        try:
-            while True:
-                self.one_pass()
-                self._sleep(RETRY_SECONDS if self._status.problem else 1)
-        finally:
-            self._process.stop()
+        while True:
+            self.one_pass()
+            self._sleep(RETRY_SECONDS if self._status.problem else 1)
 
     def one_pass(self) -> None:
         """Take one request if there is one, and do what is left to do for the wanted state."""
@@ -167,7 +164,7 @@ class Program:
         if name != self._status.request and name not in self._status.answers:
             if request["do"] == "drop-files":
                 self._answer(name, self._drop_files(request["runs"]))
-            elif request["state"] not in State:
+            elif request["state"] not in self._pc.recipes:
                 # The command is from another checkout than this PC.
                 error = f"This PC doesn't know {request['state']}. Run `up` to start a new one"
                 self._answer(name, {"error": error})
@@ -175,12 +172,12 @@ class Program:
                 self._answer(name, {})
             else:
                 self._want(state, name)
-        waiting[0].unlink()
+        patiently(waiting[0].unlink)
 
     def _stays(self, state: State) -> bool:
         """Whether asking for *state* changes nothing. `online` is always checked, because it
         also means running our settings."""
-        recipe = RECIPES[state]
+        recipe = self._pc.recipes[state]
         if state is not self._status.wanted or self._status.reached_at is None:
             return False
         if state is State.ONLINE or recipe.becomes:
@@ -203,7 +200,11 @@ class Program:
             self._proxy.clear_log()
         now = self._clock()
         wanted = self._status.wanted
-        died = RECIPES[wanted].watcher_runs and not self._process.running()
+        if self._pc.recipes[wanted].restarts_pc and self._restart_pc is not None:
+            # Whoever asked has their answer by now. Each pass asks again until the PC goes down.
+            self._restart_pc()
+            return
+        died = self._pc.recipes[wanted].watcher_runs and not self._process.running()
         due = self._checked_at is None or now - self._checked_at >= timedelta(seconds=CHECK_SECONDS)
         if died or due:
             active = self._active_watcher()
@@ -220,7 +221,7 @@ class Program:
             self._update(wanted=turned)
 
     def _reach(self, state: State) -> None:
-        recipe = RECIPES[state]
+        recipe = self._pc.recipes[state]
         self._to_baseline()
         for step in recipe.steps:
             logger.info("%s: %s", state, step.name)
@@ -316,14 +317,15 @@ class Program:
         self._process.start()
 
     def _forget(self) -> None:
-        reset_state_db(self._config_folder, ENVIRONMENT)
+        # A process that was just killed can hold the file for another moment.
+        patiently(lambda: reset_state_db(self._config_folder, self._environment))
 
     def _hide_folder(self) -> None:
-        self._watch_folder.rename(self._hidden_folder)
+        patiently(lambda: self._watch_folder.rename(self._hidden_folder))
 
     def _show_folder(self) -> None:
         if self._hidden_folder.exists():
-            self._hidden_folder.rename(self._watch_folder)
+            patiently(lambda: self._hidden_folder.rename(self._watch_folder))
         self._watch_folder.mkdir(parents=True, exist_ok=True)
 
     def _block_settings(self) -> None:
@@ -413,9 +415,9 @@ class Program:
     def _configure(self, watcher_id: str, app_url: str) -> None:
         config = WatcherConfig(
             version=1,
-            environment=ENVIRONMENT,
-            api_base_urls={ENVIRONMENT: f"{app_url}/api/v1"},
-            watcher_ids={ENVIRONMENT: watcher_id},
+            environment=self._environment,
+            api_base_urls={self._environment: f"{app_url}/api/v1"},
+            watcher_ids={self._environment: watcher_id},
             # Files that were dropped while no watcher was set up are uploaded too.
             initial_scan="full",
             instrument=InstrumentIdentity(id=self._pc.instrument_id),

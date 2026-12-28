@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from data_hub_watcher.remote_config import instrument_from_settings
-from test_watchers.pcs import PCS, Pc
+from test_watchers.pcs import PCS, WINDOWS_PC, Pc
 
 SEED = Path(__file__).resolve().parents[3] / "web/lib/db/seed.ts"
 
@@ -45,7 +45,15 @@ def test_a_pc_is_like_its_seeded_one(pc: Pc) -> None:
     assert ours["upload_parallelism"] == seeded["upload_parallelism"]
 
 
-@pytest.mark.parametrize("pc", PCS.values(), ids=lambda pc: pc.instrument_id)
+def test_the_windows_pc_is_the_instrument_that_only_staging_has() -> None:
+    source = SEED.read_text(encoding="utf-8")
+    start = source.index("export const STAGING_INSTRUMENTS")
+    only_staging = source[start : source.index("\n];", start)]
+    assert re.findall(r'^    id: "(.+)"', only_staging, re.MULTILINE) == [WINDOWS_PC.instrument_id]
+    assert WINDOWS_PC.instrument_id not in PCS
+
+
+@pytest.mark.parametrize("pc", [*PCS.values(), WINDOWS_PC], ids=lambda pc: pc.instrument_id)
 def test_the_watcher_accepts_the_settings_and_finds_the_sample_files(pc: Pc) -> None:
     instrument = instrument_from_settings(pc.instrument_id, pc.settings(Path("/data")))
     when = datetime(2026, 1, 2, 3, 4, 5)

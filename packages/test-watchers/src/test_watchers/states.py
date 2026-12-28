@@ -13,7 +13,10 @@ X                   `set X` again                                           No c
                                                                             or can't show any
                                                                             more
 `connecting`        15 minutes                                              `never-checked-in`
-`restarting`        15 minutes                                              `unresponsive`
+`restarting`,       15 minutes                                              `unresponsive`
+Linux
+`restarting`,       Windows is back                                         `online`
+Windows
 Any, not reached    The program dies, a step fails, or the command that     No change. The recipe
                     has to help is gone                                     runs again, until
                                                                             another `set`
@@ -44,7 +47,7 @@ State               What the program does                                   Next
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from enum import Enum, StrEnum, auto
 
@@ -112,6 +115,9 @@ class Recipe:
     shown_after: timedelta = timedelta(0)
     # What the state turns into by itself, and when.
     becomes: tuple[timedelta, State] | None = None
+    # Whether the PC restarts once whoever asked has their answer. It forgets everything then, so
+    # it comes back `online`.
+    restarts_pc: bool = False
 
 
 _SILENT = timedelta(minutes=5)
@@ -183,6 +189,13 @@ RECIPES: dict[State, Recipe] = {
         watcher_runs=True,
     ),
 }
+
+
+# A Windows PC really restarts. Nothing blocks a service's requests for its settings, because the
+# proxy that does it lives in the program, and the service starts without the program.
+WINDOWS_RECIPES: dict[State, Recipe] = {
+    state: recipe for state, recipe in RECIPES.items() if state is not State.SETTINGS_UNAVAILABLE
+} | {State.RESTARTING: replace(RECIPES[State.ONLINE], restarts_pc=True)}
 
 
 def expired(state: State, reached_at: datetime, now: datetime) -> State | None:

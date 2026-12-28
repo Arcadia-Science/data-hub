@@ -1,4 +1,4 @@
-"""Starting and stopping the watcher on a PC."""
+"""Starting and stopping the watcher on a PC. `windows` has the one for Windows."""
 
 from __future__ import annotations
 import contextlib
@@ -9,13 +9,36 @@ import subprocess
 import threading
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
+
+from data_hub_watcher import testing_overrides
 
 # What `data-hub-watcher watch` prints once it has started, or has started to wait.
 _READY_LINE = "Press Ctrl+C to stop."
 _START_SECONDS = 90
 # Longer than the watcher's own limit for a stop (`STOP_BUDGET_SECONDS`).
 _STOP_SECONDS = 60
+
+
+# How often a watcher talks to Data Hub, in seconds. Less often on staging, where each call is paid
+# for and stored.
+_INTERVALS = {"preview": "5", "staging": "15"}
+
+# The watcher's own word for the Data Hub it reports to. Both keep it from deleting files.
+type WatcherEnvironment = Literal["preview", "staging"]
+
+
+def watcher_variables(environment: WatcherEnvironment, token: str) -> dict[str, str]:
+    """The environment variables of the watcher on a test PC."""
+    variables = {
+        "DATA_HUB_API_KEY": token,
+        testing_overrides.HEARTBEAT_INTERVAL_ENV_VAR: _INTERVALS[environment],
+        testing_overrides.UPLOAD_POLL_INTERVAL_ENV_VAR: _INTERVALS[environment],
+    }
+    if environment != "preview":
+        # Never idle for long enough to update itself. A `preview` watcher doesn't anyway.
+        variables[testing_overrides.UPDATE_IDLE_TICKS_ENV_VAR] = "999999999"
+    return variables
 
 
 class WatcherProcess(Protocol):

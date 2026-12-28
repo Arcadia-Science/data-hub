@@ -244,6 +244,8 @@ A few details worth knowing:
 
 ## Test watchers
 
+This is about the local ones. For watchers that report to staging, see [Test watchers on AWS](test-watchers-on-aws.md).
+
 A seeded watcher is only a row in the database, so it turns Unresponsive about five minutes after a reseed. `test-watchers` puts a real watcher behind each of the 10 instruments that the seed shows as online. Each one runs the watcher from your checkout, in a Docker container with the hostname of that instrument's PC. You can then put any of them into any state the app can show.
 
 You need Docker, `uv sync --all-packages`, the web app running (`make dev`), and a database seeded with `make db-reseed`.
