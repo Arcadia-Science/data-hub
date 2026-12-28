@@ -24,11 +24,14 @@ _STOP_SECONDS = 60
 # for and stored.
 _INTERVALS = {"preview": "5", "staging": "15"}
 
-# The watcher's own word for the Data Hub it reports to. Both keep it from deleting files.
+# The watcher's own word for the Data Hub it reports to. Both keep it from deleting files, unless
+# `watcher_variables` allows it.
 type WatcherEnvironment = Literal["preview", "staging"]
 
 
-def watcher_variables(environment: WatcherEnvironment, token: str) -> dict[str, str]:
+def watcher_variables(
+    environment: WatcherEnvironment, token: str, *, may_delete_files: bool
+) -> dict[str, str]:
     """The environment variables of the watcher on a test PC."""
     variables = {
         "DATA_HUB_API_KEY": token,
@@ -38,6 +41,8 @@ def watcher_variables(environment: WatcherEnvironment, token: str) -> dict[str, 
     if environment != "preview":
         # Never idle for long enough to update itself. A `preview` watcher doesn't anyway.
         variables[testing_overrides.UPDATE_IDLE_TICKS_ENV_VAR] = "999999999"
+    if may_delete_files:
+        variables[testing_overrides.ALLOW_LOCAL_DELETION_ENV_VAR] = "1"
     return variables
 
 

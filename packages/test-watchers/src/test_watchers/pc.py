@@ -48,11 +48,14 @@ def _run_in_container() -> None:
     token = TOKEN_FILE.read_text(encoding="utf-8").strip()
     app_url = os.environ[APP_URL_VARIABLE]
     environment = "staging" if os.environ.get(ENVIRONMENT_VARIABLE) == "staging" else "preview"
+    pc = PCS[os.environ[INSTRUMENT_VARIABLE]]
     kill_leftovers()
-    watcher = LinuxWatcher(watcher_variables(environment, token))
+    watcher = LinuxWatcher(
+        watcher_variables(environment, token, may_delete_files=pc.may_delete_files)
+    )
     try:
         Program(
-            PCS[os.environ[INSTRUMENT_VARIABLE]],
+            pc,
             api=Api(app_url, token),
             app_url=app_url,
             environment=environment,

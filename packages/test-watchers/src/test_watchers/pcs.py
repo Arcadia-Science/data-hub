@@ -19,8 +19,9 @@ _FOLDER_IS_RUN = r"([^/]+)/[^/]+$"
 
 @dataclass(frozen=True)
 class Pc:
-    """A PC. Everything but `sample_files` is copied from the instrument's entry in
-    `SEED_INSTRUMENTS` (web/lib/db/seed.ts), and a unit test compares the two."""
+    """A PC. Everything but `sample_files`, `windows` and `may_delete_files` is copied from the
+    instrument's entry in `SEED_INSTRUMENTS` (web/lib/db/seed.ts), and a unit test compares the
+    two."""
 
     instrument_id: str
     hostname: str
@@ -32,6 +33,10 @@ class Pc:
     upload_mode: str = "auto"
     stability_period_seconds: int = 5
     windows: bool = False
+    # Whether its watcher may really delete uploaded files, once the instrument is set to Delete.
+    # Without this, a watcher outside production only does a dry run. Most PCs leave it at that,
+    # so that this rule gets tested too.
+    may_delete_files: bool = False
 
     @property
     def recipes(self) -> Mapping[State, Recipe]:
@@ -71,6 +76,7 @@ PCS: dict[str, Pc] = {
                 "%Y-%m-%d - %H.%M.%S/%Y-%m-%d - %H.%M.%S_sampleTable.csv",
                 "%Y-%m-%d - %H.%M.%S/%Y-%m-%d - %H.%M.%S_compactRegionTable.csv",
             ),
+            may_delete_files=True,
         ),
         Pc(
             "unchained-labs-aunty",
@@ -125,6 +131,7 @@ PCS: dict[str, Pc] = {
             run_pattern=_FILE_IS_RUN,
             recursive=False,
             sample_files=("%m%d%y_%H%M%S_OD600.xls",),
+            may_delete_files=True,
         ),
         Pc(
             "microplate-washer-d",
@@ -145,6 +152,7 @@ PCS: dict[str, Pc] = {
                 "Growth_%Y%m%d_%H%M%S/temperature.csv",
                 "Growth_%Y%m%d_%H%M%S/shaking.csv",
             ),
+            may_delete_files=True,
         ),
     )
 }
@@ -158,4 +166,5 @@ WINDOWS_PC = Pc(
     run_pattern=_FOLDER_IS_RUN,
     sample_files=("Run_%Y%m%d_%H%M%S/readings.csv", "Run_%Y%m%d_%H%M%S/summary.csv"),
     windows=True,
+    may_delete_files=True,
 )

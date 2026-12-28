@@ -16,6 +16,8 @@ State           `up`                                                   `down`
 `GONE`          An error: only a new deploy brings it back             Nothing
 ==============  =====================================================  =====================
 
+`resume` does what `up` does, except that it leaves a machine that is `READY` alone.
+
 The nightly schedule turns both machines off too (infra/test-watchers.yaml).
 """
 

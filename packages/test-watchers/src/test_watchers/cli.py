@@ -5,12 +5,14 @@ import subprocess
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
+from functools import cache
 from typing import Any
 from urllib.parse import quote
 
 import click
 
 from test_watchers.api import Api, ApiError, shown
+from test_watchers.aws import DOCS
 from test_watchers.containers import PcOff
 from test_watchers.local import Local
 from test_watchers.pcs import PCS, WINDOWS_PC, Pc
@@ -19,6 +21,8 @@ from test_watchers.states import RECIPES, Recipe, Shown, State
 
 # More than one try of the slowest recipe.
 _WAIT_SECONDS = 240
+# How long the PCs may take to come back once their machines are on.
+_RESUME_SECONDS = 5 * 60
 
 
 type Environment = Local | Staging
@@ -48,7 +52,7 @@ class _Group(click.Group):
             raise click.ClickException(f"{exc}. {exc.hint}".rstrip()) from exc
         except PcOff as exc:
             raise click.ClickException(
-                f"The test watcher isn't running. Start it with `up`. ({exc})"
+                f"The test watcher isn't running. Start it with `{exc.start_with}`. ({exc})"
             ) from exc
         except FileNotFoundError as exc:
             raise click.ClickException(f"{exc.filename} isn't installed.") from exc
@@ -85,6 +89,52 @@ def up(env: Environment, ref: str | None) -> None:
         return looks.keys() == env.pcs.keys() and not _slow_ones(looks)
 
     _wait(all_online, env, lambda: "; ".join(_slow_ones(looks)) or "A machine doesn't answer")
+    _print_status(env)
+
+
+@cli.command()
+@env_option
+def resume(env: Environment) -> None:
+    """Turn staging's machines on again, with the files that are on the PCs."""
+    if isinstance(env, Local):
+        raise click.ClickException(
+            "`resume` is for staging. Local test watchers come back by themselves when Docker "
+            "does, unless `down` deleted them. Then run `up`."
+        )
+    env.api.instruments()
+    env.resume()
+    click.echo("Waiting for the watchers to come back…")
+    not_back: list[str] = []
+
+    @cache
+    def warn_once(what: str) -> None:
+        click.echo(what, err=True)
+
+    def all_back() -> bool:
+        looks = env.looks(warn_once)
+        # A PC that was just switched on goes to `online`. Any other state is one that someone has
+        # asked for since, and stays.
+        going_online = {
+            pc: look for pc, look in looks.items() if look and look["wanted"] == State.ONLINE
+        }
+        # Unlike after `up`, a PC that is off can still be starting.
+        no_answer = [f"{pc}: no answer" for pc in env.pcs if looks.get(pc) is None]
+        not_back[:] = [*no_answer, *_slow_ones(going_online)]
+        if not_back:
+            # After the look, so that a machine that went off during it isn't taken for a slow one.
+            env.check_still_on()
+        return not not_back
+
+    _look_until(
+        all_back,
+        env,
+        _RESUME_SECONDS,
+        lambda: (
+            f"Not back after {_RESUME_SECONDS // 60} minutes: {'; '.join(not_back)}. If nothing is "
+            "installed, or `down` was run, run `up`, which starts with empty watch folders. "
+            f"If not, {DOCS} says how to look at a machine."
+        ),
+    )
     _print_status(env)
 
 
@@ -152,7 +202,7 @@ def _is_reached(look: dict[str, Any]) -> bool:
     return look["reached_at"] is not None
 
 
-def _slow_ones(looks: dict[str, dict[str, Any] | None]) -> list[str]:
+def _slow_ones(looks: Mapping[str, dict[str, Any] | None]) -> list[str]:
     """The PCs that aren't where they should be yet, and why."""
     return [
         f"{pc}: {look['problem'] or 'it is still at it'}"
@@ -226,13 +276,31 @@ def _wait[T](
     *,
     is_done: Callable[[T], bool] = bool,
 ) -> T:
-    deadline = time.monotonic() + _WAIT_SECONDS
+    """Wait for the program on a PC. *problem* says what keeps it."""
+    return _look_until(
+        look,
+        env,
+        _WAIT_SECONDS,
+        lambda: (
+            f"This took too long. {problem()}. The program on the PC keeps trying. "
+            "See `test-watchers status`."
+        ),
+        is_done=is_done,
+    )
+
+
+def _look_until[T](
+    look: Callable[[], T],
+    env: Environment,
+    seconds: float,
+    error: Callable[[], str],
+    *,
+    is_done: Callable[[T], bool] = bool,
+) -> T:
+    deadline = time.monotonic() + seconds
     while not is_done(result := look()):
         if time.monotonic() >= deadline:
-            raise click.ClickException(
-                f"This took too long. {problem()}. The program on the PC keeps trying. "
-                "See `test-watchers status`."
-            )
+            raise click.ClickException(error())
         time.sleep(env.pause)
     return result
 

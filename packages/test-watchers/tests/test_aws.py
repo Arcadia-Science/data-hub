@@ -472,12 +472,53 @@ def test_up_checks_everything_before_it_turns_a_machine_on(
     assert fake.log == []
 
 
-def test_a_machine_that_is_off(command: Any, fake: FakeAws) -> None:
-    fake.power["i-windows"] = "stopped"
-    result = command("set", WINDOWS_PC.instrument_id, "stopped")
+@pytest.mark.parametrize("arguments", [("set", "stopped"), ("drop-files",)])
+@pytest.mark.parametrize(
+    ("power", "expected"),
+    [
+        ("stopped", "Start it with `resume`. (the Windows machine is off)"),
+        ("stopping", "Start it with `resume`. (the Windows machine is shutting down)"),
+        ("pending", "Start it with `resume`. (the Windows machine is starting)"),
+        ("terminated", "Start it with `up`. (the Windows machine is gone)"),
+    ],
+)
+def test_a_machine_that_is_not_on(
+    command: Any, fake: FakeAws, arguments: tuple[str, ...], power: str, expected: str
+) -> None:
+    """`up` would empty the watch folders, so it is only named where nothing is left to keep."""
+    fake.power["i-windows"] = power
+    fake.due["i-windows"] = fake.now + timedelta(minutes=1)
+    name, *rest = arguments
+    result = command(name, WINDOWS_PC.instrument_id, *rest)
     assert result.exit_code == 1
-    assert "Start it with `up`. (the Windows machine is off)" in result.output
+    assert expected in result.output
     assert fake.sent == []
+
+
+@pytest.mark.parametrize(
+    ("instrument", "wrote", "expected"),
+    [
+        (WINDOWS_PC.instrument_id, "Nothing is installed\nAt C:\\script.ps1:2 char:1", "up"),
+        ("jolene-fplc", "Error response from daemon: No such container: test-watcher-x", "up"),
+        ("jolene-fplc", "/script.sh: 1: docker: not found", "up"),
+        ("jolene-fplc", "/script.sh: line 1: docker: command not found", "up"),
+        # The machine has just been turned on.
+        ("jolene-fplc", "Error response from daemon: container 0a1b is not running", "resume"),
+        ("jolene-fplc", "Cannot connect to the Docker daemon", "resume"),
+    ],
+)
+def test_a_pc_that_is_off_on_a_machine_that_is_on(
+    command: Any, fake: FakeAws, instrument: str, wrote: str, expected: str
+) -> None:
+    fake.results["command-1"] = {
+        "Status": "Failed",
+        "StatusDetails": "Failed",
+        "StandardOutputContent": "",
+        "StandardErrorContent": wrote,
+    }
+    result = command("drop-files", instrument)
+    assert result.exit_code == 1
+    assert f"Start it with `{expected}`. ({wrote}" in result.output
 
 
 def test_status_says_which_machine_is_off(command: Any, fake: FakeAws) -> None:
@@ -591,6 +632,175 @@ def test_up_goes_on_when_a_machine_misses_a_look(
     assert result.output.count("online, settings applied. Asked for online") == 11
     # It looked again before it said that all are online.
     assert len(fake.sent) == 8
+
+
+class Pcs:
+    """What each PC answers to a look, in place of the containers and of Windows. A PC that isn't
+    in it is off."""
+
+    def __init__(self, fake: FakeAws) -> None:
+        online = {"wanted": "online", "reached_at": "2026-01-01T00:00:00+00:00", "problem": None}
+        self.looks: dict[str, dict[str, Any]] = {name: dict(online) for name in Staging.pcs}
+        self._fake = fake
+        fake.results = cast("Any", self)
+
+    def get(self, command_id: str, _done: dict[str, Any]) -> dict[str, Any]:
+        """What the command printed that was sent last."""
+        script = self._fake.sent[int(command_id.removeprefix("command-")) - 1]
+        windows = self.looks.get(WINDOWS_PC.instrument_id)
+        lines = [f"{name}\t{json.dumps(self.looks[name])}" for name in PCS if name in self.looks]
+        output = "\n".join(lines)
+        if script["InstanceIds"] == ["i-windows"]:
+            if windows is None:
+                return {
+                    "Status": "Failed",
+                    "StatusDetails": "Failed",
+                    "StandardOutputContent": "",
+                    "StandardErrorContent": "Nothing is installed",
+                }
+            output = json.dumps(windows)
+        return {"Status": "Success", "StandardOutputContent": output}
+
+
+@pytest.fixture
+def pcs(command: Any, fake: FakeAws, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """All 11 PCs, online. The command waits for them in the time of the stand-in too."""
+    monkeypatch.setattr("test_watchers.cli.time", staging.time)
+    yield Pcs(fake)
+    # Whatever it finds, `resume` only ever looks at the PCs.
+    looks = {looks_script(PCS), talk_script(WINDOWS_PC.instrument_id, "look-without-answers")}
+    assert {script for each in fake.sent for script in each["Parameters"]["commands"]} <= looks
+    assert "stop" not in [step for step, _ in fake.log]
+
+
+def _starts(fake: FakeAws) -> list[str]:
+    return [name for step, name in fake.log if step == "start"]
+
+
+def test_resume_turns_on_machines_that_are_off(command: Any, fake: FakeAws, pcs: Pcs) -> None:
+    fake.power = dict.fromkeys(fake.power, "stopped")
+    result = command("resume")
+    assert result.exit_code == 0, result.output
+    assert _starts(fake) == ["i-linux", "i-windows"]
+    assert result.output.count("online, settings applied. Asked for online") == 11
+
+
+def test_resume_waits_for_a_shutdown_and_then_turns_the_machine_on(
+    command: Any, fake: FakeAws, pcs: Pcs
+) -> None:
+    fake.power["i-linux"] = "stopping"
+    fake.due["i-linux"] = off_at = fake.now + timedelta(minutes=2)
+    result = command("resume")
+    assert result.exit_code == 0, result.output
+    assert _starts(fake) == ["i-linux"]
+    assert fake.launched["i-linux"] >= off_at
+
+
+def test_resume_waits_for_a_machine_that_is_starting(command: Any, fake: FakeAws, pcs: Pcs) -> None:
+    fake.power["i-windows"], fake.launched["i-windows"] = "pending", fake.now
+    fake.due["i-windows"] = on_at = fake.now + timedelta(seconds=30)
+    result = command("resume")
+    assert result.exit_code == 0, result.output
+    assert "Windows machine: starting" in result.output
+    assert _starts(fake) == []
+    assert fake.now > on_at
+
+
+def test_resume_leaves_machines_and_parked_pcs_alone(command: Any, fake: FakeAws, pcs: Pcs) -> None:
+    pcs.looks["jolene-fplc"]["wanted"] = "stopped"
+    # Someone is putting this one into a state right now.
+    pcs.looks[WINDOWS_PC.instrument_id] |= {"wanted": "unresponsive", "reached_at": None}
+    started = fake.now
+    result = command("resume")
+    assert result.exit_code == 0, result.output
+    assert _starts(fake) == []
+    assert "Asked for stopped" in result.output and "Asked for unresponsive" in result.output
+    assert fake.now == started
+
+
+def test_resume_gives_the_pcs_their_time_once_the_machines_are_on(
+    command: Any, fake: FakeAws, pcs: Pcs
+) -> None:
+    """However long a machine took to turn off and on before."""
+    fake.power["i-linux"] = "stopping"
+    fake.due["i-linux"] = fake.now + timedelta(minutes=10)
+    back = pcs.looks.pop("jolene-fplc")
+
+    def come_back() -> None:
+        if fake.now >= fake.launched["i-linux"] + timedelta(minutes=5) and _starts(fake):
+            pcs.looks["jolene-fplc"] = back
+
+    fake.on_sleep = come_back
+    result = command("resume")
+    assert result.exit_code == 0, result.output
+
+
+def test_resume_says_that_a_machine_was_deleted(command: Any, fake: FakeAws, pcs: Pcs) -> None:
+    fake.power["i-linux"] = "terminated"
+    result = command("resume")
+    assert result.exit_code == 1
+    assert "The Linux machine was deleted. An admin has to run" in result.output
+    assert fake.sent == []
+
+
+def test_resume_waits_for_pcs_that_do_not_answer_yet(command: Any, fake: FakeAws, pcs: Pcs) -> None:
+    """One container isn't up, the program in another has just started, and Windows isn't ready."""
+    back = {name: pcs.looks.pop(name) for name in ("jolene-fplc", WINDOWS_PC.instrument_id)}
+    starting = {"wanted": "online", "reached_at": None, "problem": "The PC is starting"}
+    back["hina-microscope"] = pcs.looks["hina-microscope"]
+    pcs.looks["hina-microscope"] = starting
+    started = fake.now
+
+    def come_back() -> None:
+        # One after the other, a minute apart.
+        for minutes, name in enumerate(back, start=1):
+            if fake.now >= started + timedelta(minutes=minutes):
+                pcs.looks[name] = back[name]
+
+    fake.on_sleep = come_back
+    result = command("resume")
+    assert result.exit_code == 0, result.output
+    assert timedelta(minutes=3) <= fake.now - started < timedelta(minutes=4)
+    assert result.output.count("online, settings applied. Asked for online") == 11
+    # Not once for each look.
+    assert result.output.count("Nothing is installed") == 1
+
+
+def test_resume_gives_up_on_a_pc_that_does_not_come_back(
+    command: Any, fake: FakeAws, pcs: Pcs
+) -> None:
+    del pcs.looks["jolene-fplc"]
+    started = fake.now
+    result = command("resume")
+    assert result.exit_code == 1
+    assert "Not back after 5 minutes: jolene-fplc: no answer. If nothing is" in result.output
+    assert "`down` was run, run `up`, which starts with empty watch folders" in result.output
+    assert timedelta(minutes=5) <= fake.now - started < timedelta(minutes=6)
+
+
+@pytest.mark.parametrize("minutes", [0, 3])
+def test_resume_stops_when_a_machine_is_turned_off_while_it_waits(
+    command: Any, fake: FakeAws, pcs: Pcs, minutes: int
+) -> None:
+    """At 8 pm, or with someone's `down`. `up` would empty the folders, so it isn't named. The
+    first time, Linux goes off while Windows is still starting."""
+    fake.power["i-windows"], fake.launched["i-windows"] = "pending", fake.now
+    fake.due["i-windows"] = fake.now + timedelta(seconds=30)
+    del pcs.looks["jolene-fplc"]
+    off_at = fake.now + timedelta(minutes=minutes)
+
+    def power_off() -> None:
+        if fake.now >= off_at and fake.power["i-linux"] == "running":
+            fake.power["i-linux"] = "stopping"
+            fake.due["i-linux"] = fake.now + timedelta(minutes=2)
+
+    fake.on_sleep = power_off
+    result = command("resume")
+    assert result.exit_code == 1
+    assert "The Linux machine was turned off while its PCs were coming back" in result.output
+    assert "Run `resume` again." in result.output and "`up`" not in result.output
+    assert _starts(fake) == []
+    assert fake.now - off_at < timedelta(minutes=2)
 
 
 def test_a_command_that_failed_says_what_it_wrote() -> None:

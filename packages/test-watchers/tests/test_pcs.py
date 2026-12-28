@@ -53,6 +53,16 @@ def test_the_windows_pc_is_the_instrument_that_only_staging_has() -> None:
     assert WINDOWS_PC.instrument_id not in PCS
 
 
+def test_only_four_pcs_may_delete_files() -> None:
+    """The others keep the watcher's own rule against it, so that it gets tested too."""
+    assert {pc.instrument_id for pc in [*PCS.values(), WINDOWS_PC] if pc.may_delete_files} == {
+        "windows-test-pc",
+        "agilent-4150-tapestation",
+        "shaker-incubator-e",
+        "spectramax-id5-plate-reader",
+    }
+
+
 @pytest.mark.parametrize("pc", [*PCS.values(), WINDOWS_PC], ids=lambda pc: pc.instrument_id)
 def test_the_watcher_accepts_the_settings_and_finds_the_sample_files(pc: Pc) -> None:
     instrument = instrument_from_settings(pc.instrument_id, pc.settings(Path("/data")))

@@ -32,7 +32,11 @@ DOWN = (*_COMPOSE, "down", "--remove-orphans")
 
 
 class PcOff(Exception):
-    """The PC isn't running."""
+    """The PC isn't running. *start_with* is the command that starts it."""
+
+    def __init__(self, why: str, start_with: str = "up") -> None:
+        super().__init__(why)
+        self.start_with = start_with
 
 
 def _name(instrument_id: str) -> str:

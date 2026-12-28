@@ -7,8 +7,8 @@ import re
 import shlex
 import subprocess
 import time
-from collections.abc import Iterable
-from functools import cached_property
+from collections.abc import Callable, Iterable
+from functools import cached_property, partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -49,6 +49,8 @@ _INSTALL_SECONDS = 40 * 60
 
 _IF_INSTALLED = f"if (-not (Test-Path '{CURRENT}')) {{ throw 'Nothing is installed' }}"
 _WINDOWS_PYTHON = f"& (Get-Content '{CURRENT}')"
+# What a machine answers that was never installed or, on Linux, whose containers `down` deleted.
+_NOTHING_THERE = re.compile(r"Nothing is installed|No such container|docker: (command )?not found")
 
 
 def app_url(text: str) -> str:
@@ -126,6 +128,10 @@ def stop_script(machine: str) -> str:
     return f"if command -v docker >/dev/null; then {shlex.join(containers.DOWN)}; fi"
 
 
+def _warn(what: str) -> None:
+    click.echo(what, err=True)
+
+
 class Staging:
     """`--env staging`. `local.Local` is the other one.
 
@@ -179,6 +185,20 @@ class Staging:
         scripts = {machine: install_script(machine.name, commit, self.url) for machine in machines}
         bring_up(scripts)
 
+    def resume(self) -> None:
+        """Turn the machines on. What is installed on them starts by itself, with its files."""
+        turn_on(self._machines)
+
+    def check_still_on(self) -> None:
+        """An error if a machine was turned off since `resume` turned it on. It isn't turned on
+        again, because that could undo someone's `down`."""
+        for machine in self._machines:
+            if machine.state() not in (MachineState.READY, MachineState.STARTING):
+                raise click.ClickException(
+                    f"The {machine.name} machine was turned off while its PCs were coming back. "
+                    "Run `resume` again."
+                )
+
     def down(self) -> None:
         for machine in self._machines:
             state = machine.state()
@@ -206,12 +226,13 @@ class Staging:
         """`look`, once there is news of *request*. The PC waits for that and not the command."""
         return json.loads(self._talk(instrument_id, "follow", request))
 
-    def looks(self) -> dict[str, dict[str, Any] | None]:
+    def looks(self, warn: Callable[[str], None] = _warn) -> dict[str, dict[str, Any] | None]:
         """What `look` returns for each PC, or None for one that is off. The PCs of a machine that
-        is on and didn't answer are left out."""
+        is on and didn't answer are left out. *warn* gets what is wrong with a machine."""
         looks: dict[str, dict[str, Any] | None] = dict.fromkeys(self.pcs)
         for machine in self._machines:
-            if not self._says_it_is_on(machine):
+            if (state := machine.state()) is not MachineState.READY:
+                warn(f"The {machine.name} machine is {state}.")
                 continue
             # What can still be found out about the other machine is worth showing.
             try:
@@ -222,28 +243,27 @@ class Staging:
                     name, _, look = line.partition("\t")
                     looks[name] = json.loads(look)
             except (CommandFailed, NoAnswer, PcOff) as exc:
-                click.echo(f"{machine.name} machine: {exc}", err=True)
+                warn(f"{machine.name} machine: {exc}")
                 if isinstance(exc, NoAnswer):
                     for name, pc in self.pcs.items():
                         if pc.windows == (machine.name == "Windows"):
                             del looks[name]
         return looks
 
-    def _says_it_is_on(self, machine: Machine) -> bool:
-        if (state := machine.state()) is MachineState.READY:
-            return True
-        click.echo(f"The {machine.name} machine is {state}.", err=True)
-        return False
-
     def _talk(self, instrument_id: str, *command: str) -> str:
         linux, windows = self._machines
         machine = windows if self.pcs[instrument_id].windows else linux
         if not machine.is_on():
-            raise PcOff(f"the {machine.name} machine is off")
+            state = machine.state()
+            start_with = "up" if state is MachineState.GONE else "resume"
+            raise PcOff(f"the {machine.name} machine is {state}", start_with)
         try:
             return machine.run(talk_script(instrument_id, *command))
         except CommandFailed as exc:
-            raise PcOff(str(exc)) from exc
+            # The PC can still be starting. `up` would empty its watch folder, and `resume` waits
+            # for it, and says so if only `up` helps.
+            start_with = "up" if _NOTHING_THERE.search(str(exc)) else "resume"
+            raise PcOff(str(exc), start_with) from exc
 
 
 def bring_up(scripts: dict[Machine, str]) -> None:
@@ -253,6 +273,45 @@ def bring_up(scripts: dict[Machine, str]) -> None:
     was sent by itself.
     """
     installing: dict[Machine, str] = {}
+    started = time.monotonic()
+
+    def step(machine: Machine, say: Callable[[str], None]) -> bool:
+        if machine not in installing:
+            if _is_ready(machine, say, started):
+                say("installing")
+                installing[machine] = machine.send(scripts[machine], _INSTALL_SECONDS)
+            return False
+        if _is_installed(machine, installing[machine]):
+            say("installed")
+            return True
+        if time.monotonic() - started > _POWER_SECONDS + _INSTALL_SECONDS:
+            raise click.ClickException(
+                f"The install on the {machine.name} machine doesn't end. {DOCS} says how "
+                "to look at it."
+            )
+        return False
+
+    _repeat(step, scripts)
+
+
+def turn_on(machines: Iterable[Machine]) -> None:
+    """Turn each machine on that isn't, and wait until both take commands. It sends none."""
+    started = time.monotonic()
+
+    def step(machine: Machine, say: Callable[[str], None]) -> bool:
+        if not _is_ready(machine, say, started):
+            return False
+        say(MachineState.READY)
+        return True
+
+    _repeat(step, machines)
+
+
+def _repeat(
+    step: Callable[[Machine, Callable[[str], None]], bool], machines: Iterable[Machine]
+) -> None:
+    """Take *step* for each machine again and again, until it returns True for all of them. What
+    it says about a machine is printed when that is news."""
     said: dict[Machine, str] = {}
 
     def say(machine: Machine, what: str) -> None:
@@ -260,39 +319,33 @@ def bring_up(scripts: dict[Machine, str]) -> None:
             said[machine] = what
             click.echo(f"{machine.name} machine: {what}")
 
-    left = list(scripts)
-    started = time.monotonic()
+    left = list(machines)
     while left:
-        for machine in list(left):
-            if machine in installing:
-                if _is_installed(machine, installing[machine]):
-                    left.remove(machine)
-                    say(machine, "installed")
-                elif time.monotonic() - started > _POWER_SECONDS + _INSTALL_SECONDS:
-                    raise click.ClickException(
-                        f"The install on the {machine.name} machine doesn't end. {DOCS} says how "
-                        "to look at it."
-                    )
-                continue
-            state = machine.state()
-            say(machine, "installing" if state is MachineState.READY else state)
-            match state:
-                case MachineState.READY:
-                    installing[machine] = machine.send(scripts[machine], _INSTALL_SECONDS)
-                case MachineState.OFF:
-                    machine.turn_on()
-                case MachineState.GONE:
-                    raise click.ClickException(
-                        f"The {machine.name} machine was deleted. An admin has to run "
-                        "`make test-watchers-teardown` and `make test-watchers-deploy`."
-                    )
-            if machine not in installing and time.monotonic() - started > _POWER_SECONDS:
-                raise click.ClickException(
-                    f"The {machine.name} machine is still {state} after "
-                    f"{_POWER_SECONDS // 60} minutes. {DOCS} says how to look at it."
-                )
+        left = [machine for machine in left if not step(machine, partial(say, machine))]
         if left:
             time.sleep(5)
+
+
+def _is_ready(machine: Machine, say: Callable[[str], None], started: float) -> bool:
+    """Whether *machine* takes commands. If it is off, this turns it on. *started* is when the
+    wait for it began."""
+    state = machine.state()
+    if state is MachineState.READY:
+        return True
+    say(state)
+    if state is MachineState.OFF:
+        machine.turn_on()
+    if state is MachineState.GONE:
+        raise click.ClickException(
+            f"The {machine.name} machine was deleted. An admin has to run "
+            "`make test-watchers-teardown` and `make test-watchers-deploy`."
+        )
+    if time.monotonic() - started > _POWER_SECONDS:
+        raise click.ClickException(
+            f"The {machine.name} machine is still {state} after "
+            f"{_POWER_SECONDS // 60} minutes. {DOCS} says how to look at it."
+        )
+    return False
 
 
 def _is_installed(machine: Machine, command_id: str) -> bool:

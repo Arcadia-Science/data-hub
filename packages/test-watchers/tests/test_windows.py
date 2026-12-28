@@ -8,6 +8,7 @@ import itertools
 import subprocess
 import sys
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -17,6 +18,8 @@ from dotenv import dotenv_values
 
 from data_hub_watcher import service
 from test_watchers import windows
+from test_watchers.machine import main as run_on_the_machine
+from test_watchers.pcs import WINDOWS_PC
 from test_watchers.process import watcher_variables
 from test_watchers.windows import WindowsWatcher
 
@@ -195,7 +198,8 @@ def test_switching_names_the_new_version_before_it_ends_the_old_one(
         done.append(script)
 
     monkeypatch.setattr(windows, "_powershell", powershell)
-    windows.switch("https://datahub.example.org", watcher_variables("staging", "dhub_secret"))
+    variables = watcher_variables("staging", "dhub_secret", may_delete_files=False)
+    windows.switch("https://datahub.example.org", variables)
     assert done == [windows._END_PROGRAM, windows._START_PROGRAM]
     # The new version starts at `online`, with no files.
     assert not (tmp_path / "run").exists() and not (tmp_path / "files").exists()
@@ -204,6 +208,20 @@ def test_switching_names_the_new_version_before_it_ends_the_old_one(
     assert variables["TEST_WATCHER_APP_URL"] == "https://datahub.example.org"
     # The setting that keeps the watcher from updating itself.
     assert variables["DATA_HUB_WATCHER_UPDATE_IDLE_TICKS"] == "999999999"
+
+
+@pytest.mark.parametrize("may_delete", [True, False])
+def test_the_windows_service_may_delete_files_only_if_its_pc_may(
+    machine: FakeWindows, monkeypatch: pytest.MonkeyPatch, may_delete: bool
+) -> None:
+    monkeypatch.setattr(windows, "_powershell", lambda _: None)
+    monkeypatch.setenv("TEST_WATCHERS_TOKEN", "dhub_secret")
+    pc = replace(WINDOWS_PC, may_delete_files=may_delete)
+    monkeypatch.setattr("test_watchers.machine.WINDOWS_PC", pc)
+    run_on_the_machine(["switch", "https://datahub.example.org"])
+    variables = dotenv_values(windows._ENV_FILE)
+    allowed = "1" if may_delete else None
+    assert variables.get("DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION") == allowed
 
 
 @pytest.mark.parametrize(
