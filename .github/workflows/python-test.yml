@@ -10,6 +10,10 @@ on:
       - lambda/**
       - packages/**
       - watcher/**
+      # packages/test-watchers compares its pretend PCs with the seeded instruments.
+      - web/lib/db/seed.ts
+      # Its tests also read what the machines' role allows.
+      - infra/test-watchers.yaml
       - docs/site/src/lib/cli-catalog.snapshot.json
       - pyproject.toml
       - uv.lock
@@ -23,6 +27,10 @@ on:
       - lambda/**
       - packages/**
       - watcher/**
+      # packages/test-watchers compares its pretend PCs with the seeded instruments.
+      - web/lib/db/seed.ts
+      # Its tests also read what the machines' role allows.
+      - infra/test-watchers.yaml
       - docs/site/src/lib/cli-catalog.snapshot.json
       - pyproject.toml
       - uv.lock

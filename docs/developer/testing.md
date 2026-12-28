@@ -10,9 +10,9 @@ run in GitHub Actions.
 
 | Command | Package(s) | What it runs |
 | --- | --- | --- |
-| `make py-test-unit` | `lambda/`, `watcher/`, `packages/shared/` | pytest in [parallel](#parallel-runs) (`-n auto`), excluding `@pytest.mark.integration` — no Postgres or server. The wheel-build tests in `packages/shared/` need `uv` on the PATH, and network access when the `uv` cache is cold |
+| `make py-test-unit` | `lambda/`, `watcher/`, `packages/shared/`, `packages/test-watchers/` | pytest in [parallel](#parallel-runs) (`-n auto`), excluding `@pytest.mark.integration` — no Postgres or server. The wheel-build tests in `packages/shared/` need `uv` on the PATH, and network access when the `uv` cache is cold |
 | `make py-test-integration` | `lambda/`, `watcher/` | pytest, only `@pytest.mark.integration` — builds/starts Next.js against Postgres. It runs in one process, because the integration tests can't run in parallel |
-| `make py-test` | `lambda/`, `watcher/`, `packages/shared/` | `make py-test-unit`, then `make py-test-integration` |
+| `make py-test` | `lambda/`, `watcher/`, `packages/shared/`, `packages/test-watchers/` | `make py-test-unit`, then `make py-test-integration` |
 | `make py-test-e2e` | `watcher/e2e/` | The [end-to-end suite](#end-to-end-tests-of-the-watcher): the real watcher against the test server. Not part of `py-test`, and not run in pull requests |
 | `make fe-test-unit` | `web/` | Vitest `tests/unit/` + `tests/mcp/` — no Postgres, no server |
 | `make fe-test-integration` | `web/` | Vitest `tests/integration/` — builds/starts Next.js against Postgres |
@@ -712,6 +712,26 @@ much slower than the rest. It runs where a regression would otherwise reach lab 
 required job of the release workflow before a wheel is published, and by hand with
 `workflow_dispatch` on any branch. Pull requests get the catalog check, which is fast.
 See [CI and deployment](ci-and-deployment.md#watcher-end-to-end-tests-watcher-e2eyml).
+
+## Trying a watcher state by hand
+
+`uv run test-watchers set <instrument> <state> --env local` puts a real watcher into any state
+the app can show, in your local app. `--env staging` does the same [on staging](test-watchers-on-aws.md). Use it to look at a screen, not to test the watcher: the
+[end-to-end suite](#end-to-end-tests-of-the-watcher) does that.
+[Test watchers](local-development.md#test-watchers) has the commands and the list of states.
+
+The tool's own tests are in `packages/test-watchers/tests/` and run in `make py-test-unit`. They
+need neither Docker nor a server. `test_program.py` runs the program against a small stand-in for
+Data Hub and the watcher: every state from every other one, a reseed and a power cycle in each
+state, and a kill at each call and each write on the way to a state. `test_pcs.py` compares the
+pretend PCs with `SEED_INSTRUMENTS` in `web/lib/db/seed.ts`, so change `pcs.py` when you change a
+seeded instrument that is online.
+
+What runs on AWS is tested in three parts:
+
+- **Unit tests**, with stand-ins for AWS and Windows: `test_aws.py` has the machines' power states, the commands that are sent, the error messages and what the template allows. `test_windows.py` has the service, a restart and a switch to a new version.
+- **`watcher/e2e/test_test_watchers.py`**, on a real Windows. It runs the install script and then every state but `restarting` with the real service, against the test server. It asks Windows for a restart only to take that back. It installs the commit from GitHub, so push first. Start **Actions > Watcher end-to-end tests > Run workflow** on your branch. It runs in the job **Windows (service)**. A release of the watcher doesn't run it.
+- **By hand after a deploy**: AWS itself, and a real restart of Windows with `set windows-test-pc restarting`.
 
 ## In CI
 

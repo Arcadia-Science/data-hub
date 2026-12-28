@@ -15,6 +15,7 @@ import http.client
 import json
 import re
 import socket
+import ssl
 import struct
 import sys
 import threading
@@ -163,8 +164,10 @@ class FaultRule:
 class FaultProxy:
     """A threaded HTTP reverse proxy with switchable faults and a request log.
 
-    ``upstream`` is the server to forward to, such as ``http://127.0.0.1:3000``.
-    Clients talk to :attr:`base_url`. The port is chosen when the proxy first starts and
+    ``upstream`` is the server to forward to, such as ``http://127.0.0.1:3000``. The
+    certificate of an ``https://`` one is checked, and one that isn't trusted counts as a
+    server that can't be reached. Clients talk to :attr:`base_url`, which is always plain
+    HTTP and only reachable from this computer. The port is chosen when the proxy first starts and
     stays the same for the proxy's whole lifetime, including across
     :meth:`go_down` and :meth:`come_up`.
 
@@ -185,13 +188,15 @@ class FaultProxy:
 
     def __init__(self, upstream: str, *, upstream_timeout: float = 330.0) -> None:
         parts = urlsplit(upstream)
-        if parts.scheme != "http" or not parts.hostname:
-            raise ValueError(f"upstream must look like http://host:port, got {upstream!r}")
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(f"upstream must look like http(s)://host:port, got {upstream!r}")
         if parts.path not in ("", "/") or parts.query or parts.fragment:
             raise ValueError(f"upstream must not include a path or query, got {upstream!r}")
         self._upstream = upstream
         self._upstream_host = parts.hostname
-        self._upstream_port = parts.port or 80
+        # None for plain HTTP. The default context checks the certificate and the host name.
+        self._upstream_tls = ssl.create_default_context() if parts.scheme == "https" else None
+        self._upstream_port = parts.port or (443 if self._upstream_tls else 80)
         self._upstream_netloc = parts.netloc
         self._upstream_timeout = upstream_timeout
 
@@ -468,6 +473,12 @@ class FaultProxy:
                     rule.hits += 1
                     return rule
         return None
+
+    def _connect_upstream(self) -> http.client.HTTPConnection:
+        address, timeout = (self._upstream_host, self._upstream_port), self._upstream_timeout
+        if self._upstream_tls is None:
+            return http.client.HTTPConnection(*address, timeout=timeout)
+        return http.client.HTTPSConnection(*address, timeout=timeout, context=self._upstream_tls)
 
     # ------------------------------------------------------------------
     # Request log
@@ -815,9 +826,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 continue
             headers.append((name, value))
 
-        conn = http.client.HTTPConnection(
-            proxy._upstream_host, proxy._upstream_port, timeout=proxy._upstream_timeout
-        )
+        conn = proxy._connect_upstream()
         try:
             conn.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
             for name, value in headers:
