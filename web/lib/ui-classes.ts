@@ -3,13 +3,6 @@
 // strings.
 
 /**
- * The gray of the file pattern badges. Small labels such as "Deleted" and the
- * Add filter count use it too, so they read as the same kind of badge.
- */
-export const CODE_BADGE_COLORS =
-  "bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-100";
-
-/**
  * Pads a table's first and last columns so text lines up with the table's
  * footer instead of touching its border. Pass it as the `Table` className.
  */
@@ -18,6 +11,7 @@ export const TABLE_EDGE_PADDING =
 
 // biome-ignore lint/performance/noBarrelFile: the docs site can import these colors only from the shared folder.
 export {
+  CODE_BADGE_COLORS,
   GREEN_BADGE_COLORS,
   PENDING_BADGE_COLORS,
   SLATE_BADGE_COLORS,

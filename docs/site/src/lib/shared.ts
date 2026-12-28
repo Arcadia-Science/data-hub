@@ -31,3 +31,5 @@ export const gitConfig = {
   branch: "production",
   docsPath: "docs/site/content/docs",
 };
+
+export const githubUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;

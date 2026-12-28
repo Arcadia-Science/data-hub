@@ -277,7 +277,7 @@ To add a screenshot:
 3. Reference `![Alt text](/images/<name>.webp)` from a docs page. The docs site draws a browser frame around full windows and shows the light or dark image to match the reader's theme.
 4. Commit the new images and `docs/site/src/lib/screenshots.generated.ts`, which the script writes.
 
-A screenshot the script can't take, such as the Claude desktop app in `mcp.png`, is listed under `MANUAL_SHOTS` in the same file with the date it was taken. The pull request lists how old each one is.
+If a docs page needs a screenshot the script can't take, such as one of a desktop app, list it under `MANUAL_SHOTS` in the same file with the date it was taken. The pull request then lists how old it is. There are none at the moment.
 
 ## Where the seed lives
 
