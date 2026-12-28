@@ -8,7 +8,8 @@
     "./badge-colors": "./badge-colors.ts",
     "./plate-map-values": "./plate-map-values.ts",
     "./qpcr-melting-series": "./qpcr-melting-series.ts",
-    "./sparkline-geometry": "./sparkline-geometry.ts"
+    "./sparkline-geometry": "./sparkline-geometry.ts",
+    "./step-logic": "./step-logic.ts"
   },
   "peerDependencies": {
     "react": "^19.2.0"

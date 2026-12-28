@@ -1,7 +1,8 @@
 "use client";
 
-import { type ReactNode, useState } from "react";
-import { TwoColumns } from "./layout-parts";
+import type { ReactNode } from "react";
+import { HeldSteps } from "./held-steps";
+import { PageWidth, TwoColumns } from "./layout-parts";
 import { Scene } from "./scene";
 import { StepButton } from "./step-button";
 
@@ -49,64 +50,81 @@ export function SetupSteps({
   newRun: ReactNode;
   steps: readonly SetupStep[];
 }) {
-  // Starts on the last step, so the page looks finished without JavaScript.
   const lastStep = steps.length - 1;
-  const [step, setStep] = useState(lastStep);
 
   return (
-    <TwoColumns className="items-center">
-      <div className="flex flex-col gap-9">
-        {heading}
-        <ol>
-          {steps.map(({ name, where }, index) => (
-            <li key={name}>
-              <StepButton
-                aria-current={index === step ? "step" : undefined}
-                className="grid min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 py-3.5"
-                onClick={() => setStep(index)}
-                selected={index === step}
-              >
-                <span
-                  className={`text-[19px] tracking-[-0.02em] ${index === step ? "" : "text-fd-muted-foreground"}`}
+    <HeldSteps
+      className="pt-[70px] pb-20 moving:data-held:py-0"
+      count={steps.length}
+      minTime={380}
+    >
+      {({ showNext, showStep, step }) => (
+        <PageWidth className="held-wide:[zoom:var(--fit)]" data-held-content>
+          <TwoColumns className="items-center held-narrow:gap-3.5">
+            <div className="flex flex-col gap-9 held-narrow:gap-2.5">
+              {heading}
+              <ol>
+                {steps.map(({ name, where }, index) => (
+                  <li key={name}>
+                    <StepButton
+                      aria-current={index === step ? "step" : undefined}
+                      className="grid held-narrow:min-h-11 min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 held-narrow:py-1 py-3.5"
+                      current={step}
+                      index={index}
+                      onClick={() => showStep(index)}
+                      onLineEnd={showNext}
+                    >
+                      <span
+                        className={`text-[19px] unready:text-fd-muted-foreground tracking-[-0.02em] ${index === step ? "" : "text-fd-muted-foreground"}`}
+                      >
+                        {name}
+                      </span>
+                      <span className="font-normal text-fd-muted-foreground text-sm">
+                        {where}
+                      </span>
+                    </StepButton>
+                  </li>
+                ))}
+              </ol>
+              {guide}
+            </div>
+            <Scene
+              className="relative h-[600px] held-narrow:h-[464px] overflow-hidden held-narrow:rounded-[28px] rounded-[32px] bg-landing-amber held-narrow:[zoom:var(--fit)]"
+              data-held-scene
+              description={steps[step].description}
+            >
+              {steps.map(({ name, window }, index) => (
+                <div
+                  className="unready:invisible absolute held-narrow:top-[42px] top-[108px] left-1/2 h-[332px] held-narrow:h-[340px] w-[min(560px,88%)] -translate-x-1/2 ready:[transition:transform_700ms_var(--ease-landing),opacity_160ms]"
+                  key={name}
+                  style={windowStyle(index - step)}
                 >
-                  {name}
+                  {window}
+                </div>
+              ))}
+              <div
+                className="ready:landing-move unready:invisible absolute held-narrow:top-[240px] top-[312px] left-1/2 z-15 w-[min(440px,80%)] -translate-x-1/2"
+                style={{
+                  opacity: step === lastStep ? 1 : 0,
+                  transform: step === lastStep ? undefined : "translateY(40px)",
+                  // The run arrives after the last window is in place.
+                  transitionDelay: step === lastStep ? "700ms" : undefined,
+                }}
+              >
+                {newRun}
+              </div>
+              <div className="landing-shadow absolute held-narrow:inset-x-3 inset-x-7 bottom-7 held-narrow:bottom-4 z-20 flex flex-wrap held-narrow:flex-nowrap items-center justify-between gap-3 held-narrow:gap-2 rounded-xl border bg-card held-narrow:p-3 px-5 py-[18px]">
+                <span className="held-narrow:truncate font-medium held-narrow:text-sm">
+                  {instrument}
                 </span>
-                <span className="font-normal text-fd-muted-foreground text-sm">
-                  {where}
+                <span className="unready:invisible flex">
+                  {steps[step].status}
                 </span>
-              </StepButton>
-            </li>
-          ))}
-        </ol>
-        {guide}
-      </div>
-      <Scene
-        className="relative h-[600px] overflow-hidden rounded-[32px] bg-landing-amber"
-        description={steps[step].description}
-      >
-        {steps.map(({ name, window }, index) => (
-          <div
-            className="absolute top-[108px] left-1/2 h-[332px] w-[min(560px,88%)] -translate-x-1/2"
-            key={name}
-            style={windowStyle(index - step)}
-          >
-            {window}
-          </div>
-        ))}
-        <div
-          className="absolute top-[312px] left-1/2 z-15 w-[min(440px,80%)] -translate-x-1/2"
-          style={{
-            opacity: step === lastStep ? 1 : 0,
-            transform: step === lastStep ? undefined : "translateY(40px)",
-          }}
-        >
-          {newRun}
-        </div>
-        <div className="landing-shadow absolute inset-x-7 bottom-7 z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-5 py-[18px]">
-          <span className="font-medium">{instrument}</span>
-          {steps[step].status}
-        </div>
-      </Scene>
-    </TwoColumns>
+              </div>
+            </Scene>
+          </TwoColumns>
+        </PageWidth>
+      )}
+    </HeldSteps>
   );
 }

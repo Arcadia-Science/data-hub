@@ -73,7 +73,11 @@ export function OpenSource() {
  */
 function LayerStack() {
   return (
-    <div className="relative @min-[440px]:h-[540px] @min-[620px]:h-[656px] h-[430px] @min-[440px]:[--center:158px] @min-[440px]:[--gap:104px] @min-[440px]:[--label:322px] @min-[440px]:[--scale:0.7] @min-[620px]:[--center:226px] @min-[620px]:[--gap:122px] @min-[620px]:[--label:462px] @min-[620px]:[--scale:1] [--center:98px] [--gap:92px] [--label:204px] [--scale:0.45]">
+    <div
+      className="relative @min-[440px]:h-[540px] @min-[620px]:h-[656px] h-[430px] @min-[440px]:[--center:158px] @min-[440px]:[--gap:104px] @min-[440px]:[--label:322px] @min-[440px]:[--scale:0.7] @min-[620px]:[--center:226px] @min-[620px]:[--gap:122px] @min-[620px]:[--label:462px] @min-[620px]:[--scale:1] [--center:98px] [--gap:92px] [--label:204px] [--open:1] [--scale:0.45] moving:[--open:var(--stack,1)]"
+      data-scroll="stack"
+      suppressHydrationWarning
+    >
       {/* Bottom layer first, so that each one covers the one below it. */}
       {layers
         .map(({ drawing, edge, face, name }, index) => (
@@ -85,7 +89,7 @@ function LayerStack() {
       <ul>
         {layers.map(({ host, name }, index) => (
           <li
-            className="absolute right-0 left-(--label) flex -translate-y-1/2 flex-col gap-0.5"
+            className="absolute right-0 left-(--label) flex -translate-y-1/2 flex-col gap-0.5 moving:opacity-(--open)"
             key={name}
             style={{ top: `calc(50% + ${index - 1.5} * var(--gap))` }}
           >
@@ -129,7 +133,8 @@ function Layer({
       style={{
         backgroundColor: face,
         boxShadow: edgeShadow(edge),
-        transform: `translateY(calc(${level} * var(--gap))) scale(var(--scale)) perspective(1800px) rotateX(54deg) rotateZ(-38deg)`,
+        // The stack opens from 24% of its full spacing.
+        transform: `translateY(calc(${level} * var(--gap) * (0.24 + 0.76 * var(--open)))) scale(var(--scale)) perspective(1800px) rotateX(54deg) rotateZ(-38deg)`,
       }}
     >
       {children}
