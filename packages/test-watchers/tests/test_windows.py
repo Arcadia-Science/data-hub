@@ -4,6 +4,7 @@
 """
 
 from __future__ import annotations
+import itertools
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -26,6 +27,7 @@ class FakeWindows:
     def __init__(self) -> None:
         self.state = "stopped"
         self.restarts_failed_service = True
+        self.starts_service_at_boot = True
         self.stops_when_asked = True
         self.commands: list[list[str]] = []
         self.returncode = 0
@@ -35,6 +37,8 @@ class FakeWindows:
         self.commands.append(command)
         if command[:2] == ["sc.exe", "failure"]:
             self.restarts_failed_service = command[-1] != ""
+        if command[:2] == ["sc.exe", "config"]:
+            self.starts_service_at_boot = command[-1] != "demand"
         if command[0] == "taskkill.exe" and self.state != "stopped":
             self.state = "running" if self.restarts_failed_service else "stopped"
         return subprocess.CompletedProcess(command, self.returncode, "", "it said no")
@@ -83,12 +87,26 @@ def test_a_killed_service_stays_down(machine: FakeWindows) -> None:
     assert not watcher.running()
 
 
+def test_only_the_program_starts_the_service_after_a_restart(machine: FakeWindows) -> None:
+    """Windows does it two minutes later, and could undo a state that was asked for by then."""
+    WindowsWatcher().start()
+    assert not machine.starts_service_at_boot
+
+
 def test_a_service_that_is_starting_is_stopped_once_it_runs(machine: FakeWindows) -> None:
     machine.start()
     WindowsWatcher().stop()
     assert machine.state == "stopped"
     # Nothing to do now.
     WindowsWatcher().stop()
+
+
+def test_a_service_that_is_stopping_already_is_waited_for(machine: FakeWindows) -> None:
+    """Windows refuses a second stop. A program that was killed can have asked for the first."""
+    WindowsWatcher().start()
+    machine.stop()
+    WindowsWatcher().stop()
+    assert machine.state == "stopped"
 
 
 def test_a_service_that_does_not_stop_is_killed(machine: FakeWindows) -> None:
@@ -117,29 +135,40 @@ def test_a_restart_that_windows_refuses_is_an_error(machine: FakeWindows) -> Non
         windows.restart_pc()
 
 
+@pytest.mark.parametrize("returncode", [0, 1116])
+def test_a_restart_is_cancelled_if_there_is_one(machine: FakeWindows, returncode: int) -> None:
+    machine.returncode = returncode
+    windows.cancel_restart()
+    assert machine.commands == [["shutdown.exe", "/a"]]
+
+
+def test_a_restart_that_has_begun_cannot_be_cancelled(machine: FakeWindows) -> None:
+    machine.returncode = 1115
+    with pytest.raises(RuntimeError, match="it said no"):
+        windows.cancel_restart()
+
+
 class FakeRegistry:
-    """The part of the registry that is in memory."""
+    """The part of the registry that is in memory. `winreg` is Python's own, and has nothing to
+    create such a key with. `win32api` does, and `ty` knows the names in `winreg` only."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.keys: set[str] = set()
-        pywintypes, win32api, win32con = map(ModuleType, ("pywintypes", "win32api", "win32con"))
-        error = type("error", (Exception,), {})
-        handle = type("Handle", (), {"Close": lambda _: None})()
+        self.keys: dict[str, int] = {}
+        # Each change in the registry comes later than the one before.
+        times = itertools.count(1)
 
-        def open_key(_root: int, name: str, *_: Any) -> Any:
-            if name not in self.keys:
-                raise error
-            return handle
-
-        def create_key(_root: int, name: str, _access: int, *, Options: int) -> Any:
+        def create_key(_root: int, name: str, _access: int, *, Options: int) -> tuple[str, int]:
             assert Options == 1, "the key would still be there after a restart"
-            self.keys.add(name)
-            return handle, 1
+            if name not in self.keys:
+                self.keys[name] = next(times)
+            return name, 1
 
-        vars(pywintypes)["error"] = error
-        vars(win32api).update(RegOpenKeyEx=open_key, RegCreateKeyEx=create_key)
-        vars(win32con).update(HKEY_LOCAL_MACHINE=0, KEY_READ=0, REG_OPTION_VOLATILE=1)
-        for module in (pywintypes, win32api, win32con):
+        winreg, win32api = ModuleType("winreg"), ModuleType("win32api")
+        vars(winreg).update(HKEY_LOCAL_MACHINE=0, KEY_READ=0, REG_OPTION_VOLATILE=1)
+        vars(win32api).update(
+            RegCreateKeyEx=create_key, RegQueryInfoKey=lambda key: (0, 0, self.keys[key])
+        )
+        for module in (winreg, win32api):
             monkeypatch.setitem(sys.modules, module.__name__, module)
 
 

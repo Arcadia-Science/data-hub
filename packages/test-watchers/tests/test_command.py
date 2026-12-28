@@ -17,7 +17,7 @@ from test_watchers.containers import PcOff
 from test_watchers.local import Local, database_on_this_computer, token
 from test_watchers.pcs import PCS
 from test_watchers.process import watcher_variables
-from test_watchers.states import RECIPES, Shown, State
+from test_watchers.states import RECIPES, WINDOWS_RECIPES, Shown, State
 
 WEB_ENV = {
     "AUTH_SECRET": "a-secret-for-this-test",
@@ -262,3 +262,15 @@ def test_note(
 ) -> None:
     monkeypatch.setattr("test_watchers.cli._clock_time", lambda when: when.strftime("%H:%M"))
     assert note(now, look) == expected
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        (None, "Asked for restarting, and Windows restarts now"),
+        ("Windows refused to restart", "Asked for restarting, Windows refused to restart"),
+    ],
+)
+def test_the_note_of_a_windows_restart(problem: str | None, expected: str) -> None:
+    look = _look(State.RESTARTING, problem=problem)
+    assert note(RECIPES[State.ONLINE].shows, look, WINDOWS_RECIPES) == expected

@@ -26,6 +26,7 @@ ROOT = Path(r"C:\test-watcher")
 # Holds the path of the Python that runs the program. Text, because the command puts it in a script
 # on a computer that doesn't have Windows paths.
 CURRENT = r"C:\test-watcher\current.txt"
+# Has a folder for each time Windows has started since the last install.
 _RUN_FOLDER = ROOT / "run"
 _FILES_FOLDER = ROOT / "files"
 _CONFIG_FOLDER = ROOT / ".data-hub"
@@ -40,6 +41,8 @@ _RESTART_DELAY_SECONDS = 15
 # These mean that a restart is on its way already.
 _ERROR_SHUTDOWN_IN_PROGRESS = 1115
 _ERROR_SHUTDOWN_IS_SCHEDULED = 1190
+# This one means that there is no restart to cancel.
+_ERROR_NO_SHUTDOWN_IN_PROGRESS = 1116
 # Longer than the watcher's own limit for a stop (`STOP_BUDGET_SECONDS`).
 _STOP_SECONDS = 60
 
@@ -103,29 +106,28 @@ def _powershell(script: str) -> None:
 
 
 def run_folder() -> Path:
-    """The folder of `mailbox`, which has to be empty after Windows has restarted.
+    """The folder of `mailbox`: a new, empty one each time Windows has started.
 
     Everyone who opens it comes through here, so a command that is faster than the program after
     a restart doesn't see what was there before.
     """
-    import pywintypes
-    import win32api
-    import win32con
+    import winreg
 
-    try:
-        win32api.RegOpenKeyEx(win32con.HKEY_LOCAL_MACHINE, _BOOT_KEY, 0, win32con.KEY_READ).Close()
-    except pywintypes.error:
-        # In this order, so that a kill in between empties the folder again.
-        shutil.rmtree(_RUN_FOLDER, ignore_errors=True)
-        key, _ = win32api.RegCreateKeyEx(
-            win32con.HKEY_LOCAL_MACHINE,
-            _BOOT_KEY,
-            win32con.KEY_READ,
-            Options=win32con.REG_OPTION_VOLATILE,
-        )
-        key.Close()
-    _RUN_FOLDER.mkdir(parents=True, exist_ok=True)
-    return _RUN_FOLDER
+    import win32api
+
+    # The first one to come here after a restart creates the key, and the others open that one.
+    # Nothing changes it after that, so the time of its last change names one start of Windows.
+    # The constants are from `winreg`, because `win32con` doesn't have the last one.
+    key, _ = win32api.RegCreateKeyEx(
+        winreg.HKEY_LOCAL_MACHINE,
+        _BOOT_KEY,
+        winreg.KEY_READ,
+        Options=winreg.REG_OPTION_VOLATILE,
+    )
+    _keys, _values, changed_at = win32api.RegQueryInfoKey(key)
+    folder = _RUN_FOLDER / str(changed_at)
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
 
 
 def run_program() -> None:
@@ -153,6 +155,7 @@ def run_program() -> None:
             watch_folder=_FILES_FOLDER / "Data",
             run_folder=run_folder(),
             restart_pc=restart_pc,
+            cancel_restart=cancel_restart,
         ).run()
     except Exception:
         # Nobody sees what a scheduled task prints.
@@ -167,6 +170,13 @@ def restart_pc() -> None:
     )
     if result.returncode not in (0, _ERROR_SHUTDOWN_IN_PROGRESS, _ERROR_SHUTDOWN_IS_SCHEDULED):
         raise RuntimeError(f"Windows refused to restart: {result.stderr.strip()}")
+
+
+def cancel_restart() -> None:
+    """Take back what `restart_pc` asked for, if anything, while Windows is still up."""
+    result = subprocess.run(["shutdown.exe", "/a"], capture_output=True, text=True)
+    if result.returncode not in (0, _ERROR_NO_SHUTDOWN_IN_PROGRESS):
+        raise RuntimeError(f"Windows is restarting already: {result.stderr.strip()}")
 
 
 # -- the service --------------------------------------------------------------
@@ -223,20 +233,24 @@ class WindowsWatcher:
         # Windows restarts a service that failed after 60 and then 120 seconds. That could undo a
         # later state, and the program starts a dead watcher sooner itself.
         _run("sc.exe", "failure", SERVICE_NAME, "reset=", "0", "actions=", "")
+        # `service install` also has Windows start it about two minutes after a restart. Someone can
+        # have asked for a state without a running watcher by then. The program starts it at boot.
+        _run("sc.exe", "config", SERVICE_NAME, "start=", "demand")
         start_service()
         self._wait_while("start_pending")
 
     def stop(self) -> None:
         from data_hub_watcher.service import stop_service
 
-        if self.running():
-            self._wait_while("start_pending")
+        self._wait_while("start_pending")
+        # Not if it is stopping already, because Windows refuses that.
+        if self._state() == "running":
             stop_service()
-            try:
-                self._wait_while("running", "stop_pending")
-            except TimeoutError:
-                self.kill()
-                raise
+        try:
+            self._wait_while("running", "stop_pending")
+        except TimeoutError:
+            self.kill()
+            raise
 
     def kill(self) -> None:
         from data_hub_watcher.constants import SERVICE_NAME

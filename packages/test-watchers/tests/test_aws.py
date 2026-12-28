@@ -121,8 +121,11 @@ class FakeAws(Aws):
 
     def _stop_instances(self, InstanceIds: list[str]) -> dict[str, Any]:
         name = InstanceIds[0]
+        self._settle(name)
+        if self.power[name] == "pending":
+            raise refused("IncorrectInstanceState")
         self.log.append(("stop", name))
-        if self.power[name] in ("pending", "running"):
+        if self.power[name] == "running":
             self.power[name] = "stopping"
             self.due[name] = self.now + timedelta(minutes=2)
         return {}
@@ -558,6 +561,36 @@ def test_down_turns_off_a_machine_whose_watchers_will_not_stop(command: Any, fak
     fake.results["command-1"] = {"Status": "TimedOut", "StatusDetails": "DeliveryTimedOut"}
     assert command("down").exit_code == 0
     assert ("stop", "i-linux") in fake.log and ("stop", "i-windows") in fake.log
+
+
+def test_down_turns_off_machines_that_were_turned_on_a_moment_ago(
+    command: Any, fake: FakeAws
+) -> None:
+    """EC2 refuses that until they are on."""
+    fake.power = dict.fromkeys(fake.power, "pending")
+    fake.due = dict.fromkeys(fake.power, fake.now + timedelta(seconds=30))
+    result = command("down")
+    assert result.exit_code == 0, result.output
+    assert [name for step, name in fake.log if step == "stop"] == ["i-linux", "i-windows"]
+
+
+def test_up_goes_on_when_a_machine_misses_a_look(
+    command: Any, fake: FakeAws, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Staging, "pause", 0)
+    online = {"wanted": "online", "reached_at": "2026-01-01T00:00:00+00:00", "problem": None}
+    linux = "\n".join(f"{name}\t{json.dumps(online)}" for name in PCS)
+    missed = {"Status": "TimedOut", "StatusDetails": "DeliveryTimedOut"}
+    # The first two install. Then come a look at each machine, twice, and the two of the status.
+    fake.results["command-3"] = missed
+    for number, output in enumerate([json.dumps(online), linux] * 3, start=4):
+        fake.results[f"command-{number}"] = {"Status": "Success", "StandardOutputContent": output}
+    result = command("up")
+    assert result.exit_code == 0, result.output
+    assert "Linux machine is on but didn't answer" in result.output
+    assert result.output.count("online, settings applied. Asked for online") == 11
+    # It looked again before it said that all are online.
+    assert len(fake.sent) == 8
 
 
 def test_a_command_that_failed_says_what_it_wrote() -> None:

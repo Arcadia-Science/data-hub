@@ -21,12 +21,12 @@ For everyone, in this order:
 1. **Reseed staging** with the [Reseed staging workflow](ci-and-deployment.md#reseed-staging-reseed-stagingyml). It adds Windows Test PC. `up` refuses a Data Hub that doesn't have all 11 instruments.
 2. **Check which Slack channel staging posts new runs to.** Every run from `drop-files` is announced there.
 3. **Create the watchers' token.** Sign in to staging as an admin and create a token with the **Watcher** preset under **Settings → Access tokens**. Copy it.
-4. **Store it in AWS**, in `us-west-1`, as an encrypted parameter. `read` keeps it out of your shell's history. Paste the token and press Return after the first line:
+4. **Store it in AWS**, in `us-west-1`, as an encrypted parameter. This keeps it out of your shell's history and the list of running programs. Paste the token and press Return after the first line:
 
    ```sh
    read -rs WATCHER_TOKEN
-   aws ssm put-parameter --region us-west-1 --type SecureString \
-     --name /data-hub/test-watchers/watcher-token --value "$WATCHER_TOKEN"
+   printf %s "$WATCHER_TOKEN" | aws ssm put-parameter --region us-west-1 --type SecureString \
+     --name /data-hub/test-watchers/watcher-token --value file:///dev/stdin
    unset WATCHER_TOKEN
    ```
 
@@ -69,7 +69,7 @@ uv run test-watchers down --env staging                           # stop the wat
 ## What differs from local
 
 - **`unresponsive` and `never-checked-in` take their 5 and 15 minutes.** Local changes a time in the database to skip the wait. Staging never does that, and `set` says when the state will show.
-- **Windows Test PC really restarts.** `restarting` restarts Windows. The app shows Restarting, and Online again once Windows is back.
+- **Windows Test PC really restarts.** `restarting` restarts Windows. The app shows Restarting, and Online again once Windows is back. Another `set` in the seconds before Windows goes down cancels the restart.
 - **Windows Test PC has no `settings-unavailable`.** Something has to sit between the service and Data Hub for that, and nothing on that machine does.
 - **Watchers talk to Data Hub every 15 seconds** and not every 5, so a `set` that changes settings takes up to half a minute.
 - **The Lambda processes what `drop-files` uploads.** The files hold a line of text, so processing fails for instruments whose files it reads, such as the gel imager.
@@ -129,10 +129,10 @@ The watchers stay in the app as offline until the next reseed.
 The code is in [packages/test-watchers/](../../packages/test-watchers/):
 
 - **`aws.py`** has the power states of a machine as a table, and the calls to AWS. Nothing remembers a machine's state. It is worked out from AWS each time, so a command that was cut off can be run again.
-- **`staging.py`** builds the commands that run on the machines. They go through Systems Manager, with your own AWS sign-in. One that isn't delivered within 30 seconds never runs, so it can't arrive after a restart. A request is encoded as letters and digits, so nothing in it can be read as a command. The PC waits for an answer, not the command, so a `set` takes 3 or 4 round trips.
+- **`staging.py`** builds the commands that run on the machines. They go through Systems Manager, with your own AWS sign-in. One that isn't delivered within 30 seconds never runs, so it can't arrive after a restart. One that was running when a machine went off is run again once it is on, before any newer one. A request is encoded as letters and digits, so nothing in it can be read as a command. The PC waits for an answer, not the command, so a `set` takes 3 or 4 round trips.
 - **`install.sh` and `install.ps1`** install a version. They download the code of one commit from GitHub and prepare it next to the version that runs. The last step switches over: on Linux by recreating the containers, on Windows by changing the path in `C:\test-watcher\current.txt`. The scripts come from your checkout, and what they install from the branch.
-- **`windows.py`** is what only the Windows machine has. A scheduled task keeps the program running, and the program registers the service and drives it. It forgets what it was asked for when Windows restarts, because it keeps a marker in a part of the registry that is in memory.
-- **The Windows service has its automatic recovery turned off.** Windows would bring back a watcher 60 seconds after `unresponsive` killed it. The program starts a watcher that died by accident within seconds.
+- **`windows.py`** is what only the Windows machine has. A scheduled task keeps the program running, and the program registers the service and drives it. It forgets what it was asked for when Windows restarts, because it then writes to another folder. The folder is named after a key in the part of the registry that Windows keeps in memory.
+- **The Windows service has its automatic recovery turned off.** Windows would bring back a watcher 60 seconds after `unresponsive` killed it. The program starts a watcher that died by accident within seconds. Windows doesn't start the service at boot either, because it does that about two minutes late, when someone may have asked for another state. The program starts it.
 - **The machines accept no connections.** They may talk to Systems Manager and read the watchers' token. They don't use the AWS policy `AmazonSSMManagedInstanceCore`, because it allows reading every parameter in the account. The containers can't get at the Linux machine's AWS access.
 
 [Testing](testing.md#trying-a-watcher-state-by-hand) says how this is tested, and what can only be tried on AWS.

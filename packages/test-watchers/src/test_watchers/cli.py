@@ -77,12 +77,14 @@ def up(env: Environment, ref: str | None) -> None:
     looks: dict[str, dict[str, Any] | None] = {}
 
     def all_online() -> bool:
+        looks.clear()
         looks.update(env.looks())
         if off := [pc for pc, look in looks.items() if look is None]:
             raise PcOff(", ".join(off))
-        return not _slow_ones(looks)
+        # A machine that is busy can miss a look. Its PCs aren't in the answer then.
+        return looks.keys() == env.pcs.keys() and not _slow_ones(looks)
 
-    _wait(all_online, env, lambda: "; ".join(_slow_ones(looks)))
+    _wait(all_online, env, lambda: "; ".join(_slow_ones(looks)) or "A machine doesn't answer")
     _print_status(env)
 
 
@@ -246,7 +248,7 @@ def _print_status(env: Environment) -> None:
         what = "not in Data Hub"
         if name in instruments:
             now = shown(instruments[name])
-            what = f"{now}. {note(now, looks[name], pc.recipes)}"
+            what = f"{now}. {note(now, looks.get(name), pc.recipes)}"
         click.echo(f"{name:<{width}}  {what}")
 
 
@@ -265,7 +267,7 @@ def note(now: Shown, look: dict[str, Any] | None, recipes: Mapping[State, Recipe
         return f"{asked}, not there yet" + (f": {look['problem']}" if look["problem"] else "")
     recipe = recipes[wanted]
     if recipe.restarts_pc:
-        return f"{asked}, and Windows restarts now"
+        return f"{asked}, " + (look["problem"] or "and Windows restarts now")
     reached_at = datetime.fromisoformat(look["reached_at"])
     if now != recipe.shows:
         shown_at = reached_at + recipe.shown_after

@@ -71,6 +71,7 @@ class Program:
         watch_folder: Path,
         run_folder: Path,
         restart_pc: Callable[[], None] | None = None,
+        cancel_restart: Callable[[], None] | None = None,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
     ) -> None:
@@ -80,6 +81,7 @@ class Program:
         self._environment = environment
         self._process = process
         self._restart_pc = restart_pc
+        self._cancel_restart = cancel_restart
         self._config_folder = config_folder
         self._config_path = config_folder / DEFAULT_CONFIG_FILENAME
         self._watch_folder = watch_folder
@@ -171,6 +173,10 @@ class Program:
             elif self._stays(state := State(request["state"])):
                 self._answer(name, {})
             else:
+                if self._pc.recipes[self._status.wanted].restarts_pc and self._cancel_restart:
+                    # It would undo the new state after its command was told that it is reached.
+                    # First, because a program that is killed right here restarts the PC again.
+                    self._cancel_restart()
                 self._want(state, name)
         patiently(waiting[0].unlink)
 

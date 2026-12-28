@@ -284,6 +284,7 @@ class Lab:
             watch_folder=self.watch_folder,
             run_folder=self.run_folder,
             restart_pc=self.restart_pc if self.pc.windows else None,
+            cancel_restart=self.cancel_restart if self.pc.windows else None,
             sleep=self.sleep,
             clock=lambda: self.data_hub.now,
         )
@@ -297,6 +298,9 @@ class Lab:
     def restart_pc(self) -> None:
         """What Windows does: nothing yet, and nothing more if it is asked again."""
         self.restart_at = self.restart_at or self.data_hub.now + timedelta(seconds=15)
+
+    def cancel_restart(self) -> None:
+        self.restart_at = None
 
     def _restart_if_due(self) -> None:
         if self.restart_at is None or self.data_hub.now < self.restart_at:
@@ -599,6 +603,17 @@ def test_a_windows_restart_is_answered_first_and_ends_online(lab: Lab) -> None:
     lab.assert_in(State.ONLINE)
     lab.passes(4 * 60)
     assert lab.restart_at is None
+
+
+@pytest.mark.parametrize("pc", [WINDOWS_PC])
+def test_a_state_that_is_asked_for_before_windows_goes_down_lasts(lab: Lab) -> None:
+    lab.set(State.RESTARTING)
+    lab.program.one_pass()
+    assert lab.restart_at is not None
+    lab.set(State.STOPPED)
+    lab.passes(60)
+    assert lab.wanted == State.STOPPED
+    lab.assert_in(State.STOPPED)
 
 
 @pytest.mark.parametrize("pc", [WINDOWS_PC])

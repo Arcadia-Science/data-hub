@@ -192,7 +192,7 @@ RECIPES: dict[State, Recipe] = {
 
 
 # A Windows PC really restarts. Nothing blocks a service's requests for its settings, because the
-# proxy that does it lives in the program, and the service starts without the program.
+# proxy that does it lives in the program, and the service outlives the program.
 WINDOWS_RECIPES: dict[State, Recipe] = {
     state: recipe for state, recipe in RECIPES.items() if state is not State.SETTINGS_UNAVAILABLE
 } | {State.RESTARTING: replace(RECIPES[State.ONLINE], restarts_pc=True)}

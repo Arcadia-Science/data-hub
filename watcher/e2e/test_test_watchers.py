@@ -2,8 +2,8 @@
 
 It runs what `test-watchers --env staging` runs on the Windows machine on AWS: the install script,
 with the code of this commit from GitHub, and then the command itself, state by state. Only AWS is
-replaced, by a stand-in for Systems Manager that runs each script here. The one thing it can't
-try is `restarting`, because that restarts Windows.
+replaced, by a stand-in for Systems Manager that runs each script here. The one state it can't
+try is `restarting`, because that restarts Windows. It asks for a restart and takes that back.
 
 It tests a developer tool and no transition of the watcher, so it isn't in the catalog. A release
 of the watcher doesn't run it (see .github/workflows/watcher-e2e.yml).
@@ -139,6 +139,18 @@ def look() -> dict[str, Any]:
 def is_online() -> bool:
     status = look()
     return status["wanted"] == State.ONLINE and status["reached_at"] is not None
+
+
+@pytest.mark.platforms("service")
+def test_a_restart_can_be_asked_for_twice_and_taken_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The codes that `shutdown.exe` ends with. An hour is enough to take it back."""
+    monkeypatch.setattr(windows, "_RESTART_DELAY_SECONDS", 3600)
+    try:
+        windows.restart_pc()
+        windows.restart_pc()
+    finally:
+        windows.cancel_restart()
+    windows.cancel_restart()
 
 
 @pytest.mark.platforms("service")

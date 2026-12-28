@@ -44,9 +44,12 @@ py-test:
 #
 # `faulthandler_timeout` makes pytest print the stack of every thread when one test takes longer
 # than 5 minutes, so a hang in CI shows where it hangs. It doesn't stop the test.
+#
+# The ignored test needs the Windows service. Only to load it, a release of the watcher would
+# depend on the `test-watchers` command.
 .PHONY: py-test-e2e
 py-test-e2e:
-	uv run pytest watcher/e2e -m e2e -v -o faulthandler_timeout=300
+	uv run pytest watcher/e2e --ignore=watcher/e2e/test_test_watchers.py -m e2e -v -o faulthandler_timeout=300
 
 # Used by the publish-watcher workflow to refuse releases where the git tag
 # (e.g. `watcher-v0.3.0`) doesn't match `[project].version` in

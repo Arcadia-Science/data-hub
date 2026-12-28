@@ -10,10 +10,21 @@ image=data-hub-test-watcher:$COMMIT
 exec 9>/var/lock/test-watchers
 flock 9
 
-if ! docker compose version >/dev/null 2>&1 || ! docker buildx version >/dev/null 2>&1; then
+# `docker info` needs the daemon. The other two also work when Docker is only half installed.
+if ! docker info >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1 ||
+	! docker buildx version >/dev/null 2>&1; then
 	export DEBIAN_FRONTEND=noninteractive
-	# A machine that has just started may still be updating itself.
-	apt-get -qq -o DPkg::Lock::Timeout=600 update
+	# An install that was cut off here leaves packages half set up, and apt refuses to go on until
+	# this has run. It fails if the machine is updating itself, and then there is nothing to repair.
+	dpkg --configure -a || true
+	# A machine that has just started may still be updating itself. apt waits for the lock on the
+	# packages, and not for the one on their lists.
+	tries=0
+	until apt-get -qq update; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 60 ] || exit 1
+		sleep 10
+	done
 	apt-get -qq -o DPkg::Lock::Timeout=600 install -y curl docker.io docker-compose-v2 docker-buildx >/dev/null
 fi
 

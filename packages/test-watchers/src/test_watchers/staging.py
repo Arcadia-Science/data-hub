@@ -207,7 +207,8 @@ class Staging:
         return json.loads(self._talk(instrument_id, "follow", request))
 
     def looks(self) -> dict[str, dict[str, Any] | None]:
-        """What `look` returns for each PC, or None for one that is off."""
+        """What `look` returns for each PC, or None for one that is off. The PCs of a machine that
+        is on and didn't answer are left out."""
         looks: dict[str, dict[str, Any] | None] = dict.fromkeys(self.pcs)
         for machine in self._machines:
             if not self._says_it_is_on(machine):
@@ -222,6 +223,10 @@ class Staging:
                     looks[name] = json.loads(look)
             except (CommandFailed, NoAnswer, PcOff) as exc:
                 click.echo(f"{machine.name} machine: {exc}", err=True)
+                if isinstance(exc, NoAnswer):
+                    for name, pc in self.pcs.items():
+                        if pc.windows == (machine.name == "Windows"):
+                            del looks[name]
         return looks
 
     def _says_it_is_on(self, machine: Machine) -> bool:

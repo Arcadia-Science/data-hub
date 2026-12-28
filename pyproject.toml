@@ -113,7 +113,6 @@ allowed-unresolved-imports = [
     "pywintypes",
     "servicemanager",
     "win32api",
-    "win32con",
     "win32service",
     "win32serviceutil",
 ]

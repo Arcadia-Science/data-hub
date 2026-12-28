@@ -16,7 +16,7 @@ State           `up`                                                   `down`
 `GONE`          An error: only a new deploy brings it back             Nothing
 ==============  =====================================================  =====================
 
-The nightly schedule turns both machines off too, in any state (infra/test-watchers.yaml).
+The nightly schedule turns both machines off too (infra/test-watchers.yaml).
 """
 
 from __future__ import annotations
@@ -32,6 +32,9 @@ from test_watchers.machine import REGION, TOKEN_PARAMETER
 
 STACK = "data-hub-test-watchers"
 DOCS = "docs/developer/test-watchers-on-aws.md"
+
+# Longer than EC2 takes to start a machine, which it doesn't turn off before that.
+_START_SECONDS = 120
 
 # The shortest that Systems Manager takes. A command that isn't delivered by then never runs, so it
 # can't arrive after a restart and undo what someone did since.
@@ -194,7 +197,16 @@ class Machine:
                 raise
 
     def turn_off(self) -> None:
-        self.aws.call("ec2", "stop_instances", InstanceIds=[self.instance_id])
+        deadline = time.monotonic() + _START_SECONDS
+        while True:
+            try:
+                self.aws.call("ec2", "stop_instances", InstanceIds=[self.instance_id])
+                return
+            except AwsError as exc:
+                # It was turned on only seconds ago.
+                if exc.code != "IncorrectInstanceState" or time.monotonic() >= deadline:
+                    raise
+            time.sleep(3)
 
     def send(self, script: str, seconds: int) -> str:
         """Run *script* on the machine for at most *seconds*, and return the ID of the command.
