@@ -91,6 +91,7 @@ So 8 hours on cost about $1, and a month without ever turning them off about $99
 ## Limits
 
 - **People can get alerts.** Turning the machines off makes 11 instruments go offline, and about half an hour later their subscribers are told, where staging's [offline alerts](ci-and-deployment.md#web-application-vercel) run. `down` shows them as stopped. The nightly power-off shows the Windows one as Restarting first, and as Unresponsive after 15 minutes.
+- **The nightly power-off can miss.** AWS may refuse it if someone turns a machine on in the seconds around 8 pm. Both machines then run until the next night, or until `down`.
 - **A release marked mandatory is tried and fails.** A setting (`DATA_HUB_WATCHER_UPDATE_IDLE_TICKS`) keeps the watchers from updating themselves, but a [mandatory release](https://datahub.arcadiascience.com/docs/watcher-releases) ignores it. These watchers aren't installed the way a lab PC's is, so the update fails and the version under test stays. Each watcher tries again about every 15 minutes, and reports an `update_failed` event each time.
 - **Uploaded files are never deleted from the test PCs.** Outside production that is always a dry run.
 - **Staging only.** Nothing here can be pointed at production: `up` refuses it, because it has no Windows Test PC.
