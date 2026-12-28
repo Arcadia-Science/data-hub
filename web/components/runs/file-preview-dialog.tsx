@@ -103,6 +103,8 @@ export function FilePreviewDialog({
   });
 
   // The files this one links to, in both directions, deleted ones included.
+  // Keep the `useMemo`: without it React Compiler can't cache the dialog's
+  // content, and all of it renders again on every state change.
   const linked = useMemo(() => {
     if (current === null) {
       return [];

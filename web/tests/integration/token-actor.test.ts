@@ -18,6 +18,7 @@ import {
   resetDb,
   seedSessionCookie,
   seedTestUser,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // Tokens act as themselves: rows they write carry the token, never a user.
@@ -210,19 +211,12 @@ describe("Token audit actors", () => {
     );
     expect(res.status).toBe(201);
 
-    // Fan-out runs in `after()`, so wait for the row to land.
-    const deadline = Date.now() + 3000;
-    let rows = await db
+    // The fan-out runs after the response.
+    await waitForServerIdle();
+    const rows = await db
       .select()
       .from(notifications)
       .where(eq(notifications.userId, runner.userId));
-    while (rows.length === 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      rows = await db
-        .select()
-        .from(notifications)
-        .where(eq(notifications.userId, runner.userId));
-    }
     expect(rows).toHaveLength(1);
     expect(rows[0].type).toBe("comment_attributed");
     expect(rows[0].actorUserId).toBeNull();

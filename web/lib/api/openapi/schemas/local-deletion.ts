@@ -211,5 +211,8 @@ export const runLocalCopy = z
     files_not_uploaded: z.number().int().openapi({
       description: RUN_LOCAL_COPY.filesNotUploaded,
     }),
+    files_unchecked: z.number().int().openapi({
+      description: RUN_LOCAL_COPY.filesUnchecked,
+    }),
   })
   .openapi("RunLocalCopy", { description: RUN_LOCAL_COPY.copy });

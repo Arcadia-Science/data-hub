@@ -3,7 +3,8 @@
 A test never sleeps for a fixed time and hopes. It waits for a condition with
 :func:`wait_until`, which returns as soon as the condition holds and, when the deadline
 passes, fails with what it last saw. :func:`stays_true` is the opposite check, for "this
-must not happen" assertions, where the test has to watch for a while.
+must not happen" assertions, where the test has to watch for a while. :func:`seen_to_exist`
+is for a file that another process writes and removes again.
 
 :func:`known_bug` is for a test of a known bug, which asserts the intended behavior and is
 marked ``xfail(strict=True, raises=KnownBugStillPresent)``.
@@ -11,11 +12,20 @@ marked ``xfail(strict=True, raises=KnownBugStillPresent)``.
 
 from __future__ import annotations
 import contextlib
+import threading
 import time
 from collections.abc import Callable, Generator
+from pathlib import Path
 from typing import Literal, TypeVar
 
-__all__ = ["KnownBugStillPresent", "WaitTimeout", "known_bug", "stays_true", "wait_until"]
+__all__ = [
+    "KnownBugStillPresent",
+    "WaitTimeout",
+    "known_bug",
+    "seen_to_exist",
+    "stays_true",
+    "wait_until",
+]
 
 T = TypeVar("T")
 
@@ -166,3 +176,29 @@ def stays_true(
         if remaining <= 0:
             return
         time.sleep(min(interval, remaining))
+
+
+@contextlib.contextmanager
+def seen_to_exist(path: Path, *, interval: float = 0.02) -> Generator[threading.Event, None, None]:
+    """Watch for ``path`` on a thread for the length of the block, and set the yielded event
+    once it has existed. For a file that may be gone again before the test can look.
+    """
+    seen = threading.Event()
+    done = threading.Event()
+
+    def watch() -> None:
+        while not done.is_set():
+            # A read can fail while the file's owner is replacing or removing it.
+            with contextlib.suppress(OSError):
+                if path.exists():
+                    seen.set()
+                    return
+            done.wait(interval)
+
+    thread = threading.Thread(target=watch, daemon=True, name=f"watch-{path.name}")
+    thread.start()
+    try:
+        yield seen
+    finally:
+        done.set()
+        thread.join()

@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { restoreFiles } from "@/lib/api/file-deletion";
 import { markFilesBackOnPc } from "@/lib/api/local-deletion/local-state";
@@ -15,6 +15,7 @@ import {
   seedTestUser,
 } from "@/tests/integration/helpers";
 import { TEST_RAW_BUCKET } from "@/tests/integration/test-buckets";
+import { waitForLockWait } from "./local-deletion-fixtures";
 
 // A file record whose file is gone from the instrument PC (`local_state` is
 // `deleted` or `not_found`). These tests write that state straight to the table
@@ -578,7 +579,7 @@ describe("a file that is gone from the instrument PC", () => {
           sizeBytes: 900,
         });
         pending = request();
-        await waitForBlockedStatement();
+        await waitForLockWait('%"files"%');
       });
       return (await pending) as T;
     }
@@ -947,7 +948,7 @@ describe("the folder a file is uploaded from", () => {
         .set({ status: "uploaded" })
         .where(eq(files.id, row.id));
       pending = requestUpload(run, { ...file, watch_directory: "E:\\Scans" });
-      await waitForBlockedStatement();
+      await waitForLockWait('%"files"%');
     });
 
     expect((await pending)?.status).toBe(200);
@@ -993,20 +994,3 @@ describe("the folder a file is uploaded from", () => {
     }
   );
 });
-
-// True once a statement on `files` waits for another transaction.
-async function waitForBlockedStatement() {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const waiting = await getTestDb().execute(
-      sql`select 1 from pg_stat_activity
-          where datname = current_database()
-            and wait_event_type = 'Lock'
-            and query ilike '%"files"%'`
-    );
-    if (waiting.rows.length > 0) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("No statement on files ever waited for the transaction");
-}

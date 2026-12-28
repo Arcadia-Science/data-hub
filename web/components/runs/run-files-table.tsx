@@ -5,7 +5,6 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useMemo,
   useState,
 } from "react";
 import { toast } from "sonner";
@@ -97,11 +96,8 @@ function useFilePreview({
   const [openFileId, setOpenFileId] = useState<number | null>(null);
   // Stays mounted after the first open so closing still plays its animation.
   const [hasOpened, setHasOpened] = useState(false);
-  const previewFiles = useMemo(() => previewFilesOf(files), [files]);
-  const relatedPreviewFiles = useMemo(
-    () => previewFilesOf(relatedFiles),
-    [relatedFiles]
-  );
+  const previewFiles = previewFilesOf(files);
+  const relatedPreviewFiles = previewFilesOf(relatedFiles);
   const isOpenFileListed =
     previewFiles.some((f) => f.id === openFileId) ||
     relatedPreviewFiles.some((f) => f.id === openFileId);

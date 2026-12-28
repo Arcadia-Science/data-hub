@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { parseVersioned, serializeVersioned } from "@/lib/versioned-storage";
 
 const STORAGE_KEY = "data-hub:recent-searches";
@@ -35,42 +35,39 @@ export function useRecentSearches() {
     setRecent(read());
   }, []);
 
-  const persist = useCallback((next: string[]) => {
+  function persist(next: string[]) {
     setRecent(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, serializeVersioned(next));
     } catch {
       // Storage full or blocked — the in-memory list still works this session.
     }
-  }, []);
+  }
 
-  const add = useCallback(
-    (query: string) => {
-      const trimmed = query.trim();
-      if (!trimmed) {
-        return;
+  // Writes inside the updater instead of calling persist(), so it never works
+  // from an old `recent`.
+  function add(query: string) {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return;
+    }
+    setRecent((current) => {
+      const deduped = current.filter(
+        (q) => q.toLowerCase() !== trimmed.toLowerCase()
+      );
+      const next = [trimmed, ...deduped].slice(0, MAX_RECENT);
+      try {
+        window.localStorage.setItem(STORAGE_KEY, serializeVersioned(next));
+      } catch {
+        // ignore — see persist()
       }
-      setRecent((current) => {
-        const deduped = current.filter(
-          (q) => q.toLowerCase() !== trimmed.toLowerCase()
-        );
-        const next = [trimmed, ...deduped].slice(0, MAX_RECENT);
-        try {
-          window.localStorage.setItem(STORAGE_KEY, serializeVersioned(next));
-        } catch {
-          // ignore — see persist()
-        }
-        return next;
-      });
-    },
-    // persist intentionally unused here; add() writes inline to avoid a stale
-    // closure over `recent`.
-    []
-  );
+      return next;
+    });
+  }
 
-  const clear = useCallback(() => {
+  function clear() {
     persist([]);
-  }, [persist]);
+  }
 
   return { recent, add, clear };
 }

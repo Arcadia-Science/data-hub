@@ -17,6 +17,7 @@ import uuid
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal, cast
 
 import pytest
@@ -765,8 +766,10 @@ class TestAnOlderServer:
             return send(method, path, **kwargs)
 
         monkeypatch.setattr(pc.client, "_request", request)
+        # The worker's clock, which stands still until the test moves it.
+        now = [time.monotonic()]
+        monkeypatch.setattr(local_deletion, "time", SimpleNamespace(monotonic=lambda: now[0]))
         worker = pc.worker()
-        worker._interval = 0.05
         the_list = f"/watchers/{pc.watcher_id}/local-deletions/list"
 
         for _ in range(3):
@@ -775,7 +778,7 @@ class TestAnOlderServer:
 
         # The routes are back. The worker asks again by itself, and gets an answer.
         missing = False
-        time.sleep(0.05 * LOCAL_DELETION_ROUTE_MISSING_INTERVALS + 0.1)
+        now[0] += worker._interval * LOCAL_DELETION_ROUTE_MISSING_INTERVALS + 1
         worker._poll_once()
         assert requested == [the_list, the_list]
         assert worker._ask_again_at is None

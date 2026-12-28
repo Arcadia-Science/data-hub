@@ -80,7 +80,8 @@ class TestStabilityTimeout:
             size=st.st_size,
             mtime=st.st_mtime,
             first_seen=now - MAX_STABILITY_WAIT_SECONDS - 1,
-            last_changed=now,
+            # Not yet stable, however long the check takes to start.
+            last_changed=now + 3600,
         )
 
         monitor._check_pending()
@@ -113,7 +114,8 @@ class TestStabilityTimeout:
             size=st.st_size,
             mtime=st.st_mtime,
             first_seen=now - custom_max_wait - 1,
-            last_changed=now,
+            # Not yet stable, however long the check takes to start.
+            last_changed=now + 3600,
         )
 
         monitor._check_pending()
@@ -165,7 +167,8 @@ class TestStabilityTimeout:
             size=st.st_size,
             mtime=st.st_mtime,
             first_seen=now - MAX_STABILITY_WAIT_SECONDS - 1,
-            last_changed=now,
+            # Not yet stable, however long the check takes to start.
+            last_changed=now + 3600,
         )
 
         monitor._check_pending()  # must not raise

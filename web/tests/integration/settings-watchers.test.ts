@@ -6,6 +6,7 @@ import {
   closeTestDb,
   getBaseUrl,
   getTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -174,7 +175,7 @@ describe("Settings › Watchers and the old /watchers list", () => {
   describe("Settings › Watchers", () => {
     it("renders the Updates card and the list of all watchers for an admin", async () => {
       const res = await page("/settings/watchers", adminCookie);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).not.toContain("couldn’t load");
       expect(html).toContain(">Updates<");
@@ -198,7 +199,7 @@ describe("Settings › Watchers and the old /watchers list", () => {
 
     it("keeps the list from a member, who sees the admins-only message", async () => {
       const res = await page("/settings/watchers", memberCookie);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain("Admins only");
       expect(html).not.toContain("All watchers");
@@ -206,7 +207,7 @@ describe("Settings › Watchers and the old /watchers list", () => {
 
     it("leaves Watchers out of the main sidebar", async () => {
       const res = await page("/instruments", adminCookie);
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).not.toContain('href="/watchers"');
     });
@@ -221,7 +222,7 @@ describe("Settings › Watchers and the old /watchers list", () => {
         "/settings/watchers?tab=deregistered",
         adminCookie
       );
-      const html = await res.text();
+      const html = await renderedHtml(res);
       expect(res.status).toBe(200);
       expect(html).toContain("Deregistered by");
       // Both rows were deregistered by the same person, and the column names

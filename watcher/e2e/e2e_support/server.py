@@ -24,12 +24,15 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from urllib.parse import urlencode
 
 from data_hub_shared.testing import IntegrationEnv, db_query, db_update
 from e2e_support._http import ApiResult, call, new_session
 from e2e_support.waiting import wait_until
+
+if TYPE_CHECKING:
+    from e2e_support.drivers import WatcherDriver
 
 __all__ = [
     "FIRST_CHECK_IN_MINUTES",
@@ -738,6 +741,40 @@ class ServerView:
             after_id=after_id,
             timeout=timeout,
         )[0]
+
+    def settled_events(
+        self,
+        pc: WatcherDriver,
+        *,
+        count: int = 0,
+        event_type: str | None = None,
+        kind: str | None = None,
+        timeout: float = 30.0,
+    ) -> list[EventRow]:
+        """Wait for ``count`` matching events, then until the server has every event the
+        watcher had queued by that time, and return all that match. For "exactly ``count``"
+        and "none": a single read can't see an event that still waits for the next flush.
+
+        The watcher keeps a queued event in its state database until the server has taken it,
+        so it must be running or have stopped cleanly. It also drops an event whose batch the
+        server refuses or keeps failing, so no fault may do that to ``/events``.
+        """
+        if count:
+            self.wait_for_events(
+                pc.watcher_id, count=count, event_type=event_type, kind=kind, timeout=timeout
+            )
+
+        def saved() -> set[object]:
+            return {row[0] for row in pc.state_query("SELECT id FROM pending_events")}
+
+        queued = saved()
+        wait_until(
+            lambda: not queued & saved(),
+            timeout,
+            lambda: self.dump(pc.watcher_id),
+            what="the watcher to send the events it has queued",
+        )
+        return self.events(pc.watcher_id, event_type=event_type, kind=kind)
 
     def wait_for_revision_applied(
         self, watcher_id: str, revision: int, timeout: float = 30.0

@@ -124,7 +124,7 @@ def _pending_upload_paths(pc: WatcherDriver) -> list[str]:
 
 
 def _wait_for_from_pc(proxy: FaultProxy) -> None:
-    """Wait until `config edit` has sent its change, which a ``delay`` fault holds."""
+    """Wait until `config edit` has sent its change, which a ``hold`` fault keeps."""
     proxy.wait_for_request(
         lambda r: r.method == "POST" and re.search(FROM_PC_PATH, r.path) is not None, 60
     )
@@ -585,6 +585,7 @@ def test_changing_the_watch_folder_drops_pending_uploads_and_reverts_the_queue(
         assert queued.upload_requested_at is not None
 
         # An admin moves the watcher to another folder.
+        moved_at = len(proxy.requests)
         revisions.save(pc.revision_settings(watch_directory=str(new_dir)))
         revisions.wait_for(2, "applied")
 
@@ -605,9 +606,8 @@ def test_changing_the_watch_folder_drops_pending_uploads_and_reverts_the_queue(
         assert f"PUT {PUSH_ROUTE}" not in _config_calls(proxy, pc.watcher_id)
 
     # With the server reachable again, nothing is retried against the new folder. The new
-    # runtime retries its pending uploads before it polls the queue, so once a poll got through
-    # (and the events of that time had a heartbeat to leave on), a row that had been left over
-    # would have raised `pending_upload_missing` by now, and a queued request `queued_file_missing`.
+    # runtime retries its pending uploads before it polls the queue, so once a poll got through,
+    # a row or a request that had been left over would have been reported as a failed upload.
     applied_at = time.time()
     proxy.wait_for_request(
         lambda r: (
@@ -624,7 +624,9 @@ def test_changing_the_watch_folder_drops_pending_uploads_and_reverts_the_queue(
     assert server.upload_queue(pc.watcher_id) == []
     left = server.file(instrument_id, "RUN1", "RUN1/a.csv", include_deleted=False)
     assert left is not None and left.status == "detected"
-    assert server.events(pc.watcher_id, kind="pending_upload_missing") == []
+    since_move = [r.path.split("?")[0] for r in proxy.requests[moved_at:] if r.method == "POST"]
+    assert not [p for p in since_move if p.endswith(("/upload-failures", "/request-upload-url"))]
+    assert server.settled_events(pc, kind="pending_upload_missing") == []
     assert server.events(pc.watcher_id, kind="queued_file_missing") == []
     assert _pending_upload_paths(pc) == []
 
@@ -783,11 +785,12 @@ def test_an_edit_whose_folder_goes_before_the_watcher_applies_it_is_rejected(
     # Data Hub, and the folder goes meanwhile.
     with (
         ThreadPoolExecutor(max_workers=1) as pool,
-        proxy.fault("delay", path=FROM_PC_PATH, method="POST", delay_seconds=4, count=1),
+        proxy.fault("hold", path=FROM_PC_PATH, method="POST", count=1) as change,
     ):
         edit = pool.submit(pc.config_edit, EditAnswers(watch_directory=soon_gone))
         _wait_for_from_pc(proxy)
         soon_gone.rmdir()
+        change.release()
         result = edit.result(timeout=180)
 
     # The watcher rejected it with the reason, and the command says so.
@@ -820,11 +823,12 @@ def test_an_edit_on_the_pc_based_on_an_old_revision_is_refused(
     # revision 2.
     with (
         ThreadPoolExecutor(max_workers=1) as pool,
-        proxy.fault("delay", path=FROM_PC_PATH, method="POST", delay_seconds=4, count=1),
+        proxy.fault("hold", path=FROM_PC_PATH, method="POST", count=1) as change,
     ):
         edit = pool.submit(pc.config_edit, EditAnswers(file_patterns=["*.csv", "*.dat"]))
         _wait_for_from_pc(proxy)
         revisions.save(pc.revision_settings(upload_mode="manual"))
+        change.release()
         result = edit.result(timeout=180)
 
     # Data Hub refused the edit, so nothing was saved, and the command says why.

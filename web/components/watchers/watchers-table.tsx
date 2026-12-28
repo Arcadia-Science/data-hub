@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronsUpDown, ChevronUp } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { RelativeTime } from "@/components/dashboard/relative-time";
 import { RowControl, RowLink } from "@/components/row-link";
 import { SettingsTable } from "@/components/settings/settings-section";
@@ -111,10 +111,7 @@ function ComputerName({ hostname }: { hostname: string | null }) {
 /** Active watchers, sortable by computer. Rows open the instrument's watcher page. */
 export function ActiveWatchersTable({ rows }: { rows: ActiveWatcherRow[] }) {
   const [computerSort, setComputerSort] = useState<ComputerSort>(null);
-  const sorted = useMemo(
-    () => sortActiveWatchers(rows, computerSort),
-    [rows, computerSort]
-  );
+  const sorted = sortActiveWatchers(rows, computerSort);
 
   return (
     <SettingsTable className="min-w-180">

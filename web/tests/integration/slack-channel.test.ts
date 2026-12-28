@@ -10,6 +10,7 @@ import {
   resetDb,
   seedTestUser,
   waitForCapturedSlackMessages,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // The `/api/v1/settings/slack-channel` surface is admin-only and
@@ -157,6 +158,8 @@ describe("Slack channel config flows through sendSlackMessage", () => {
     });
     expect(res.status).toBe(201);
 
+    // The message is sent after the response.
+    await waitForServerIdle();
     const messages = await getCapturedSlackMessages();
     expect(messages.length).toBe(0);
 

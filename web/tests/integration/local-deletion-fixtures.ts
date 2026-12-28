@@ -1,7 +1,7 @@
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Crc64Nvme } from "@aws-sdk/crc64-nvme";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { expect } from "vitest";
 import type { RetentionMode } from "@/lib/api/local-deletion/policy-transitions";
 import {
@@ -28,7 +28,6 @@ import { TEST_RAW_BUCKET } from "@/tests/integration/test-buckets";
 export const FOLDER = "D:\\Lab Data";
 export const STORED_FOLDER = "d:\\lab data";
 
-const MIRROR_ROOT = "/tmp/data-hub-integration-s3";
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS);
 
@@ -216,7 +215,12 @@ export async function fingerprint(content: string): Promise<Fingerprint> {
 }
 
 function objectPath(file: FileRecord): string {
-  return path.join(MIRROR_ROOT, file.s3Bucket ?? "", file.s3Key ?? "");
+  // The test server's S3 stand-in, which global setup creates for each run.
+  const root = process.env.__TEST_S3_MIRROR;
+  if (!root) {
+    throw new Error("__TEST_S3_MIRROR not set — global setup failed?");
+  }
+  return path.join(root, file.s3Bucket ?? "", file.s3Key ?? "");
 }
 
 /** Stores the file's object in the test server's S3 stand-in. */
@@ -225,8 +229,8 @@ export async function putObject(
   content: string
 ): Promise<Fingerprint> {
   const target = objectPath(file);
-  // The stand-in's folder outlives a test run, and `breakObject` may have left a
-  // folder here.
+  // Another test file can have used the same key, and `breakObject` may have
+  // left a folder here.
   await rm(target, { force: true, recursive: true });
   await mkdir(path.dirname(target), { recursive: true });
   await writeFile(target, content);
@@ -238,6 +242,28 @@ export async function breakObject(file: FileRecord): Promise<void> {
   const target = objectPath(file);
   await rm(target, { force: true, recursive: true });
   await mkdir(target, { recursive: true });
+}
+
+/**
+ * Resolves once another connection waits for a lock in a query that is like
+ * `statement`, which is how to know that a request has got as far as a row that
+ * a test's transaction holds.
+ */
+export async function waitForLockWait(statement: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const waiting = await getTestDb().execute(
+      sql`select 1 from pg_stat_activity
+          where datname = current_database()
+            and wait_event_type = 'Lock'
+            and query ilike ${statement}`
+    );
+    if (waiting.rows.length > 0) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error(`No query like ${statement} waited for a lock`);
 }
 
 // The watcher's requests. The replies are parsed with the API's own schemas.

@@ -294,8 +294,9 @@ def wait_for_server(
             resp = urllib.request.urlopen(url, timeout=5)  # noqa: S310
             if resp.status < 500:
                 return
-        except urllib.error.HTTPError:
-            return
+        except urllib.error.HTTPError as exc:
+            if exc.code < 500:
+                return
         except (urllib.error.URLError, OSError):
             pass
         time.sleep(0.5)
@@ -807,15 +808,21 @@ def start_test_server() -> Generator[IntegrationEnv, None, None]:
     s3_mirror_root = session_dir / "s3-mirror"
     s3_mirror_root.mkdir()
 
-    port = get_free_port()
-    base_url = f"http://{_SERVER_HOST}:{port}"
-
-    server_env = _build_server_env(
-        os.environ, database_url=database_url, s3_mirror_root=s3_mirror_root, base_url=base_url
+    # The server reads BETTER_AUTH_URL when it starts, so the build doesn't need the port.
+    build_env = _build_server_env(
+        os.environ,
+        database_url=database_url,
+        s3_mirror_root=s3_mirror_root,
+        base_url=f"http://{_SERVER_HOST}",
     )
     if not _next_build_done:
-        _run_npx(npx, ["next", "build"], what="Next.js build", env=server_env)
+        _run_npx(npx, ["next", "build"], what="Next.js build", env=build_env)
         _next_build_done = True
+
+    # Picked just before the start, so that little else can take it meanwhile.
+    port = get_free_port()
+    base_url = f"http://{_SERVER_HOST}:{port}"
+    server_env = {**build_env, "BETTER_AUTH_URL": base_url}
 
     server_proc = _start_server_process(node, next_cli, port, server_env, server_log)
 

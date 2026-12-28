@@ -28,6 +28,7 @@ from e2e_support.admin import Admin
 from e2e_support.drivers import InitAnswers, RunDetection, WatcherDriver
 from e2e_support.factory import WatcherFactory
 from e2e_support.files import SMALL, write_file
+from e2e_support.proxy_helpers import hold_queue
 from e2e_support.server import FileRow, ServerView
 from e2e_support.waiting import stays_true, wait_until
 
@@ -117,7 +118,7 @@ def _start_with_queued_upload(
     server.wait_for_watcher_status(pc.watcher_id, "watching")
     write_file(watch_dir / "RUN001" / "small.csv", SMALL)
     detected = server.wait_for_file(instrument_id, "RUN001", "RUN001/small.csv", status="detected")
-    proxy.add_fault("status", path=r"/upload-queue", status=503)
+    hold_queue(proxy)
     admin.request_upload(instrument_id, "RUN001", [detected.id]).raise_for_status()
     queued = server.wait_for_file(
         instrument_id, "RUN001", "RUN001/small.csv", status="upload_requested"

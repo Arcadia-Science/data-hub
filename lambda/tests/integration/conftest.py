@@ -19,6 +19,7 @@ import pytest
 
 from data_hub_shared.testing import (
     IntegrationEnv,
+    db_update,
     seed_instruments,
     start_test_server,
     truncate_tables,
@@ -85,6 +86,14 @@ def integration_env(
 
     with start_test_server() as env:
         seed_instruments(env.db_dsn, _INSTRUMENTS, instrument_types=_INSTRUMENT_TYPES)
+        # The database can hold these IDs from another suite, with another type, and
+        # seeding leaves a row that exists as it is.
+        for instrument_id, instrument_type in _INSTRUMENT_TYPES.items():
+            db_update(
+                env.db_dsn,
+                "UPDATE instruments SET instrument_type = %s WHERE id = %s",
+                (instrument_type, instrument_id),
+            )
 
         # Set env vars for Lambda modules and reset singletons so
         # DataHubClient / Config pick up the test server URL.

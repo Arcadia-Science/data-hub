@@ -1059,7 +1059,7 @@ class TestUpdaterAsyncDispatch:
         finished = threading.Event()
 
         def slow_runner(method: Any, *, target_version: str) -> Any:
-            release.wait(timeout=5.0)
+            release.wait(timeout=30)
             finished.set()
             return _success_completed_process()
 
@@ -1080,15 +1080,10 @@ class TestUpdaterAsyncDispatch:
         h.updater.on_tick()
         h.updater.on_tick()
 
-        # The blocking subprocess must not delay this call. We cap the
-        # wall-clock cost at well under the 5 s upper bound of the
-        # blocked runner, so a regression that ran the subprocess
-        # synchronously would fail this assertion loudly rather than
-        # passing on a fast machine.
-        start = time.monotonic()
         result = h.updater.on_tick()
-        elapsed = time.monotonic() - start
-        assert elapsed < 1.0, f"on_tick took {elapsed:.2f}s — subprocess must run off-thread"
+        # The runner is still blocked: a subprocess run on this thread would have had to
+        # finish before `on_tick` returned.
+        assert not finished.is_set(), "the subprocess must run off-thread"
 
         # The dispatched-but-not-finished placeholder.
         assert result is not None
@@ -1102,11 +1097,11 @@ class TestUpdaterAsyncDispatch:
 
         # Now let the worker complete and verify the post-conditions.
         release.set()
-        assert finished.wait(timeout=5.0)
+        assert finished.wait(timeout=10)
         # Wait for the worker to drop the in-progress flag and call
         # request_restart — request_restart is the runtime-side hook
         # whose call signals the heartbeat loop to exit.
-        deadline = time.monotonic() + 5.0
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             if h.request_restart.call_count == 1:
                 break
@@ -1119,21 +1114,22 @@ class TestUpdaterAsyncDispatch:
         # While an upgrade is in flight, a follow-up tick must not
         # spawn a second subprocess or hit /update-check again.
         release = threading.Event()
+        entered = threading.Event()
         runner_calls = 0
+        dispatched: list[Any] = []
 
         def slow_runner(method: Any, *, target_version: str) -> Any:
             nonlocal runner_calls
             runner_calls += 1
-            release.wait(timeout=5.0)
+            entered.set()
+            release.wait(timeout=30)
             return _success_completed_process()
 
-        h = _make_updater(
-            tmp_path,
-            upgrade_runner=slow_runner,
-            upgrade_executor=lambda fn: threading.Thread(
-                target=fn, daemon=True, name="upgrade-worker-test"
-            ).start(),
-        )
+        def executor(fn: Any) -> None:
+            dispatched.append(fn)
+            threading.Thread(target=fn, daemon=True, name="upgrade-worker-test").start()
+
+        h = _make_updater(tmp_path, upgrade_runner=slow_runner, upgrade_executor=executor)
         h.client.get_update_info.return_value = _info(latest="9.9.9")
         monkeypatch.setattr(
             "data_hub_watcher.updater.detect_install_method",
@@ -1147,14 +1143,7 @@ class TestUpdaterAsyncDispatch:
         assert first is not None
         assert first.succeeded is None
 
-        # Wait briefly for the worker to flip _upgrade_in_progress=True
-        # before the next tick (the worker reaches the runner
-        # immediately, the flag is set on the dispatch path).
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            if h.updater._upgrade_in_progress:
-                break
-            time.sleep(0.01)
+        assert entered.wait(10), "the upgrade never started"
 
         second = h.updater.on_tick()
         assert second is not None
@@ -1162,6 +1151,7 @@ class TestUpdaterAsyncDispatch:
         assert "in progress" in second.reason
         # Critical: no second API call, no second subprocess.
         assert h.client.get_update_info.call_count == 1
+        assert len(dispatched) == 1
         assert runner_calls == 1
 
         release.set()

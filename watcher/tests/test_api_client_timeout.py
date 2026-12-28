@@ -8,7 +8,7 @@ the `ApiError`, so that a flush with a deadline doesn't send its batch again.
 
 from __future__ import annotations
 import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -48,11 +48,12 @@ class TestTimeoutUntil:
     def test_a_slow_server_gets_the_time_that_is_left_not_a_smaller_cap(self, left: float) -> None:
         # The usual read timeout of 30 s is cut down only as far as the deadline needs, so a
         # server that takes 6 s to answer is waited for while the stop still has the time.
-        connect, read = timeout_until(time.monotonic() + left, DEFAULT_TIMEOUT)
+        with patch("data_hub_watcher.api_client.time.monotonic", return_value=100.0):
+            connect, read = timeout_until(100.0 + left, DEFAULT_TIMEOUT)
 
         assert connect == DEFAULT_TIMEOUT[0]
         assert read > 6
-        assert connect + read == pytest.approx(left, abs=0.5)
+        assert connect + read == pytest.approx(left)
 
     def test_a_deadline_that_has_passed_still_allows_a_short_request(self) -> None:
         connect, read = timeout_until(time.monotonic() - 10, DEFAULT_TIMEOUT)

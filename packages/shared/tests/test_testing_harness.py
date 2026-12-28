@@ -13,12 +13,15 @@ import hmac
 import os
 import select
 import signal
+import socketserver
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from collections.abc import Generator
 from contextlib import contextmanager, suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -568,6 +571,24 @@ def test_start_test_server_builds_once_per_process_and_starts_every_server_from_
     assert first.api_token != second.api_token
 
 
+def test_start_test_server_picks_the_port_after_the_build(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    steps = _fake_the_server_steps(monkeypatch, tmp_path)
+    commands_before_the_port: list[list[str]] = []
+
+    def pick_port() -> int:
+        commands_before_the_port.extend(steps.npx_commands)
+        return 40000
+
+    monkeypatch.setattr(testing, "get_free_port", pick_port)
+
+    with testing.start_test_server():
+        pass
+
+    assert ["next", "build"] in commands_before_the_port
+
+
 def test_start_test_server_does_not_count_a_failed_build_as_built(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -901,6 +922,18 @@ def test_read_log_tail_says_why_when_there_is_no_log(tmp_path: Path) -> None:
     assert "could not read" in testing._read_log_tail(tmp_path / "missing.log")
 
 
+@contextmanager
+def _port_that_hangs_up() -> Generator[int, None, None]:
+    """A port that closes every connection at once, and that nothing else can take."""
+    with socketserver.TCPServer(("127.0.0.1", 0), socketserver.BaseRequestHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1]
+        finally:
+            server.shutdown()
+
+
 def test_wait_for_server_includes_the_log_tail_when_the_process_exits(tmp_path: Path) -> None:
     log = tmp_path / "server.log"
     log.write_text("boot error: port already in use\n")
@@ -919,9 +952,8 @@ def test_wait_for_server_includes_the_log_tail_on_timeout(tmp_path: Path) -> Non
     log.write_text("still compiling, please wait\n")
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
-        url = f"http://127.0.0.1:{testing.get_free_port()}"
-        with pytest.raises(TimeoutError) as exc:
-            wait_for_server(url, timeout=1, proc=proc, log_path=log)
+        with _port_that_hangs_up() as port, pytest.raises(TimeoutError) as exc:
+            wait_for_server(f"http://127.0.0.1:{port}", timeout=1, proc=proc, log_path=log)
     finally:
         proc.kill()
         proc.wait()
@@ -929,6 +961,32 @@ def test_wait_for_server_includes_the_log_tail_on_timeout(tmp_path: Path) -> Non
     assert "did not start within 1s" in str(exc.value)
     assert "process still running: True" in str(exc.value)
     assert "still compiling, please wait" in str(exc.value)
+
+
+@pytest.mark.parametrize(("status", "ready"), [(401, True), (503, False)])
+def test_wait_for_server_takes_any_answer_but_a_5xx_as_ready(status: int, ready: bool) -> None:
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(status)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        if ready:
+            wait_for_server(url, timeout=10)
+        else:
+            with pytest.raises(TimeoutError):
+                wait_for_server(url, timeout=1)
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 # ---------------------------------------------------------------------------
