@@ -208,7 +208,7 @@ The folder `web/components/display/` holds the parts of the web app that the doc
 - The docs site can import every `.tsx` file in the folder. A plain `.ts` file also needs its own line under `exports` in the folder's `package.json`.
 - `preserveSymlinks` in `docs/site/tsconfig.json` lets the type check find React for these files when `web/node_modules` is missing, as it is in CI and on Vercel.
 
-The docs build needs no network. The API, MCP, and watcher CLI reference pages render from the three snapshot files in `docs/site/src/lib/`, which CI keeps in sync with the code (see the TypeScript lint and Python tests workflows above).
+The docs build needs the network only to download its fonts from Google Fonts, and it fails if it can't reach them. The API, MCP, and watcher CLI reference pages render from the three snapshot files in `docs/site/src/lib/`, which CI keeps in sync with the code (see the TypeScript lint and Python tests workflows above).
 
 ### Database (PostgreSQL)
 

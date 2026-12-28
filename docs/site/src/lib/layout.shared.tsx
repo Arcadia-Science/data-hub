@@ -1,6 +1,6 @@
 import type { BaseLayoutProps } from "fumadocs-ui/layouts/shared";
 import { DataHubLogo } from "@/components/data-hub-logo";
-import { appName, docsRoute, gitConfig } from "./shared";
+import { appName, docsRoute, githubUrl } from "./shared";
 
 export function baseOptions(): BaseLayoutProps {
   return {
@@ -13,6 +13,6 @@ export function baseOptions(): BaseLayoutProps {
         </>
       ),
     },
-    githubUrl: `https://github.com/${gitConfig.user}/${gitConfig.repo}`,
+    githubUrl,
   };
 }

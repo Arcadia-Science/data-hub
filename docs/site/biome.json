@@ -28,6 +28,9 @@
       "complexity": {
         "noImportantStyles": "off"
       },
+      "performance": {
+        "noJsxPropsBind": "off"
+      },
       "suspicious": {
         "noUnnecessaryConditions": "off"
       }

@@ -135,7 +135,7 @@ export const SHOTS: Shot[] = [
   // Web app tour, from Browse and analyze runs.
   {
     name: "home",
-    pages: ["browse-runs", "home"],
+    pages: ["browse-runs"],
     path: "/",
     ready: (page) => waitFor(page, "Instrument runs"),
   },
@@ -178,7 +178,7 @@ export const SHOTS: Shot[] = [
   },
   {
     name: "plate-reader-run-details-1",
-    pages: ["browse-runs", "home"],
+    pages: ["browse-runs"],
     path: PLATE_READER_RUN,
     viewport: RUN_PAGE,
     ready: (page) => waitFor(page, "Plate Maps"),
@@ -599,11 +599,5 @@ export const SHOTS: Shot[] = [
   },
 ];
 
-export const MANUAL_SHOTS: readonly ManualShot[] = [
-  {
-    name: "mcp",
-    lastTaken: "2026-07-22",
-    pages: ["home"],
-    note: "The Claude desktop app answering a question about microscope runs over MCP. Retake it by hand when the Claude app or the MCP setup changes.",
-  },
-];
+/** Screenshots that the script can't take. There are none at the moment. */
+export const MANUAL_SHOTS: readonly ManualShot[] = [];

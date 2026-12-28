@@ -55,3 +55,10 @@ export const SLATE_BADGE_COLORS =
 /** The Pending badge of an instrument an admin has not confirmed yet. */
 export const PENDING_BADGE_COLORS =
   "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300";
+
+/**
+ * The gray of the file pattern badges. Small labels such as "Deleted" and the
+ * Add filter count use it too, so they read as the same kind of badge.
+ */
+export const CODE_BADGE_COLORS =
+  "bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-100";
