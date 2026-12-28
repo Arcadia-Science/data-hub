@@ -2,7 +2,7 @@
 
 ## GitHub Actions
 
-Six workflows run on pushes to `staging`/`production` and on pull requests targeting those branches. `apply-migrations.yml` runs on merges to `staging`/`production` that touch migration files, `deploy-lambda.yml` runs on merges that touch the Lambda or its infrastructure (see [Lambda (AWS)](#lambda-aws)), and `publish-watcher.yml` runs only on `watcher-v*` tag pushes and manual dispatch. `watcher-e2e.yml` is never part of a pull request: it runs as a job of `publish-watcher.yml` and on manual dispatch. `docs-screenshots.yml` runs monthly and on demand (see [Docs screenshots](local-development.md#docs-screenshots)).
+Six workflows run on pushes to `staging`/`production` and on pull requests targeting those branches. `apply-migrations.yml` runs on merges to `staging`/`production` that touch migration files, `deploy-lambda.yml` runs on merges that touch the Lambda or its infrastructure (see [Lambda (AWS)](#lambda-aws)), and `publish-watcher.yml` runs only on `watcher-v*` tag pushes and manual dispatch. `watcher-e2e.yml` is never part of a pull request: it runs as a job of `publish-watcher.yml` and on manual dispatch. `docs-screenshots.yml` runs monthly and on demand (see [Docs screenshots](local-development.md#docs-screenshots)). `reseed-staging.yml` runs only when someone starts it (see [Reseed staging](#reseed-staging-reseed-stagingyml)).
 
 ### Python lint and typecheck (`python-lint.yml`)
 
@@ -49,7 +49,7 @@ Runs when `docs/**`, `web/components/display/**`, `web/lib/docs.ts`, `web/lib/mc
 
 Runs when `infra/**`, `deploy-lambda.yml`, `.github/scripts/check_sam_deploy_overrides.py`, or the `Makefile` changes:
 
-1. `make sam-validate` — lints both CloudFormation templates with cfn-lint.
+1. `make sam-validate` — lints the three CloudFormation templates with cfn-lint.
 2. `make sam-check-overrides` — runs the CI and Makefile `sam deploy` commands with dummy credentials and no reachable AWS endpoint, to catch parameter overrides SAM rejects before they reach AWS.
 
 ### Apply database migrations (`apply-migrations.yml`)
@@ -57,6 +57,42 @@ Runs when `infra/**`, `deploy-lambda.yml`, `.github/scripts/check_sam_deploy_ove
 Triggered on pushes to `staging`/`production` (i.e. PR merges) that change files under `web/drizzle/`. The single job sets `environment: ${{ github.ref_name }}` so GitHub selects that environment's secrets and protection rules, then runs `npm run db:migrate` (Drizzle) against the environment's PostgreSQL database using the environment's `DATABASE_URL` secret. A per-branch `concurrency` group prevents overlapping migration runs.
 
 Production is gated by a required-reviewer protection rule on the `production` GitHub environment, so production migrations pause for manual approval before applying. Each environment needs a `DATABASE_URL` secret pointing at its PostgreSQL database, and that database must accept connections from GitHub-hosted runners. On Render, the secret holds the external **direct** URL (port 5432), not the pool URL, so migrations skip the pool and its limits. The `DATABASE_URL` env var in Vercel is a different value: the external pool URL. See [Connection pooling](first-time-deployment.md#connection-pooling).
+
+### Reseed staging (`reseed-staging.yml`)
+
+Replaces staging's instruments, watchers, runs and files with the data that [the local seed](local-development.md#what-the-seed-builds) makes. **It deletes the lab data that is there for good**, so take a database backup first if anyone might need it.
+
+To run it, open **Actions > Reseed staging > Run workflow** and type `staging`. Tick **Count the rows it would delete** to see how many rows would go from each table, without changing anything.
+
+What stays and what goes:
+
+- **Stays:** accounts, sessions, connected AI assistants, access tokens, Slack and Linear settings, notification preferences, and the watcher version setting. People also keep their alert choices for instruments that the seed has.
+- **Goes:** every run, file, comment, watcher and lab notebook, everyone's in-app notifications, and any instrument that the seed doesn't have. The seed's own instruments go back to how a new one starts, so a retirement or a setting for deleting uploaded files is undone.
+
+A real watcher that reports to staging has to be registered again afterwards. Its access token stays, but until then the token isn't limited to its own instrument, because that limit comes from the deleted registration.
+
+Nothing runs the seeded watchers, so within minutes their instruments read as offline. Where staging's `instrument-offline-alerts` schedule is on, people who kept their alerts for those instruments are told so about half an hour after each reseed, in the bell and on Slack if they turned that on. Which deployments run it is under [Web application](#web-application-vercel).
+
+`TABLE_ROLES` in [web/scripts/reseed-staging/lab-rows.ts](../../web/scripts/reseed-staging/lab-rows.ts) lists every table as one or the other. A unit test fails when a new table isn't in it.
+
+How the data differs from local:
+
+- The real admins on staging share what belongs to Alice locally: some runs, comments and lab notebooks, and a set of notifications each. With no real admin the reseed refuses to run, so sign in as one first.
+- The made-up teammates (`@example.com`) are there, but nobody can sign in as one. They have no password and no token, and none is an admin. If an earlier seed left anyone made up with admin rights, a sign-in or a connected AI assistant, Alice included, the reseed takes those away. An access token that an earlier seed made stays, like every other access token, and works until an admin revokes it under **Settings → Access tokens**.
+- Each instrument with example files keeps one failed run and one unprocessed run, as it does locally. The files that make them so are never uploaded to staging, so previewing, downloading or reprocessing one of those files fails.
+- Nobody gets a new alert subscription. The pending instrument's watcher has no token.
+- There is one more instrument, Windows Test PC, with no watcher and no runs.
+
+It runs in two steps:
+
+1. The rows are deleted and the new ones written in one transaction. Pages keep working meanwhile, and anything that writes lab data, such as a watcher's heartbeat, waits or is told to try again. If this step fails, nothing changes.
+2. The example files (gel images, plate reader, qPCR and Aunty exports) are uploaded through `request-upload-url`, the way a watcher does it, and the job waits for the staging Lambda to process each one. The access token for this can only ask for upload addresses. It is revoked when the uploads end, and it expires after an hour if the run is cut off. If a file fails, the job fails and names it.
+
+Running it again is safe after any failure.
+
+Before it changes anything, the job checks that the database holds staging's own MCP address, which it works out from `DATA_HUB_API_URL`. So the origin of that secret has to be the origin in staging's `BETTER_AUTH_URL`. It uses the `staging` environment's `DATABASE_URL` and `DATA_HUB_API_URL` secrets and always runs the code on the `staging` branch.
+
+The repository is public, and so are the logs. For a database error the job prints the error code and the table, and never the message, because it can hold emails and tokens.
 
 ### Watcher end-to-end tests (`watcher-e2e.yml`)
 
@@ -80,7 +116,7 @@ The job is a matrix of three shards that run at the same time, each on its own r
 
 | Shard | Runs |
 | --- | --- |
-| `service` | `test_windows_service.py`, what only a Windows service has |
+| `service` | `test_windows_service.py`, what only a Windows service has. When you start the workflow by hand, also `test_test_watchers.py`, which installs the [test watchers](test-watchers-on-aws.md) of the commit from GitHub and drives them. A release skips that one, because it tests a developer tool |
 | `updates-uploads` | `test_self_update.py`, `test_upload_auto.py` and `test_upload_queue.py`, the slow shared files |
 | `rest` | everything else in `watcher/e2e`: it ignores the files the other two name, so a new test file is picked up here and can't be left out. A file that is renamed makes the shard that names it fail with "file or directory not found" |
 
@@ -289,6 +325,10 @@ make docker-push-lambda ENV=staging
 # Deploy to staging (loads infra/.env.staging automatically).
 make sam-deploy ENV=staging
 ```
+
+#### The test watchers' stack
+
+[infra/test-watchers.yaml](../../infra/test-watchers.yaml) is a stack of its own, `data-hub-test-watchers`, with the two machines of the [test watchers on AWS](test-watchers-on-aws.md). It is for staging only. An admin deploys it with `make test-watchers-deploy`, and no workflow does. A change to that file still starts `deploy-lambda.yml`, which runs for everything under `infra/` and deploys the main stack again.
 
 #### S3 notifications
 

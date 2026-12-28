@@ -17,6 +17,7 @@ resolution-markers = [
 members = [
     "data-hub-lambda",
     "data-hub-shared",
+    "data-hub-test-watchers",
     "data-hub-watcher",
 ]
 
@@ -441,6 +442,39 @@ requires-dist = [
     { name = "boto3", specifier = ">=1.35" },
     { name = "requests", specifier = ">=2.31" },
 ]
+
+[[package]]
+name = "data-hub-test-watchers"
+version = "0.0.0"
+source = { editable = "packages/test-watchers" }
+dependencies = [
+    { name = "boto3" },
+    { name = "click" },
+    { name = "data-hub-shared" },
+    { name = "data-hub-watcher" },
+    { name = "python-dotenv" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+    { name = "requests" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "psycopg2-binary" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.35" },
+    { name = "click", specifier = ">=8.2.1" },
+    { name = "data-hub-shared", editable = "packages/shared" },
+    { name = "data-hub-watcher", editable = "watcher" },
+    { name = "python-dotenv", specifier = ">=1.0" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
+    { name = "requests", specifier = ">=2.32.0" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "psycopg2-binary", specifier = ">=2.9.10" }]
 
 [[package]]
 name = "data-hub-watcher"

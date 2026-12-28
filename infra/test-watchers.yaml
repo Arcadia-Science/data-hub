@@ -1,0 +1,275 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  Staging only, and separate from the data-hub-staging stack: one Linux and one
+  Windows machine that run test watchers against staging. An admin deploys it
+  with `make test-watchers-deploy`. See docs/developer/test-watchers-on-aws.md.
+
+# Nothing on the machines has to be kept: `test-watchers up` installs them again.
+# So a deploy may replace them, and it does when AWS has published a newer image.
+
+Parameters:
+  LinuxImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Ubuntu, which packages Docker with Compose and Buildx, and has the SSM agent
+
+  WindowsImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-windows-latest/Windows_Server-2025-English-Full-Base
+    Description: The Windows version of the GitHub runners that test the service
+
+Resources:
+  # ---- Network ----
+  # A network of its own, so that nothing here can reach the main stack's, and a
+  # change here can't break it. The machines need a public address to get out,
+  # which costs less than a NAT gateway. The security group lets nothing in.
+
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      # The main template uses 10.20.0.0/16 and 10.21.0.0/16.
+      CidrBlock: 10.22.0.0/24
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.22.0.0/24
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  InternetGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref InternetGateway
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  SubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  # No ingress rule at all: commands come through Systems Manager, whose agent
+  # on the machine connects outwards.
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Test watchers. Nothing in, and only the web out
+      VpcId: !Ref Vpc
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: Data Hub, S3, Systems Manager, GitHub and package downloads
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: Ubuntu packages, which are signed
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+
+  # ---- The machines' role ----
+  # AmazonSSMManagedInstanceCore, the usual policy for Systems Manager, also
+  # allows reading every parameter in the account. This is the part of it that
+  # Run Command needs, and the one parameter the watchers need.
+  #
+  # The role has no name of its own on purpose. The staging deploy role can
+  # change roles named data-hub-*-staging, and must not reach this one.
+
+  MachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: The machines that run test watchers
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: TestWatchers
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # None of these can be limited to a resource before the machines
+              # exist, and none reads anything but the machine's own commands.
+              - Sid: TakeCommandsFromSystemsManager
+                Effect: Allow
+                Action:
+                  - ssm:UpdateInstanceInformation
+                  - ssmmessages:CreateControlChannel
+                  - ssmmessages:CreateDataChannel
+                  - ssmmessages:OpenControlChannel
+                  - ssmmessages:OpenDataChannel
+                Resource: "*"
+              # Someone creates this parameter by hand, so the token is in no
+              # template. TOKEN_PARAMETER in packages/test-watchers has its name.
+              - Sid: ReadTheWatchersToken
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/data-hub/test-watchers/watcher-token"
+              - Sid: DecryptTheWatchersToken
+                Effect: Allow
+                Action: kms:Decrypt
+                Resource: !Sub "arn:${AWS::Partition}:kms:${AWS::Region}:${AWS::AccountId}:key/*"
+                Condition:
+                  StringEquals:
+                    kms:ViaService: !Sub "ssm.${AWS::Region}.amazonaws.com"
+                    kms:EncryptionContext:PARAMETER_ARN: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/data-hub/test-watchers/watcher-token"
+
+  MachineProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref MachineRole
+
+  # ---- The machines ----
+  # The deploy tags everything in the stack with project and purpose. Disks only
+  # get the tags that are written here.
+
+  LinuxMachine:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref LinuxImage
+      InstanceType: t3.medium
+      IamInstanceProfile: !Ref MachineProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds:
+        - !Ref SecurityGroup
+      # One hop, so the watchers' containers can't get the machine's role.
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 20
+            Encrypted: true
+            DeleteOnTermination: true
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-linux"
+        - Key: project
+          Value: arcadia-data-hub
+        - Key: purpose
+          Value: test-watchers
+
+  WindowsMachine:
+    Type: AWS::EC2::Instance
+    DependsOn: DefaultRoute
+    Properties:
+      ImageId: !Ref WindowsImage
+      InstanceType: t3.medium
+      IamInstanceProfile: !Ref MachineProfile
+      SubnetId: !Ref Subnet
+      SecurityGroupIds:
+        - !Ref SecurityGroup
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 40
+            Encrypted: true
+            DeleteOnTermination: true
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - Key: Name
+          Value: !Sub "${AWS::StackName}-windows"
+        - Key: project
+          Value: arcadia-data-hub
+        - Key: purpose
+          Value: test-watchers
+
+  # ---- Off every night ----
+  # AWS turns the machines off from outside, so it works for one that is stuck:
+  # if the system doesn't shut down within a few minutes, EC2 cuts the power.
+  # Turning off a machine that is off already does nothing.
+
+  NightlyStop:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: Turns off the machines of the test watchers
+      ScheduleExpression: cron(0 20 * * ? *)
+      ScheduleExpressionTimezone: America/Los_Angeles
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn: !Sub "arn:${AWS::Partition}:scheduler:::aws-sdk:ec2:stopInstances"
+        RoleArn: !GetAtt NightlyStopRole.Arn
+        Input: !Sub '{"InstanceIds": ["${LinuxMachine}", "${WindowsMachine}"]}'
+
+  NightlyStopRole:
+    Type: AWS::IAM::Role
+    Properties:
+      Description: Turns off the machines that run test watchers
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:scheduler:${AWS::Region}:${AWS::AccountId}:schedule-group/default"
+      Policies:
+        - PolicyName: StopTheMachines
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: ec2:StopInstances
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${LinuxMachine}"
+                  - !Sub "arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${WindowsMachine}"
+
+Outputs:
+  LinuxInstanceId:
+    Description: The machine with the containers, for the test-watchers command
+    Value: !Ref LinuxMachine
+
+  WindowsInstanceId:
+    Description: The machine with the Windows service, for the test-watchers command
+    Value: !Ref WindowsMachine

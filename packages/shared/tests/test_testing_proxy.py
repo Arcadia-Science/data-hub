@@ -9,13 +9,16 @@ import re
 import select
 import socket
 import socketserver
+import ssl
 import struct
+import subprocess
 import sys
 import threading
 import time
 from collections.abc import Generator, Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, cast, get_args
 from urllib.parse import urlsplit
 
@@ -390,8 +393,56 @@ def test_unreachable_upstream_gives_a_502() -> None:
         assert dead_end.requests[0].upstream_status is None
 
 
+@pytest.fixture
+def https_upstream(upstream: _FakeUpstream, tmp_path: Path) -> tuple[str, Path]:
+    """The address of the upstream server behind TLS, and its self-signed certificate."""
+    certificate, key = tmp_path / "certificate.pem", tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
+        + ["-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"]
+        + ["-keyout", key, "-out", certificate],
+        check=True,
+        capture_output=True,
+    )
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate, key)
+    upstream._server.socket = tls.wrap_socket(upstream._server.socket, server_side=True)
+    return upstream.url.replace("http://", "https://"), certificate
+
+
+def test_an_https_upstream_with_a_trusted_certificate_is_reached(
+    https_upstream: tuple[str, Path],
+    upstream: _FakeUpstream,
+    http: requests.Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url, certificate = https_upstream
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate))
+    with FaultProxy(url) as proxy:
+        assert _get(http, proxy, "/echo?x=1").json()["path"] == "/echo?x=1"
+        # The Host header a virtual host needs, without the scheme.
+        assert upstream.received[0].headers["host"] == f"127.0.0.1:{upstream.port}"
+        with proxy.fault("status", path="^/echo"):
+            assert _get(http, proxy).status_code == 503
+
+
+def test_an_https_upstream_with_an_unknown_certificate_is_refused(
+    https_upstream: tuple[str, Path], upstream: _FakeUpstream, http: requests.Session
+) -> None:
+    with FaultProxy(https_upstream[0]) as proxy:
+        response = _get(http, proxy)
+    assert response.status_code == 502
+    assert "certificate verify failed" in response.json()["detail"].lower()
+    assert upstream.received == []
+
+
+def test_an_https_upstream_uses_the_port_for_https() -> None:
+    assert FaultProxy("https://example.com")._upstream_port == 443
+    assert FaultProxy("http://example.com")._upstream_port == 80
+
+
 def test_invalid_upstream_is_rejected() -> None:
-    for bad in ("127.0.0.1:3000", "https://example.com", "http://127.0.0.1:3000/base", "http://"):
+    for bad in ("127.0.0.1:3000", "ftp://example.com", "http://127.0.0.1:3000/base", "http://"):
         with pytest.raises(ValueError, match="upstream"):
             FaultProxy(bad)
 
