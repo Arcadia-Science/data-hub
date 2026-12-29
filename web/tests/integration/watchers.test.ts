@@ -12,6 +12,7 @@ import {
   watcherRegistered,
   watcherUpdateCheckResponse,
 } from "@/lib/api/openapi";
+import { SERVER_ONLY_WATCHER_EVENT_TYPES } from "@/lib/api/openapi/schemas/common";
 import { instruments, watcherEvents, watchers } from "@/lib/db/schema";
 import {
   api,
@@ -224,6 +225,36 @@ describe("Watchers API", () => {
     watcherHeartbeatAck.parse(data);
   });
 
+  it("POST /api/v1/watchers/:id/heartbeat stores the folder the watcher runs", async () => {
+    const folderAfter = async (body: Record<string, unknown>) => {
+      const res = await api(`/api/v1/watchers/${watcherId}/heartbeat`, {
+        method: "POST",
+        token,
+        body: { status: "watching", ...body },
+      });
+      expect(res.status).toBe(200);
+      const [row] = await getTestDb()
+        .select({ folder: watchers.runningWatchDirectory })
+        .from(watchers)
+        .where(eq(watchers.id, watcherId));
+      return row.folder;
+    };
+
+    expect(await folderAfter({})).toBeNull();
+    // Stored as the watcher gave it, for display.
+    expect(await folderAfter({ watch_directory: "D:\\Scans\\" })).toBe(
+      "D:\\Scans\\"
+    );
+    // A heartbeat that names no folder, or a value that isn't one, leaves it.
+    expect(await folderAfter({})).toBe("D:\\Scans\\");
+    for (const bad of ["", null, 7, { a: 1 }, "D:\\Scans\u0000"]) {
+      expect(await folderAfter({ watch_directory: bad })).toBe("D:\\Scans\\");
+    }
+    expect(await folderAfter({ watch_directory: "E:\\Scans" })).toBe(
+      "E:\\Scans"
+    );
+  });
+
   it("POST /api/v1/watchers/:id/heartbeat rejects missing status", async () => {
     const res = await api(`/api/v1/watchers/${watcherId}/heartbeat`, {
       method: "POST",
@@ -306,37 +337,40 @@ describe("Watchers API", () => {
     expect(res.status).toBe(400);
   });
 
-  // `upload_requests_cancelled` is written by Data Hub when a run is deleted.
-  // A watcher token must not be able to forge it, and the batch is refused
-  // whole, like any other invalid batch.
-  it("POST /api/v1/watchers/:id/events rejects event types that only Data Hub writes", async () => {
-    const now = new Date().toISOString();
-    const res = await api(`/api/v1/watchers/${watcherId}/events`, {
-      method: "POST",
-      token,
-      body: {
-        events: [
-          {
-            event_type: "watcher_started",
-            timestamp: now,
-            message: "server-only batch, valid event",
-          },
-          {
-            event_type: "upload_requests_cancelled",
-            timestamp: now,
-            message: "server-only batch, forged event",
-          },
-        ],
-      },
-    });
-    expect(res.status).toBe(400);
+  // Data Hub writes these itself, for example `upload_requests_cancelled` when a
+  // run is deleted. A watcher token must not be able to forge one, and the batch
+  // is refused whole, like any other invalid batch.
+  it.each(SERVER_ONLY_WATCHER_EVENT_TYPES)(
+    "POST /api/v1/watchers/:id/events rejects %s, which only Data Hub writes",
+    async (eventType) => {
+      const now = new Date().toISOString();
+      const res = await api(`/api/v1/watchers/${watcherId}/events`, {
+        method: "POST",
+        token,
+        body: {
+          events: [
+            {
+              event_type: "watcher_started",
+              timestamp: now,
+              message: "server-only batch, valid event",
+            },
+            {
+              event_type: eventType,
+              timestamp: now,
+              message: "server-only batch, forged event",
+            },
+          ],
+        },
+      });
+      expect(res.status).toBe(400);
 
-    const stored = await getTestDb()
-      .select({ message: watcherEvents.message })
-      .from(watcherEvents)
-      .where(like(watcherEvents.message, "server-only batch%"));
-    expect(stored).toEqual([]);
-  });
+      const stored = await getTestDb()
+        .select({ message: watcherEvents.message })
+        .from(watcherEvents)
+        .where(like(watcherEvents.message, "server-only batch%"));
+      expect(stored).toEqual([]);
+    }
+  );
 
   // Regression: the auto-update lifecycle event types are defined on the
   // Drizzle enum but a hand-maintained allow-list in the route handler

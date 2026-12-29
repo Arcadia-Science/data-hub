@@ -237,7 +237,7 @@ In the GitHub repo, go to **Settings → Environments**, create a `staging` envi
 | `GH_OIDC_PROVIDER_ARN` | GitHub OIDC provider ARN from the bootstrap stack. |
 | `VERCEL_OIDC_PROVIDER_ARN` | Vercel OIDC provider ARN from the bootstrap stack. |
 | `SAM_S3_BUCKET` | SAM CLI managed S3 bucket (see `sam deploy` output). |
-| `DATA_HUB_API_URL` | Base API URL for the environment. |
+| `DATA_HUB_API_URL` | Base API URL for the environment. On staging, use the same origin as `BETTER_AUTH_URL`, because the [staging reseed](ci-and-deployment.md#reseed-staging-reseed-stagingyml) looks for that address in the database. |
 | `DATA_HUB_API_KEY` | API key for Lambda → Data Hub auth (also used by the archive-job callback). |
 
 Also add environment **variables** (not secrets):

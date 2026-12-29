@@ -7,6 +7,7 @@ import {
   isoDateTime,
   linkedFileRelationSchema,
 } from "./common";
+import { fileLocalCopyFields } from "./local-deletion";
 import { tokenActor } from "./runs";
 
 export const createFileBody = z.object({
@@ -61,6 +62,7 @@ export const fileDetail = z
     // Set when the file is deleted. A deleted file keeps its row and its stored
     // object, and refuses changes (`409`, `details.reason: file_deleted`).
     deleted_at: isoDateTime.nullable(),
+    ...fileLocalCopyFields,
   })
   .openapi("FileDetail");
 

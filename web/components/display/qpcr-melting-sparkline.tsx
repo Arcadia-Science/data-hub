@@ -1,10 +1,10 @@
 import { memo } from "react";
+import type { QpcrMeltingSeriesMeta } from "./qpcr-melting-series";
 import {
   SPARKLINE_HEIGHT,
   SPARKLINE_WIDTH,
   type SparklineGeometry,
-} from "@/lib/runs/plate-wells";
-import type { QpcrMeltingSeriesMeta } from "@/lib/runs/qpcr-melting";
+} from "./sparkline-geometry";
 
 export interface QpcrMeltingSparklineLine {
   geometry: SparklineGeometry;

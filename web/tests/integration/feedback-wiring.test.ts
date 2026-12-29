@@ -23,6 +23,7 @@ import {
   resetDb,
   seedSessionCookie,
   seedTestUser,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // The feedback package has its own tests for the feature. These cover what is
@@ -87,17 +88,6 @@ async function deliverClose(issueId: string) {
     }
   );
   expect(res.status).toBe(200);
-}
-
-async function waitFor(predicate: () => Promise<boolean>): Promise<void> {
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    if (await predicate()) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("Timed out after 5 seconds waiting for the condition");
 }
 
 async function enableLinear(cookie: string) {
@@ -167,19 +157,7 @@ describe("Feedback in Data Hub", () => {
   });
 
   beforeEach(async () => {
-    // Reports notify admins after the response. Truncating while that insert
-    // runs deadlocks Postgres, so a busy reset is tried again.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        await resetDb();
-        break;
-      } catch (err) {
-        if (attempt === 2) {
-          throw err;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-    }
+    await resetDb();
     await linearPost("reset");
     await clearCapturedSlackDms();
   });
@@ -252,7 +230,8 @@ describe("Feedback in Data Hub", () => {
     );
     expect(created.status).toBe(201);
 
-    await waitFor(async () => (await noteBodies(admin.userId)).length > 0);
+    // Admins are told after the response, in the app and in Slack.
+    await waitForServerIdle();
     expect(await listNotifications(admin.userId)).toEqual([
       expect.objectContaining({
         type: "feedback_submitted",
@@ -260,7 +239,6 @@ describe("Feedback in Data Hub", () => {
       }),
     ]);
     expect(await listNotifications(muted.userId)).toHaveLength(0);
-    await waitFor(async () => (await getCapturedSlackDms()).length > 0);
     expect((await getCapturedSlackDms()).map((dm) => dm.channel)).toContain(
       "U_ADMIN"
     );
@@ -296,11 +274,11 @@ describe("Feedback in Data Hub", () => {
     await closeIssue(issueId);
     await deliverClose(issueId);
 
-    await waitFor(async () => (await noteBodies(reporter.userId)).length > 0);
+    // The webhook answers first and tells the reporter after that.
+    await waitForServerIdle();
     expect(await noteBodies(reporter.userId)).toContain(
       'Your feedback "Export fails" was marked Resolved (Done).'
     );
-    await waitFor(async () => (await getCapturedSlackDms()).length > 0);
     const dms = await getCapturedSlackDms();
     expect(dms.map((dm) => dm.channel)).toContain("U_REPORTER");
     expect(dms.some((dm) => dm.text.includes("Resolved (Done)"))).toBe(true);
@@ -332,22 +310,22 @@ describe("Feedback in Data Hub", () => {
           headers: { Cookie: cookie },
         })
       ).json();
-    // Each close records its outcome with a new time, so waiting for the time
-    // to change tells two `delivered` results apart.
+    // Each close records its outcome with a new time, which tells two
+    // `delivered` results apart.
     let lastAt: string | null = null;
-    const waitForOutcome = async (outcome: string) => {
-      await waitFor(async () => {
-        const { notification } = await status();
-        return notification?.outcome === outcome && notification.at !== lastAt;
-      });
-      lastAt = (await status()).notification.at;
+    const expectOutcome = async (outcome: string) => {
+      await waitForServerIdle();
+      const { notification } = await status();
+      expect(notification?.outcome).toBe(outcome);
+      expect(notification.at).not.toBe(lastAt);
+      lastAt = notification.at;
     };
     await closeIssue(feedback.id);
 
     // With in-app and Slack both off, the callback reports `disabled`.
     await updatePreferences(sender.userId, { feedbackUpdatedEnabled: false });
     await deliverClose(feedback.id);
-    await waitForOutcome("disabled");
+    await expectOutcome("disabled");
     expect(await listNotifications(sender.userId)).toHaveLength(0);
 
     // A Slack message on its own counts as telling the reporter.
@@ -355,7 +333,7 @@ describe("Feedback in Data Hub", () => {
       slackFeedbackUpdatedEnabled: true,
     });
     await deliverClose(feedback.id);
-    await waitForOutcome("delivered");
+    await expectOutcome("delivered");
     expect(await listNotifications(sender.userId)).toHaveLength(0);
     expect((await getCapturedSlackDms()).map((dm) => dm.channel)).toContain(
       "U_SENDER"
@@ -367,7 +345,7 @@ describe("Feedback in Data Hub", () => {
       slackFeedbackUpdatedEnabled: false,
     });
     await deliverClose(feedback.id);
-    await waitForOutcome("delivered");
+    await expectOutcome("delivered");
     expect(await listNotifications(sender.userId)).toHaveLength(1);
   });
 

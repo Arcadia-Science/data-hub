@@ -216,6 +216,28 @@ The watcher picks up the request within a minute and uploads the files that are 
 
 </Steps>
 
+## A file is missing from the instrument PC [#file-missing-from-pc]
+
+The watcher may have deleted it. From watcher 1.6.0, an admin can have the watcher delete uploaded files from the PC after a run has been quiet for a set number of days. The files are still in Data Hub:
+
+- Open the run’s page. If it says **Deleted from the PC** and a date, or the counts under the files table include **N deleted from the instrument PC**, download the file from there
+- On the watcher’s **Activity** tab, choose **Deleted from PC** in the **Event type** filter to see which runs were cleared. The tab starts at the last 7 days, so choose a longer date range. Entries labeled **Dry run** deleted nothing
+
+If neither shows the run, the watcher didn’t delete the file, and someone may have moved it. If the run page says **Not found on the PC**, the files were already gone when the watcher looked for them. See [Delete files from instrument PCs](/docs/delete-files-from-instrument-pcs#file-gone).
+
+## An uploaded file wasn’t deleted from the instrument PC [#file-not-deleted-from-pc]
+
+If the instrument is set to delete uploaded files and one is still on the PC, check these in order:
+
+- On the watcher’s **Settings** tab, **Mode** on the **Delete from the instrument PC** card reads **Delete after** and a number of days. **Dry run** deletes nothing, and the mode goes back to **Dry run** when a new watcher registers
+- The card shows no notice. **Update the watcher first** means that the watcher is older than 1.6.0, and a watcher that isn’t on production does only dry runs; see [Notices on the card](/docs/delete-files-from-instrument-pcs#card-notices)
+- The run is due. A new file or a late upload starts the count of days again, and the run page shows the date after **Leaves the PC**
+- The file is uploaded. A file that reads **Not uploaded**, **Waiting to upload**, or **Upload failed** always stays
+- The run page doesn’t say **Kept on the PC: watch folder changed**. The watcher leaves files from an earlier watch folder alone
+- The file has no **Kept on the PC** line under its status on the run page. [Why a file was kept](/docs/delete-files-from-instrument-pcs#why-a-file-was-kept) explains each reason and what to do. After you fix the cause, the watcher tries the file again when the setting changes; see [When the watcher tries a kept file again](/docs/delete-files-from-instrument-pcs#retries)
+- The watcher gets some idle time. It deletes files only while nothing is uploading and no new file is still being written
+- The watch folder was there when the watcher started. If it’s on a mapped drive or behind a link that was connected later, the watcher deletes nothing and writes a warning to `watcher.log`. Restart the watcher while the drive is connected
+
 ## Automatic updates never happen [#auto-update-never-fires]
 
 Check these, in order:

@@ -6,17 +6,20 @@ import { RunFilesMetadataLayout } from "@/components/runs/run-files-metadata-lay
 import { RunFilesSection } from "@/components/runs/run-files-section";
 import { RunHeader } from "@/components/runs/run-header";
 import { RunMetadata } from "@/components/runs/run-metadata";
-import { RunReportSection } from "@/components/runs/run-report-section";
+import {
+  type ReportSectionFile,
+  RunReportSection,
+} from "@/components/runs/run-report-section";
 import { VideoCarouselReport } from "@/components/runs/video-carousel-report";
 import type {
   RawWellRow,
   RunDetail as RunDetailType,
-  RunFile,
   RunFileRow,
   RunFileStats,
   RunFilesPage,
 } from "@/lib/api/instrument-runs";
 import type { AuntyPlateData } from "@/lib/runs/aunty";
+import type { LocalCopy } from "@/lib/runs/local-copy";
 import type { QpcrMeltingPlateData } from "@/lib/runs/qpcr-melting";
 import type { ReportItemsPage } from "@/lib/runs/report-items";
 
@@ -49,13 +52,15 @@ export interface RunDetailProps {
   // Files off the current page that the file window reaches from it.
   filesRelated: RunFilesPage["related"];
   instrumentId: string;
+  // What became of the run's files on the instrument PC.
+  localCopy: LocalCopy;
   // The "Lab Notebooks" section between the summary card and the files.
   // Parent composes it, like `attributionsSlot`.
   notebooksSlot: React.ReactNode;
   // Parsed qPCR melting-curve plate JSON plus the tidy CSV file id.
   qpcrMeltingPlate: QpcrMeltingPlateData | null;
-  // Processed + PDF files for the report sections and well-data parsing.
-  reportFiles: RunFile[];
+  // Processed + PDF files for the report sections.
+  reportFiles: ReportSectionFile[];
   // First window of the run's seekable report items, for the variant's
   // viewer. Empty for instruments without one.
   reportItems: ReportItemsPage;

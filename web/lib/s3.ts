@@ -422,9 +422,16 @@ export async function abortMultipartUpload(
   }
 }
 
+/**
+ * The size and whole-file CRC64NVME that S3 has for an object, read from S3 now.
+ * Null when S3 has no such object or refuses to say (403, which is also the
+ * answer for a missing key when the role can't list the bucket). Any other
+ * failure throws, and so does `abortSignal`, which ends a slow request.
+ */
 export async function headObjectChecksum(
   bucket: string,
-  key: string
+  key: string,
+  options: { abortSignal?: AbortSignal } = {}
 ): Promise<{ sizeBytes: number; checksumCrc64nvme: string | null } | null> {
   const mirror = mirrorRootForUploads();
   if (mirror) {
@@ -436,7 +443,8 @@ export async function headObjectChecksum(
         Bucket: bucket,
         Key: key,
         ChecksumMode: "ENABLED",
-      })
+      }),
+      options
     );
     if (
       response.ContentLength === null ||

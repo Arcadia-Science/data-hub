@@ -152,7 +152,7 @@ const getHighlighter = (
 
   const highlighterPromise = createHighlighter({
     langs: [language],
-    themes: ["github-light", "github-dark"],
+    themes: ["github-light", "github-dark-default"],
   });
 
   highlighterCache.set(language, highlighterPromise);
@@ -208,7 +208,7 @@ export const highlightCode = (
       const result = highlighter.codeToTokens(code, {
         lang: langToUse,
         themes: {
-          dark: "github-dark",
+          dark: "github-dark-default",
           light: "github-light",
         },
       });
@@ -333,16 +333,6 @@ export const CodeBlockHeader = ({
   </div>
 );
 
-export const CodeBlockTitle = ({
-  children,
-  className,
-  ...props
-}: HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex items-center gap-2", className)} {...props}>
-    {children}
-  </div>
-);
-
 export const CodeBlockFilename = ({
   children,
   className,
@@ -378,9 +368,15 @@ export const CodeBlockContent = ({
   // Memoized raw tokens for immediate display
   const rawTokens = useMemo(() => createRawTokens(code), [code]);
 
-  // Synchronous cache lookup — avoids setState in effect for cached results
+  // Synchronous cache lookup — avoids setState in effect for cached results.
+  // The server always renders the plain text. Its cache outlives a request, so
+  // it could otherwise send highlighted code, which the browser, whose cache is
+  // still empty, can't match when it hydrates.
   const syncTokens = useMemo(
-    () => highlightCode(code, language) ?? rawTokens,
+    () =>
+      typeof window === "undefined"
+        ? rawTokens
+        : (highlightCode(code, language) ?? rawTokens),
     [code, language, rawTokens]
   );
 

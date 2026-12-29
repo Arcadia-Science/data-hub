@@ -1,0 +1,108 @@
+import { type CSSProperties, Fragment } from "react";
+import { PageWidth } from "./layout-parts";
+import { Scene } from "./scene";
+
+const STATEMENT =
+  "A small program on each instrument PC uploads new files as they appear and groups them into runs.";
+
+// `x`, `y` and `turn` are where a file starts, away from its place in the run.
+const RUNS = [
+  {
+    id: "RUN001",
+    files: [
+      { name: "quant.csv", x: "320px", y: "120px", turn: "-14deg" },
+      { name: "melt.csv", x: "520px", y: "-40px", turn: "11deg" },
+      { name: "report.pdf", x: "120px", y: "60px", turn: "-7deg" },
+    ],
+  },
+  {
+    id: "RUN002",
+    files: [
+      { name: "quant.csv", x: "-210px", y: "90px", turn: "16deg" },
+      { name: "melt.csv", x: "180px", y: "-70px", turn: "-19deg" },
+      { name: "report.pdf", x: "-90px", y: "40px", turn: "8deg" },
+    ],
+  },
+  {
+    id: "RUN003",
+    files: [
+      { name: "quant.csv", x: "-460px", y: "110px", turn: "-12deg" },
+      { name: "melt.csv", x: "-240px", y: "-60px", turn: "15deg" },
+      { name: "report.pdf", x: "-520px", y: "10px", turn: "-9deg" },
+    ],
+  },
+];
+
+export function FileSorting() {
+  return (
+    // Overlaps the end of the opening scene with its rounded top corners.
+    <section className="relative z-2 -mt-10 rounded-t-[40px] bg-fd-background pt-[130px] pb-[110px]">
+      <PageWidth className="flex flex-col gap-18">
+        <h2
+          className="max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em]"
+          data-scroll="statement"
+          suppressHydrationWarning
+        >
+          {/* With motion, the text is drawn word by word instead. */}
+          <span className="moving:sr-only">{STATEMENT}</span>
+          <span aria-hidden="true" className="moving:inline hidden">
+            <FillingText>{STATEMENT}</FillingText>
+          </span>
+        </h2>
+        <Scene
+          className="grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-5"
+          data-scroll="files"
+          description="Nine files sorted into the runs RUN001, RUN002, and RUN003. Each run has a quant.csv, a melt.csv, and a report.pdf file."
+        >
+          {RUNS.map(({ files, id }, run) => (
+            <div className="relative flex flex-col gap-2.5 p-[22px]" key={id}>
+              <div className="absolute inset-0 rounded-[18px] bg-fd-muted moving:opacity-[var(--files,1)] dark:bg-fd-card" />
+              <div className="relative flex items-center justify-between pb-2 moving:opacity-[var(--files,1)]">
+                <span className="font-medium font-mono text-xl leading-[1.3]">
+                  {id}
+                </span>
+                <span className="text-foreground/70 text-sm">3 files</span>
+              </div>
+              {files.map(({ name, turn, x, y }, index) => (
+                <div
+                  className="landing-shadow landing-file relative rounded-xl border bg-card px-4 py-[13px] font-mono text-[14.5px] leading-[1.3]"
+                  key={name}
+                  style={
+                    {
+                      "--order": run * files.length + index,
+                      "--turn": turn,
+                      "--x": x,
+                      "--y": y,
+                    } as CSSProperties
+                  }
+                >
+                  {id}_{name}
+                </div>
+              ))}
+            </div>
+          ))}
+        </Scene>
+      </PageWidth>
+    </section>
+  );
+}
+
+/** Text whose words turn from gray to full color in reading order. */
+function FillingText({ children }: { children: string }) {
+  let start = 0;
+  return children.split(" ").map((word) => {
+    // Shares of the whole text, so a long word takes longer than a short one.
+    const style = {
+      "--length": word.length / children.length,
+      "--start": start / children.length,
+    } as CSSProperties;
+    start += word.length + 1;
+    return (
+      <Fragment key={start}>
+        <span className="landing-word" style={style}>
+          {word}
+        </span>{" "}
+      </Fragment>
+    );
+  });
+}

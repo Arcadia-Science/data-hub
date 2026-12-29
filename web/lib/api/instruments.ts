@@ -6,6 +6,7 @@ import {
   type InstrumentWatcherInfo,
   NO_WATCHER_INFO,
 } from "@/lib/api/instrument-watchers";
+import type { SavedRetentionPolicy } from "@/lib/api/local-deletion/policy";
 import { startOfWeekISO } from "@/lib/date";
 import { db } from "@/lib/db";
 import {
@@ -203,6 +204,8 @@ export interface InstrumentDetail {
   displayName: string;
   id: string;
   instrumentType: InstrumentType;
+  /** Whether uploaded files are deleted from the instrument PC, and when. */
+  localRetention: SavedRetentionPolicy;
   /** How many deregistered watchers the instrument has had. */
   pastWatcherCount: number;
   /** When the instrument was retired; null unless `status` is `inactive`. */
@@ -238,6 +241,12 @@ export const getInstrumentById = cache(async function loadInstrumentById(
       retiredByImage: users.image,
       retiredByTokenName: personalAccessTokens.name,
       retiredByTokenRevokedAt: personalAccessTokens.revokedAt,
+      localRetention: {
+        days: instruments.localRetentionDays,
+        mode: instruments.localRetentionMode,
+        updatedAt: instruments.localRetentionUpdatedAt,
+        version: instruments.localRetentionVersion,
+      },
     })
     .from(instruments)
     // Resolve the retirer for display; all NULL when active or retired before
@@ -285,6 +294,7 @@ export const getInstrumentById = cache(async function loadInstrumentById(
       tokenName: instrument.retiredByTokenName,
       tokenRevokedAt: instrument.retiredByTokenRevokedAt,
     }),
+    localRetention: instrument.localRetention,
     runCount: runCountResult[0].value,
     watcher: info.watcher,
     connection: info.connection,

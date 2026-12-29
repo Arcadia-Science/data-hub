@@ -23,13 +23,13 @@ from typing import NamedTuple
 
 import pytest
 
-from data_hub_shared.testing_proxy import FaultProxy, FaultRule, RecordedRequest
+from data_hub_shared.testing_proxy import FaultProxy, RecordedRequest
 from data_hub_watcher import testing_overrides
 from e2e_support.admin import Admin
 from e2e_support.drivers import WatcherDriver
 from e2e_support.factory import WatcherFactory
 from e2e_support.files import LARGE, SMALL, make_readable, write_file, write_run
-from e2e_support.proxy_helpers import silence_heartbeats
+from e2e_support.proxy_helpers import hold_queue, silence_heartbeats
 from e2e_support.server import FileRow, ServerView
 from e2e_support.waiting import stays_true, wait_until
 
@@ -37,7 +37,6 @@ pytestmark = pytest.mark.e2e
 
 RUN = "RUN001"
 
-QUEUE = r"/upload-queue$"
 PRESIGN = r"/request-upload-url$"
 
 POLL_EVERY_SECOND: Mapping[str, str | None] = {testing_overrides.UPLOAD_POLL_INTERVAL_ENV_VAR: "1"}
@@ -81,11 +80,6 @@ def recorded_uploads(pc: WatcherDriver) -> list[str]:
 
 def heartbeat_total(server: ServerView, watcher_id: str, counter: str) -> int:
     return sum(getattr(beat, counter) or 0 for beat in server.heartbeats(watcher_id))
-
-
-def hold_queue(proxy: FaultProxy) -> FaultRule:
-    """Make the watcher's queue poll fail, so queued files stay queued until the hold is lifted."""
-    return proxy.add_fault("status", path=QUEUE, method="GET", status=503)
 
 
 def manual_watcher(
@@ -346,8 +340,8 @@ def test_a_file_that_is_requested_while_its_own_upload_runs_is_uploaded_only_onc
     watch_dir: Path,
 ) -> None:
     pc = watcher(upload_mode="auto", overrides=POLL_EVERY_SECOND)
-    # Each part is held a second, so the upload of the large file takes a few seconds.
-    proxy.add_fault("delay", path=r"^/api/local-s3/", method="PUT", delay_seconds=1.0)
+    # The parts are held, so the upload is still running when the queue poll finds the file.
+    parts = proxy.add_fault("hold", path=r"^/api/local-s3/", method="PUT")
     pc.start()
     server.wait_for_watcher_status(pc.watcher_id, "watching")
 
@@ -357,12 +351,13 @@ def test_a_file_that_is_requested_while_its_own_upload_runs_is_uploaded_only_onc
     proxy.wait_for_request(lambda r: r.method == "PUT" and "partNumber=" in r.path, timeout=30)
     row = server.wait_for_file(instrument_id, RUN, f"{RUN}/a.csv", status="detected")
     admin.request_upload(instrument_id, RUN, [row.id]).raise_for_status()
+    pc.wait_for_log(r"Upload queue has 1 file\(s\)")
+    proxy.remove_fault(parts)
 
     # The queue poll finds the file while the first upload still has it. It does not start a
     # second upload of the same file, which would make the server abort the first: it waits, and
     # finds the file done.
     server.wait_for_uploaded(instrument_id, RUN, f"{RUN}/a.csv", content=content, timeout=60)
-    server.wait_for_event(pc.watcher_id, event_type="file_uploaded")
     wait_until(
         lambda: queue_ids(server, pc) == set() and pending(pc) == [],
         20,
@@ -373,7 +368,7 @@ def test_a_file_that_is_requested_while_its_own_upload_runs_is_uploaded_only_onc
     assert len(s3_puts(proxy)) == 5
     assert len(calls(proxy, "POST", "/multipart-upload/complete")) == 1
     assert calls(proxy, "DELETE", "/multipart-upload") == []
-    assert len(server.events(pc.watcher_id, event_type="file_uploaded")) == 1
+    assert len(server.settled_events(pc, count=1, event_type="file_uploaded")) == 1
     assert server.events(pc.watcher_id, kind="upload_request_cancelled") == []
     assert server.events(pc.watcher_id, event_type="upload_failed") == []
     assert recorded_uploads(pc) == [f"{RUN}/a.csv"]
@@ -546,16 +541,30 @@ def test_failed_queue_polls_are_reported_on_the_first_failure_and_every_tenth(
     assert [e.details["consecutive_failures"] for e in events] == [1, 10, 1]
 
 
-def report_positions(proxy: FaultProxy, *, answered: bool = True) -> list[int]:
-    """Where the watcher's ``POST /upload-failures`` requests are in the proxy's log. Only the
-    ones the server answered with a 200, unless ``answered`` is false."""
-    return [
-        i
-        for i, r in enumerate(proxy.requests)
-        if r.method == "POST"
-        and _route(r).endswith("/upload-failures")
-        and (not answered or r.upstream_status == 200)
-    ]
+def report_positions(proxy: FaultProxy, *, answered: bool = True, count: int = 1) -> list[int]:
+    """Where the watcher's ``POST /upload-failures`` requests are in the proxy's log.
+
+    Only the ones the server answered with a 200, once there are ``count`` of them: the server
+    stores a failure before it answers. With ``answered`` false, every one sent so far.
+    """
+
+    def positions() -> list[int]:
+        return [
+            i
+            for i, r in enumerate(proxy.requests)
+            if r.method == "POST"
+            and _route(r).endswith("/upload-failures")
+            and (not answered or r.upstream_status == 200)
+        ]
+
+    if not answered:
+        return positions()
+
+    def enough() -> list[int] | None:
+        found = positions()
+        return found if len(found) >= count else None
+
+    return wait_until(enough, 30, what=f"{count} answered give-up report(s)")
 
 
 def reported_files(proxy: FaultProxy, position: int) -> list[dict[str, object]]:
@@ -626,7 +635,7 @@ def test_queued_file_that_is_missing_is_marked_upload_failed_after_three_polls(
     assert good_polls_between(proxy, mark, report_at) == 3
     # The watcher cancelled nothing itself, and sent none of the events older watchers sent.
     assert file_patches(proxy, a.row.id) == []
-    assert server.events(pc.watcher_id, kind="queued_file_missing") == []
+    assert server.settled_events(pc, kind="queued_file_missing") == []
     assert server.events(pc.watcher_id, kind="upload_request_cancelled") == []
     # The server wrote one event for the run and the reason.
     [failed] = server.wait_for_events(pc.watcher_id, event_type="uploads_failed")
@@ -642,13 +651,7 @@ def test_queued_file_that_is_missing_is_marked_upload_failed_after_three_polls(
     wait_for_good_poll_after(proxy, report_at)
     again_from = len(proxy.requests)
     admin.request_upload(instrument_id, RUN, [a.row.id]).raise_for_status()
-    wait_until(
-        lambda: len(report_positions(proxy)) == 2,
-        30,
-        lambda: server.dump(pc.watcher_id, instrument_id),
-        what="the second report",
-    )
-    second_at = report_positions(proxy)[1]
+    _, second_at = report_positions(proxy, count=2)
     assert good_polls_between(proxy, again_from, second_at) >= 3
     again = server.wait_for_file(instrument_id, RUN, f"{RUN}/a.csv", status="upload_failed")
     assert again.upload_failure_reason == "file_missing"
@@ -700,6 +703,9 @@ def test_a_renamed_run_folder_is_reported_in_one_report_before_a_slow_upload_fin
     assert {item["file_id"] for item in reported_files(proxy, report_at)} == {
         d.row.id for d in detected.values()
     }
+    proxy.wait_for_request(
+        lambda r: r.method == "PUT" and r.path.startswith("/api/local-s3/"), timeout=30
+    )
     [put] = [
         i
         for i, r in enumerate(proxy.requests)
@@ -900,7 +906,7 @@ def test_a_requested_file_that_cannot_be_read_yet_stays_requested_and_uploads_on
         lambda: (
             statuses(server, instrument_id, RUN)["a.csv"] == "upload_requested"
             and queue_ids(server, pc) == {a.row.id}
-            and not calls(proxy, "POST", PRESIGN)
+            and not calls(proxy, "POST", "/request-upload-url")
             and not report_positions(proxy, answered=False)
             and len(server.events(pc.watcher_id, event_type="upload_failed")) == 1
         ),

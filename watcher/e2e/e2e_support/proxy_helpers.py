@@ -4,6 +4,8 @@
 before it ages ``last_heartbeat_at`` (see ``ServerView.age_heartbeat``), so that the age it sets
 is the one the test then reads.
 
+``hold_queue`` keeps queued files queued while a test looks at them.
+
 ``wait_for_answer`` is how a test reads ``upstream_status`` of a request after it has waited for
 the server to hold the result of that request.
 
@@ -21,7 +23,7 @@ from typing import Any
 from data_hub_shared.testing_proxy import FaultProxy, FaultRule, RecordedRequest
 from e2e_support.waiting import wait_until
 
-__all__ = ["silence_heartbeats", "stopped_heartbeats", "wait_for_answer"]
+__all__ = ["hold_queue", "silence_heartbeats", "stopped_heartbeats", "wait_for_answer"]
 
 
 def silence_heartbeats(
@@ -54,6 +56,28 @@ def silence_heartbeats(
         timeout=timeout,
     )
     return refusal
+
+
+def hold_queue(proxy: FaultProxy, *, timeout: float = 20.0) -> FaultRule:
+    """Make the watcher's queue polls fail, so queued files stay queued until the fault is
+    removed with ``proxy.remove_fault``, and return it once one poll has been refused.
+
+    A poll that the proxy had already forwarded could list a file the test requests next. A
+    watcher polls one at a time, so once a poll has been refused every earlier one has been
+    answered. Raises ``TimeoutError`` (from the proxy) for a watcher that is not polling.
+    """
+    started = time.time()
+    hold = proxy.add_fault("status", path=r"/upload-queue$", method="GET", status=503)
+    proxy.wait_for_request(
+        lambda r: (
+            r.method == "GET"
+            and r.fault_mode == "status"
+            and r.path.endswith("/upload-queue")
+            and r.timestamp >= started
+        ),
+        timeout=timeout,
+    )
+    return hold
 
 
 def wait_for_answer(

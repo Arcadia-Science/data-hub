@@ -495,8 +495,9 @@ describe("MCP OAuth authorization-code flow", () => {
       /missing required scope: write/
     );
 
-    // Deleting and restoring files are writes too. The run doesn't need to
-    // exist: the scope check comes first.
+    // So are deleting and restoring files, and having them deleted from the
+    // instrument PC. The run doesn't need to exist, and the user doesn't need to
+    // be an admin: the scope check comes first.
     for (const [name, args] of [
       [
         "delete_files",
@@ -506,6 +507,7 @@ describe("MCP OAuth authorization-code flow", () => {
         "restore_files",
         { instrumentId, runId: "does-not-matter", fileIds: [1] },
       ],
+      ["set_local_retention", { instrumentId, mode: "off" }],
     ] as const) {
       const res = await api("/mcp/v1", {
         method: "POST",

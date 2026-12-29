@@ -22,7 +22,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from types import MethodType
+from types import MethodType, SimpleNamespace
 from typing import Any, Literal, cast
 from unittest.mock import MagicMock, patch
 
@@ -337,7 +337,12 @@ class TestStopRuntimeOrder:
 
         parts.uploader.abort.assert_not_called()
 
-    def test_uploads_and_a_heartbeat_in_progress_get_until_the_reserve(self) -> None:
+    def test_uploads_and_a_heartbeat_in_progress_get_until_the_reserve(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from data_hub_watcher import runtime as runtime_module
+
+        monkeypatch.setattr(runtime_module, "time", SimpleNamespace(monotonic=lambda: 0.0))
         rt, parts = _runtime_of_mocks()
         waits = STOP_BUDGET_SECONDS - STOP_RESERVE_SECONDS
 
@@ -345,8 +350,8 @@ class TestStopRuntimeOrder:
 
         # Each wait is bounded by the same moment, the deadline less the reserve for the
         # event and the final heartbeat.
-        assert waits - 1 < parts.upload_worker.stop.call_args.kwargs["timeout"] <= waits
-        assert waits - 1 < parts.heartbeat.stop_loop.call_args.kwargs["join_timeout"] <= waits
+        assert parts.upload_worker.stop.call_args.kwargs["timeout"] == waits
+        assert parts.heartbeat.stop_loop.call_args.kwargs["join_timeout"] == waits
 
     def test_the_event_and_the_final_heartbeat_fit_before_the_deadline(self) -> None:
         rt, parts = _runtime_of_mocks()
@@ -414,9 +419,13 @@ class TestStopRuntimeOrder:
         # the worker, and sends its `stopped` heartbeat last.
         client = MagicMock()
         sent: list[str] = []
-        client.send_heartbeat.side_effect = lambda _id, payload, **_kw: sent.append(
-            payload["status"]
-        )
+        beat = threading.Event()
+
+        def send_heartbeat(_id: str, payload: dict[str, Any], **_kw: Any) -> None:
+            sent.append(payload["status"])
+            beat.set()
+
+        client.send_heartbeat.side_effect = send_heartbeat
         loop = HeartbeatLoop(
             client=client,
             watcher_id="w-test",
@@ -432,7 +441,8 @@ class TestStopRuntimeOrder:
         sent.clear()
 
         def stop_after_an_upload(timeout: float) -> bool:
-            time.sleep(0.3)
+            beat.clear()
+            assert beat.wait(10), "no heartbeat was sent while the upload ran"
             sent.append("worker stopped")
             return True
 
@@ -511,58 +521,79 @@ class TestStopRuntimeOrder:
         parts.state_db.close.assert_called_once_with()
 
 
-class _HungServer:
-    """A server that has stopped answering: a request waits out its timeout, then fails.
-
-    A request with no timeout of its own (the periodic heartbeat's) waits until `release`
-    is set, as one stuck on the client's 30 s read timeout would.
-    """
+class _FakeClock:
+    """Stands in for the `time` module: `monotonic` moves only when something waits."""
 
     def __init__(self) -> None:
-        self.release = threading.Event()
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _HungServer:
+    """A server that has stopped answering: a request waits out its timeout, then fails."""
+
+    def __init__(self, clock: _FakeClock) -> None:
+        self._clock = clock
         # (kind, status or "") of each request, in the order they were made.
         self.calls: list[tuple[str, str]] = []
 
-    def _hang(self, kind: str, status: str, timeout: tuple[float, float] | None) -> None:
+    def _hang(self, kind: str, status: str, timeout: tuple[float, float]) -> None:
         self.calls.append((kind, status))
-        if timeout is None:
-            self.release.wait(timeout=60)
-        else:
-            time.sleep(sum(timeout))
+        self._clock.sleep(sum(timeout))
         raise ApiError("Request timed out", read_timed_out=True)
 
     def send_heartbeat(
-        self, watcher_id: str, payload: dict[str, Any], timeout: tuple[float, float] | None = None
+        self, watcher_id: str, payload: dict[str, Any], timeout: tuple[float, float]
     ) -> None:
         self._hang("heartbeat", payload["status"], timeout)
 
     def send_events(
-        self,
-        watcher_id: str,
-        events: list[dict[str, Any]],
-        timeout: tuple[float, float] | None = None,
+        self, watcher_id: str, events: list[dict[str, Any]], timeout: tuple[float, float]
     ) -> None:
         self._hang("events", "", timeout)
 
 
+class _StuckTick:
+    """A heartbeat thread whose tick never ends: each `join` takes all the time it is given."""
+
+    def __init__(self, clock: _FakeClock) -> None:
+        self._clock = clock
+        self.joins: list[float] = []
+
+    def is_alive(self) -> bool:
+        return True
+
+    def join(self, timeout: float) -> None:
+        self.joins.append(timeout)
+        self._clock.sleep(timeout)
+
+
 class TestStopRuntimeAgainstAServerThatStopsAnswering:
     """With every request hung, a stop still ends within its budget, and the event is tried
-    before the final heartbeat. The budget is made small so the test is short."""
+    before the final heartbeat."""
 
     def test_the_stop_finishes_within_the_budget(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from data_hub_watcher import api_client, events, heartbeat
         from data_hub_watcher import runtime as runtime_module
-        from data_hub_watcher.events import EventReporter
 
         budget, reserve, final_share = 3.0, 1.5, 0.75
         monkeypatch.setattr(runtime_module, "STOP_BUDGET_SECONDS", budget)
         monkeypatch.setattr(runtime_module, "STOP_RESERVE_SECONDS", reserve)
         monkeypatch.setattr(runtime_module, "STOP_FINAL_HEARTBEAT_SECONDS", final_share)
-        server = _HungServer()
-        reporter = EventReporter(server, "w-test")  # ty: ignore[invalid-argument-type]
+        clock = _FakeClock()
+        for module in (api_client, events, heartbeat, runtime_module):
+            monkeypatch.setattr(module, "time", clock)
+        server = _HungServer(clock)
+        reporter = events.EventReporter(server, "w-test")  # ty: ignore[invalid-argument-type]
         loop = HeartbeatLoop(
             client=server,  # ty: ignore[invalid-argument-type]
             watcher_id="w-test",
-            interval_seconds=0,
+            interval_seconds=60,
             event_reporter=reporter,
             instrument_id="inst-1",
             watch_directory="/tmp/watch",
@@ -572,28 +603,21 @@ class TestStopRuntimeAgainstAServerThatStopsAnswering:
         rt.heartbeat = loop
         rt.reporter = reporter
         # A tick that is stuck on its heartbeat request when the stop begins.
-        loop._thread = threading.Thread(target=loop._run, daemon=True)
-        loop._thread.start()
-        started_waiting = time.monotonic()
-        while not server.calls and time.monotonic() - started_waiting < 5:
-            time.sleep(0.01)
-        assert server.calls, "the tick never sent its heartbeat"
+        stuck = _StuckTick(clock)
+        loop._thread = cast(threading.Thread, stuck)
 
-        began = time.monotonic()
-        try:
-            stop_runtime(rt, stopped_message="Service stopped")
-            took = time.monotonic() - began
-        finally:
-            server.release.set()
+        began = clock.now
+        stop_runtime(rt, stopped_message="Service stopped")
 
-        # The stuck tick was waited for until the reserve, and then left behind.
-        assert budget - reserve <= took < budget + 0.5
-        sent = server.calls[1:]
-        assert sent[0] == ("events", "")
-        assert sent[-1] == ("heartbeat", "stopped")
+        # The stuck tick was waited for until the reserve, and then left behind. The two
+        # requests used the rest of the budget and no more.
+        assert stuck.joins == [budget - reserve]
+        assert clock.now - began == pytest.approx(budget)
+        assert server.calls[0] == ("events", "")
+        assert server.calls[-1] == ("heartbeat", "stopped")
         # The event request timed out after it was sent, so the server may have stored the
         # batch: it is not sent again.
-        assert [call for call in sent if call[0] == "events"] == [("events", "")]
+        assert [call for call in server.calls if call[0] == "events"] == [("events", "")]
         parts.state_db.close.assert_called_once_with()
 
 
@@ -902,16 +926,39 @@ class TestDeregisteredRequester:
         second_uploads.assert_called_once_with()
 
     def test_two_loops_that_reach_the_threshold_at_once_log_it_once(
-        self, caplog: pytest.LogCaptureFixture
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
+        from data_hub_watcher import runtime as runtime_module
+
+        arrived: set[int] = set()
+        both_arrived = threading.Event()
+
+        def arrive() -> None:
+            arrived.add(threading.get_ident())
+            if len(arrived) == 2:
+                both_arrived.set()
+
+        class SignallingLock:
+            def __init__(self) -> None:
+                self._lock = threading.Lock()
+
+            def __enter__(self) -> None:
+                arrive()
+                self._lock.acquire()
+
+            def __exit__(self, *exc: object) -> None:
+                self._lock.release()
+
         class SlowToAnswer(threading.Event):
-            """An event whose `is_set` takes a while, so that a check and a set can interleave."""
+            """An event whose `is_set` answers only once both loops have asked to check it."""
 
             def is_set(self) -> bool:
                 answer = super().is_set()
-                time.sleep(0.2)
+                arrive()
+                assert both_arrived.wait(10)
                 return answer
 
+        monkeypatch.setattr(runtime_module, "_DEREGISTERED_REQUEST_LOCK", SignallingLock())
         shutdown, deregistered = threading.Event(), SlowToAnswer()
         callbacks = [_deregistered_requester(shutdown, deregistered) for _ in range(2)]
         threads = [threading.Thread(target=callback) for callback in callbacks]
@@ -1613,6 +1660,8 @@ class TestStartRuntimePostUpgradeMerge:
         rt.monitor = MagicMock()
         rt.heartbeat = MagicMock()
         rt.detector = MagicMock()
+        # `start_runtime` would start its thread, and nothing here stops it.
+        rt.upload_worker = None
         return rt, mock_reporter
 
     def _patch_default_config_dir(self, monkeypatch: pytest.MonkeyPatch, target: Path) -> None:
@@ -1922,6 +1971,7 @@ class TestStartRuntimePostUpgradeMerge:
         rt.monitor = MagicMock()
         rt.heartbeat = MagicMock()
         rt.detector = MagicMock()
+        rt.upload_worker = None
         try:
             start_runtime(rt, started_message="Service started on test")
 

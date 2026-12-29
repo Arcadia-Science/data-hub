@@ -8,7 +8,6 @@ uploading:
 """
 
 from __future__ import annotations
-import time
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -18,9 +17,7 @@ from data_hub_shared.testing import IntegrationEnv, db_query, db_update
 from data_hub_watcher.api_client import DataHubClient
 from data_hub_watcher.constants import (
     AUTO_UPDATE_STATUS_REASON,
-    SYSTEM_SHUTDOWN_HTTP_TIMEOUT,
     SYSTEM_SHUTDOWN_STATUS_REASON,
-    SYSTEM_SHUTDOWN_STOP_BUDGET_SECONDS,
 )
 from data_hub_watcher.heartbeat import HeartbeatLoop
 
@@ -227,15 +224,7 @@ class TestStopWithRequestedUploads:
     ) -> None:
         watcher_id, file_id = self._request_the_upload(client, integration_env)
 
-        # With the deadline a stop for a system shutdown has, the heartbeat goes out with the
-        # short HTTP timeout it gets there. This sends it through the real client.
-        self._stop_the_watcher(
-            client,
-            watcher_id,
-            stop_reason=SYSTEM_SHUTDOWN_STATUS_REASON,
-            deadline=time.monotonic() + SYSTEM_SHUTDOWN_STOP_BUDGET_SECONDS,
-            timeout_cap=SYSTEM_SHUTDOWN_HTTP_TIMEOUT,
-        )
+        self._stop_the_watcher(client, watcher_id, stop_reason=SYSTEM_SHUTDOWN_STATUS_REASON)
 
         watchers = db_query(
             integration_env.db_dsn, "SELECT status FROM watchers WHERE id = %s", (watcher_id,)

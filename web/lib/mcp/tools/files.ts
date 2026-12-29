@@ -47,8 +47,17 @@ export function registerFileTools(server: McpServer) {
       // A deleted file is returned too, with the token that deleted it named
       // the way list_run_files names it.
       const tokens = await loadTokenRefs([file.deletedByToken]);
+      // The folder can hold a person's user name, and the others are bookkeeping
+      // of the deletion.
+      const {
+        localCheckedVersion,
+        localConfirmedAt,
+        localFolder,
+        localRetryAfter,
+        ...fields
+      } = file;
       return structuredResult({
-        ...file,
+        ...fields,
         deletedByToken: tokenRefFor(tokens, file.deletedByToken),
         stalled: isStalledProcessing(file),
       });

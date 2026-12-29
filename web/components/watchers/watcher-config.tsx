@@ -1,4 +1,5 @@
 import { FileText, Lock } from "lucide-react";
+import type { ReactNode } from "react";
 import { CodeBlock } from "@/components/code-block";
 import { CopyButton } from "@/components/copy-button";
 import { EmptyState } from "@/components/empty-state";
@@ -11,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { EditSettingsDialog } from "@/components/watchers/edit-settings-dialog";
+import { SettingRow } from "@/components/watchers/setting-row";
 import { SettingValue } from "@/components/watchers/setting-value";
 import { WatcherConfigHistory } from "@/components/watchers/watcher-config-history";
 import {
@@ -68,9 +70,11 @@ function noSettingsText(
  * tab leaves out the raw YAML an older version pushed and the callout about
  * reading it. When such a watcher runs settings Data Hub refused, another
  * callout says so. Until such a watcher applies a revision, Current settings
- * still shows the settings in that YAML, if Data Hub can read them.
+ * still shows the settings in that YAML, if Data Hub can read them. `children`
+ * go between Current settings and the history.
  */
 export function WatcherConfig({
+  children,
   watcher,
   state,
   history,
@@ -78,6 +82,7 @@ export function WatcherConfig({
   viewerUserId,
   focusField,
 }: {
+  children?: ReactNode;
   watcher: WatcherDetail;
   state: WatcherConfigState;
   history: ConfigRevision[];
@@ -147,15 +152,9 @@ export function WatcherConfig({
           {running ? (
             <dl className="flex flex-col">
               {currentSettingsRows(running.settings).map((row) => (
-                <div
-                  className="grid grid-cols-1 gap-1 border-t py-2.5 first:border-t-0 first:pt-0 last:pb-0 sm:grid-cols-[minmax(160px,220px)_minmax(0,1fr)] sm:gap-3"
-                  key={row.key}
-                >
-                  <dt className="text-muted-foreground">{row.label}</dt>
-                  <dd className="min-w-0">
-                    <SettingValue value={row.value} />
-                  </dd>
-                </div>
+                <SettingRow key={row.key} label={row.label}>
+                  <SettingValue value={row.value} />
+                </SettingRow>
               ))}
             </dl>
           ) : (
@@ -165,6 +164,8 @@ export function WatcherConfig({
           )}
         </CardContent>
       </Card>
+
+      {children}
 
       <Card>
         <CardHeader>

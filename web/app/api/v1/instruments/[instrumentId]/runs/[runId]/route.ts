@@ -15,6 +15,11 @@ import {
   lookupRunByNaturalKey,
   parseAcquiredAt,
 } from "@/lib/api/instrument-runs";
+import { getRunLocalCopy } from "@/lib/api/local-deletion/run-copy";
+import {
+  fileLocalCopyToRest,
+  localCopyToRest,
+} from "@/lib/api/local-deletion/wire";
 import { runNotebookToWire } from "@/lib/api/notebook-wire";
 import { listNotebooksForRun } from "@/lib/api/notebooks";
 import { patchRunBody, readJsonBody } from "@/lib/api/openapi";
@@ -37,7 +42,8 @@ interface RouteContext {
 //
 // Full run detail — files (with pre-signed download URLs) and run-level
 // metadata. Deleted files are left out unless `?include_deleted=true`, and each
-// file reports `deleted_at` and who deleted it, the way the run does.
+// file reports `deleted_at` and who deleted it, the way the run does. The run and
+// each file also say what became of the copy on the instrument PC.
 // ---------------------------------------------------------------------------
 
 export const GET = withApiRoute(
@@ -61,7 +67,7 @@ export const GET = withApiRoute(
 
     const includeDeleted =
       request.nextUrl.searchParams.get("include_deleted") === "true";
-    const [fileRows, runNotebooks] = await Promise.all([
+    const [fileRows, runNotebooks, localCopy] = await Promise.all([
       db
         .select()
         .from(files)
@@ -71,8 +77,9 @@ export const GET = withApiRoute(
             includeDeleted ? undefined : isNull(files.deletedAt)
           )
         )
-        .orderBy(files.createdAt),
+        .orderBy(files.createdAt, files.id),
       listNotebooksForRun(run.id),
+      getRunLocalCopy(run),
     ]);
     const deleterTokens = await loadTokenRefs(
       fileRows.map((f) => f.deletedByToken)
@@ -108,6 +115,7 @@ export const GET = withApiRoute(
         deleted_at: f.deletedAt,
         deleted_by: f.deletedBy,
         deleted_by_token: tokenRefFor(deleterTokens, f.deletedByToken),
+        ...fileLocalCopyToRest(f),
       }))
     );
 
@@ -127,6 +135,7 @@ export const GET = withApiRoute(
       metadata: run.metadata,
       attributions: run.attributions,
       lab_notebooks: runNotebooks.map(runNotebookToWire),
+      local_copy: localCopyToRest(localCopy),
       files: filesWithUrls,
     });
   }

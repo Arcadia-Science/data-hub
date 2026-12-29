@@ -279,7 +279,9 @@ If a file that the queue started never finishes, for example because Data Hub re
 
 ## Get files that are still on the instrument PC [#files-on-the-pc]
 
-The watcher reports every file it finds, but some files stay on the instrument PC until someone asks for them, and some fail to upload. The footer under a run’s files table counts the files still on the instrument PC, the files that couldn’t upload, and the files uploaded.
+The watcher reports every file it finds, but some files stay on the instrument PC until someone asks for them, and some fail to upload. The footer under a run’s files table counts the files waiting on the instrument PC, the files that couldn’t upload, and the files uploaded.
+
+An uploaded file can also be gone from the instrument PC, because an admin can have the watcher delete uploaded files after a set number of days. The run page then says **Deleted from the PC** and the date, the footer counts the deleted files, and you open and download them as before. If it says **Not found on the PC** instead, someone moved or deleted the files before the watcher got to them. See [If a file is gone from the instrument PC](/docs/delete-files-from-instrument-pcs#file-gone).
 
 ### Request an upload [#request-upload]
 

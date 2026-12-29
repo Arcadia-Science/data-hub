@@ -1,3 +1,5 @@
+import { WAVELENGTH_COLOR_CYCLE } from "@/components/display/badge-colors";
+
 // ---------- Gel doc ----------
 
 export const CAPTURE_TYPE_COLORS: Record<string, string> = {
@@ -66,23 +68,11 @@ export function formatColorMode(value: string): string {
 
 // ---------- Plate reader ----------
 
-export const MEASUREMENT_TYPE_COLORS: Record<string, string> = {
-  Kinetic: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-  Endpoint: "bg-teal-100 text-teal-600 dark:bg-teal-900 dark:text-teal-400",
-  Spectrum: "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  "Well Scan":
-    "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300",
-};
-
-export const MEASUREMENT_MODE_COLORS: Record<string, string> = {
-  Absorbance:
-    "bg-orange-100 text-orange-700 dark:bg-orange-950 dark:text-orange-300",
-  Fluorescence:
-    "bg-green-100 text-green-700 dark:bg-green-950 dark:text-green-300",
-  // Violet matches the gel doc's Chemiluminescence badge.
-  Luminescence:
-    "bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300",
-};
+// biome-ignore lint/performance/noBarrelFile: the docs site can import these colors only from the shared folder.
+export {
+  MEASUREMENT_MODE_COLORS,
+  MEASUREMENT_TYPE_COLORS,
+} from "@/components/display/badge-colors";
 
 // ---------- Aunty ----------
 
@@ -115,16 +105,8 @@ export const DYE_CHANNEL_COLORS: Record<string, string> = {
 
 // ---------- Shared wavelength cycle ----------
 
-export const WAVELENGTH_COLOR_CYCLE = [
-  "bg-sky-100 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-  "bg-teal-100 text-teal-700 dark:bg-teal-950 dark:text-teal-300",
-  "bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300",
-  "bg-rose-100 text-rose-700 dark:bg-rose-950 dark:text-rose-300",
-  "bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300",
-  "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300",
-  "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-950 dark:text-fuchsia-300",
-  "bg-cyan-100 text-cyan-700 dark:bg-cyan-950 dark:text-cyan-300",
-] as const;
+// In the shared folder, like the plate reader colors above.
+export { WAVELENGTH_COLOR_CYCLE } from "@/components/display/badge-colors";
 
 /** Assign a stable color from `WAVELENGTH_COLOR_CYCLE` to each wavelength string. */
 export function buildWavelengthColorMap(

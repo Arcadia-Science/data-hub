@@ -13,6 +13,12 @@ import {
   instrumentRecord,
   patchInstrumentBody,
 } from "../schemas/instruments";
+import {
+  localRetention,
+  localRetentionPreview,
+  localRetentionPreviewQuery,
+  putLocalRetentionBody,
+} from "../schemas/local-deletion";
 
 const instrumentParams = z.object({ instrumentId: instrumentIdParam });
 
@@ -77,6 +83,41 @@ registry.registerPath({
   },
   responses: {
     200: jsonResponse("Updated instrument.", instrumentRecord),
+    ...errorResponses(),
+  },
+});
+registry.registerPath({
+  method: "put",
+  path: "/instruments/{instrumentId}/local-retention",
+  operationId: "setInstrumentLocalRetention",
+  summary: "Set how long uploaded files stay on the instrument PC",
+  description:
+    "Requires a token that lists `watchers:admin` explicitly; legacy tokens with `*` or `watchers:write` get 403. Browser sessions must belong to an admin. A token that registered a watcher gets 403, even for its own instrument. Every change raises `policy_version`, starts a new dry-run count, and takes effect before the watcher deletes another file. Saving the current setting again changes nothing. `dry_run` and `delete` need watcher 1.6.0 or later: they get 409 while the instrument's active watcher is older or hasn't reported its version. `off` is always accepted, and so is any mode while the instrument has no active watcher.",
+  tags: ["Instruments"],
+  security: bearerSecurity,
+  request: {
+    params: instrumentParams,
+    body: {
+      content: { "application/json": { schema: putLocalRetentionBody } },
+    },
+  },
+  responses: {
+    200: jsonResponse("The saved setting.", localRetention),
+    ...errorResponses(),
+  },
+});
+registry.registerPath({
+  method: "get",
+  path: "/instruments/{instrumentId}/local-retention/preview",
+  operationId: "previewInstrumentLocalRetention",
+  summary: "Preview deleting uploaded files from the instrument PC",
+  description:
+    "Counts what the mode `delete` would do right away with this number of days. Nothing is changed. Takes the same callers as `PUT /instruments/{instrumentId}/local-retention`.",
+  tags: ["Instruments"],
+  security: bearerSecurity,
+  request: { params: instrumentParams, query: localRetentionPreviewQuery },
+  responses: {
+    200: jsonResponse("The counts.", localRetentionPreview),
     ...errorResponses(),
   },
 });

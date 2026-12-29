@@ -18,6 +18,7 @@ import {
   getTestDb,
   resetDb,
   seedTestUser,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // The file upload states and their transitions (T1–T7 in the ENG-2246 plan):
@@ -561,18 +562,6 @@ describe("after a failure is recorded", () => {
       );
   }
 
-  // The route notifies after it responds, so wait for the row.
-  async function waitForNotification(runId: string) {
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline) {
-      if ((await requesterNotifications(runId)).length > 0) {
-        return;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    throw new Error("Timed out waiting for the upload_failed notification");
-  }
-
   it("notifies the requester once per run and reason, and nobody for an auto-mode file", async () => {
     const requested = await reportRun(["a.nd2", "b.nd2"]);
     await requestUpload(requested.runId, Object.values(requested.ids));
@@ -598,7 +587,8 @@ describe("after a failure is recorded", () => {
       skipped: 0,
     });
 
-    await waitForNotification(requested.runId);
+    // The route notifies after it responds.
+    await waitForServerIdle();
     const rows = await requesterNotifications(requested.runId);
     expect(rows).toHaveLength(1);
     expect(rows[0].body).toBe(
@@ -613,7 +603,8 @@ describe("after a failure is recorded", () => {
       failed: 0,
       skipped: 3,
     });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Notifications are written after the response.
+    await waitForServerIdle();
     expect(await requesterNotifications(requested.runId)).toHaveLength(1);
   });
 

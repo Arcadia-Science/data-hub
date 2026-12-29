@@ -5,6 +5,7 @@ import {
   tokenRefFor,
 } from "@/lib/api/file-deleters";
 import { lookupRunByNaturalKey, type RunFile } from "@/lib/api/instrument-runs";
+import { fileLocalCopyToMcp } from "@/lib/api/local-deletion/wire";
 import { userIsAdmin } from "@/lib/api/user-admin";
 import { isStalledProcessing } from "@/lib/runs/stalled-processing";
 
@@ -67,6 +68,7 @@ export function toMcpFile(
     deletedAt: f.deletedAt,
     deletedBy: f.deletedBy,
     deletedByToken: tokenRefFor(deleterTokens, f.deletedByToken),
+    ...fileLocalCopyToMcp(f),
   };
 }
 

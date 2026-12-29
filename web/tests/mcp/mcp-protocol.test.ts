@@ -109,6 +109,12 @@ const {
     watcher: MOCK_WATCHER,
     connection: ONLINE,
     pastWatcherCount: 0,
+    localRetention: {
+      days: 30,
+      mode: "delete" as const,
+      updatedAt: new Date("2024-05-01T00:00:00Z"),
+      version: 4,
+    },
     retiredAt: null,
     retiredBy: null,
     updatedAt: new Date("2024-06-01"),
@@ -206,6 +212,13 @@ const {
       deletedAt: null,
       deletedBy: null,
       deletedByToken: null,
+      localCheckedVersion: 3,
+      localConfirmedAt: new Date("2025-02-01T00:00:00Z"),
+      localFolder: "d:\\scans",
+      localKeptReason: null,
+      localRetryAfter: null,
+      localState: "deleted",
+      localStateAt: new Date("2025-02-01T00:00:00Z"),
     },
     MOCK_RUN_LIST_ROW: runListRow,
     mockRunDetail: buildRunDetail,
@@ -474,6 +487,18 @@ vi.mock("@/lib/api/run-reports", () => ({
     byStatus: { completed: 1 },
     failed: [],
     totalFiles: 1,
+  }),
+}));
+
+vi.mock("@/lib/api/local-deletion/run-copy", () => ({
+  getRunLocalCopy: vi.fn().mockResolvedValue({
+    date: new Date("2025-02-01T00:00:00Z"),
+    filesDeleted: 3,
+    filesKept: 1,
+    filesNotFound: 2,
+    filesNotUploaded: 0,
+    filesUnchecked: 4,
+    state: "partly_deleted",
   }),
 }));
 
@@ -1005,6 +1030,7 @@ describe("MCP Protocol (in-memory)", () => {
     "delete_files",
     "restore_files",
     "send_feedback",
+    "set_local_retention",
     "update_watcher_config",
     "create_lab_notebook",
     "update_lab_notebook",
@@ -1179,7 +1205,7 @@ describe("MCP Protocol (in-memory)", () => {
 
   it("every registered tool advertises outputSchema", async () => {
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(51);
+    expect(tools).toHaveLength(52);
     for (const tool of tools) {
       const schema = tool.outputSchema as
         | { type?: string; oneOf?: unknown; anyOf?: unknown }
@@ -1311,9 +1337,58 @@ describe("MCP Protocol (in-memory)", () => {
       arguments: { instrumentId: "test-plate-reader" },
     });
     expect(result.isError).toBeFalsy();
-    const parsed = parseText(result.content) as { id: string };
+    const parsed = parseText(result.content) as {
+      id: string;
+      localRetention: unknown;
+    };
     expect(parsed.id).toBe("test-plate-reader");
+    expect(parsed.localRetention).toEqual({
+      days: 30,
+      mode: "delete",
+      policyVersion: 4,
+      updatedAt: "2024-05-01T00:00:00.000Z",
+    });
     expect(result.structuredContent).toEqual(parsed);
+  });
+
+  it("get_run says what became of the run's files on the instrument PC", async () => {
+    const result = await client.callTool({
+      name: "get_run",
+      arguments: { instrumentId: "test-plate-reader", runId: "run-1" },
+    });
+    expect(result.isError).toBeFalsy();
+    expectStructuredMatchesText(result);
+    expect(
+      (parseText(result.content) as { localCopy: unknown }).localCopy
+    ).toEqual({
+      date: "2025-02-01T00:00:00.000Z",
+      filesDeleted: 3,
+      filesKept: 1,
+      filesNotFound: 2,
+      filesNotUploaded: 0,
+      filesUnchecked: 4,
+      state: "partly_deleted",
+    });
+  });
+
+  it("set_local_retention refuses a caller it can't confirm is an admin", async () => {
+    // The in-memory transport carries no auth identity, so the admin check
+    // can't pass and nothing is written.
+    const result = await client.callTool({
+      name: "set_local_retention",
+      arguments: { instrumentId: "test-plate-reader", mode: "off" },
+    });
+    expect(result.isError).toBe(true);
+    const [first] = result.content as Array<{ type: string; text: string }>;
+    expect(first?.text).toMatch(/Authenticated user/);
+  });
+
+  it("set_local_retention tells the assistant to confirm, and that files are deleted for good", async () => {
+    const { tools } = await client.listTools();
+    const tool = tools.find((t) => t.name === "set_local_retention");
+    expect(tool?.annotations?.destructiveHint).toBe(true);
+    expect(tool?.description).toContain("get their confirmation");
+    expect(tool?.description).toContain("permanently deletes");
   });
 
   it("search_runs returns paginated results", async () => {
@@ -1857,8 +1932,18 @@ describe("MCP Protocol (in-memory)", () => {
     });
     expect(result.isError).toBeFalsy();
     expectStructuredMatchesText(result);
-    const parsed = parseText(result.content) as { id: number };
+    const parsed = parseText(result.content) as Record<string, unknown>;
     expect(parsed.id).toBe(42);
+    // What happened to the copy on the instrument PC, and nothing else about it.
+    // The folder can hold a person's name.
+    expect(
+      Object.entries(parsed).filter(([name]) => name.startsWith("local"))
+    ).toEqual([
+      ["localKeptReason", null],
+      ["localState", "deleted"],
+      ["localStateAt", "2025-02-01T00:00:00.000Z"],
+    ]);
+    expect(JSON.stringify(result)).not.toContain("scans");
   });
 
   it("get_file returns a deleted file, saying when and by whom", async () => {
@@ -2373,6 +2458,9 @@ describe("MCP Protocol (in-memory)", () => {
         deletedAt: null,
         deletedBy: null,
         deletedByToken: null,
+        localKeptReason: null,
+        localState: null,
+        localStateAt: null,
         ...deleted,
       }) as never;
     const deletedAt = new Date("2026-01-02T00:00:00Z");
@@ -2561,7 +2649,11 @@ describe("MCP Protocol (in-memory)", () => {
           deletedAt: null,
           deletedBy: null,
           deletedByToken: null,
+          localKeptReason: "locked",
+          localState: "kept",
+          localStateAt: new Date("2026-02-01T00:00:00Z"),
           // Fields below should be stripped from the MCP payload.
+          localFolder: "d:\\scans",
           s3Bucket: "secret-bucket",
           s3Key: "secret/key",
           metadata: { huge: "blob" },
@@ -2601,7 +2693,13 @@ describe("MCP Protocol (in-memory)", () => {
     expect(payload.data[0]).not.toHaveProperty("s3Bucket");
     expect(payload.data[0]).not.toHaveProperty("s3Key");
     expect(payload.data[0]).not.toHaveProperty("metadata");
+    expect(payload.data[0]).not.toHaveProperty("localFolder");
     expect(payload.data[0].filename).toBe("data.csv");
+    expect(payload.data[0]).toMatchObject({
+      localKeptReason: "locked",
+      localState: "kept",
+      localStateAt: "2026-02-01T00:00:00.000Z",
+    });
     expectStructuredMatchesText(result);
   });
 

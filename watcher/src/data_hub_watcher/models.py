@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from data_hub_watcher.constants import MAX_STABILITY_WAIT_SECONDS
 
@@ -526,6 +526,49 @@ class UploadFailuresResponse(BaseModel):
 
     failed: int = 0
     skipped: int = 0
+
+
+class LocalDeletionFile(BaseModel):
+    """One file on the instrument PC that Data Hub no longer needs there."""
+
+    model_config = _API_MODEL_CONFIG
+
+    file_id: int
+    # Forward-slash path relative to the watch folder, as in the upload queue.
+    relative_path: str
+
+
+class LocalDeletionListResponse(BaseModel):
+    """What `POST /watchers/{id}/local-deletions/list` returns (watcher 1.6.0)."""
+
+    model_config = _API_MODEL_CONFIG
+
+    mode: Literal["off", "dry_run", "delete"]
+    policy_version: int
+    files: list[LocalDeletionFile]
+
+
+class LocalDeletionConfirmResponse(BaseModel):
+    """What `POST /watchers/{id}/local-deletions/{file_id}/confirm` returns.
+
+    `go` is the only permission to delete a file, so both flags have to be there as JSON
+    booleans. Any other reply doesn't parse, and the file stays.
+    """
+
+    model_config = _API_MODEL_CONFIG
+
+    go: StrictBool
+    dry_run: StrictBool
+    reason: str | None = None
+
+
+class LocalDeletionResultsResponse(BaseModel):
+    """What `POST /watchers/{id}/local-deletions/results` returns."""
+
+    model_config = _API_MODEL_CONFIG
+
+    # The files whose result Data Hub has dealt with, whether it recorded or dropped it.
+    acknowledged: list[int]
 
 
 class FileResponse(BaseModel):

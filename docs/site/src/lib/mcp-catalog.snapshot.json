@@ -362,7 +362,7 @@
     {
       "name": "get_instrument",
       "title": "Get Instrument",
-      "description": "Get detailed information about a specific instrument: its connection (online, restarting, connecting or offline, with the reason when offline), its one active watcher (host, OS, version, folder, file patterns, upload mode, settings state, other instruments on the same computer), and how many past watchers it has had.",
+      "description": "Get detailed information about a specific instrument: its connection (online, restarting, connecting or offline, with the reason when offline), its one active watcher (host, OS, version, folder, file patterns, upload mode, settings state, other instruments on the same computer), how many past watchers it has had, and whether uploaded files are deleted from the instrument PC (localRetention).",
       "group": "instruments",
       "scope": "instruments:read",
       "annotations": {
@@ -642,6 +642,65 @@
             "maximum": 9007199254740991,
             "description": "How many deregistered watchers the instrument has had."
           },
+          "localRetention": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "description": "`off`: files stay on the instrument PC. `dry_run`: every check runs, the results are counted, and nothing is deleted. `delete`: the watcher permanently deletes each uploaded file that Data Hub confirms is in S3.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "dry_run",
+                      "delete"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "days": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How many days a run must be quiet before its files are due. Null until someone sets it. Kept while the mode is `off`."
+              },
+              "policyVersion": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Goes up with every change of the setting."
+              },
+              "updatedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "mode",
+              "days",
+              "policyVersion",
+              "updatedAt"
+            ],
+            "description": "Whether the watcher deletes uploaded files from the instrument PC, and after how many days. Change it with set_local_retention."
+          },
           "runCount": {
             "type": "integer",
             "minimum": -9007199254740991,
@@ -733,6 +792,7 @@
           "watcher",
           "connection",
           "pastWatcherCount",
+          "localRetention",
           "runCount",
           "retiredAt",
           "retiredByUser",
@@ -783,6 +843,189 @@
         "required": [
           "instrumentId",
           "options"
+        ]
+      }
+    },
+    {
+      "name": "set_local_retention",
+      "title": "Set Local Retention",
+      "description": "Set whether an instrument's watcher deletes uploaded files from the instrument PC, and after how many days. Admins only. Before calling, call get_instrument, tell the user the old and new mode and days, and get their confirmation. In the mode delete, the watcher permanently deletes each file from the PC once its run has been quiet for that many days and Data Hub has confirmed the same bytes in S3; say so when you ask. dry_run makes every check and deletes nothing, so suggest it before delete on an instrument that hasn't had one. off stops the deleting before the next file. Files that aren't uploaded are never deleted, and the copies in Data Hub stay. Returns the saved setting and preview, the runs, files and bytes that are due right away. dry_run and delete are refused until the instrument's watcher is on 1.6.0 or later. The error says which version it is on.",
+      "group": "instruments",
+      "scope": "watchers:admin",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true
+      },
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string",
+            "description": "Kebab-case instrument identifier (e.g. 'spectramax-id3-plate-reader')"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "dry_run",
+              "delete"
+            ],
+            "description": "off keeps every file on the PC, dry_run only counts what delete would do, delete deletes files permanently"
+          },
+          "days": {
+            "description": "How many days a run must be quiet before its files are due (1 to 365). Required for dry_run and delete. Left out with off, the last number is kept.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          }
+        },
+        "required": [
+          "instrumentId",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "instrumentId": {
+            "type": "string"
+          },
+          "localRetention": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "description": "`off`: files stay on the instrument PC. `dry_run`: every check runs, the results are counted, and nothing is deleted. `delete`: the watcher permanently deletes each uploaded file that Data Hub confirms is in S3.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "dry_run",
+                      "delete"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "days": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "How many days a run must be quiet before its files are due. Null until someone sets it. Kept while the mode is `off`."
+              },
+              "policyVersion": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Goes up with every change of the setting."
+              },
+              "updatedAt": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "mode",
+              "days",
+              "policyVersion",
+              "updatedAt"
+            ],
+            "description": "Whether the watcher deletes uploaded files from the instrument PC, and after how many days. Change it with set_local_retention."
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "days": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "watchDirectory": {
+                    "description": "The folder the watcher last reported. Null when there is no active watcher, or one that hasn't said. Nothing is due then.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "runsDue": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "filesDue": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "bytesDue": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "filesNotUploaded": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "Files of quiet runs that would stay because they aren't uploaded. Files whose upload failed because they weren't on the PC don't count."
+                  },
+                  "filesFolderUnknown": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "Uploaded files of quiet runs that would be skipped because Data Hub doesn't know which folder they came from."
+                  },
+                  "filesFolderChanged": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991,
+                    "description": "Uploaded files of quiet runs that would be skipped because they came from another folder than the one the watcher runs now."
+                  }
+                },
+                "required": [
+                  "days",
+                  "watchDirectory",
+                  "runsDue",
+                  "filesDue",
+                  "bytesDue",
+                  "filesNotUploaded",
+                  "filesFolderUnknown",
+                  "filesFolderChanged"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the mode `delete` would do right away with this number of days. Null when the mode is `off`."
+          }
+        },
+        "required": [
+          "instrumentId",
+          "localRetention",
+          "preview"
         ]
       }
     },
@@ -1345,7 +1588,7 @@
     {
       "name": "get_run",
       "title": "Get Run",
-      "description": "Get details for a specific instrument run by its natural key (instrument ID + run ID). Returns metadata, timestamps, instrument info, attributions, and lab notebooks by default. Pass include to attach the first page of files, comments, and/or a failure_summary without extra tool calls. To show the interactive report (plate maps, spectra, images) or a bounded processed-CSV sample, call get_run_report for the same run.",
+      "description": "Get details for a specific instrument run by its natural key (instrument ID + run ID). Returns metadata, timestamps, instrument info, attributions, lab notebooks, and what became of the files on the instrument PC (localCopy) by default. Pass include to attach the first page of files, comments, and/or a failure_summary without extra tool calls. To show the interactive report (plate maps, spectra, images) or a bounded processed-CSV sample, call get_run_report for the same run.",
       "group": "runs",
       "scope": "runs:read",
       "annotations": {
@@ -1672,6 +1915,84 @@
               ]
             }
           },
+          "localCopy": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "description": "`deleted`: no file is left on the PC. `partly_deleted`: some are gone, and the others stay because they were kept, aren't uploaded, or are unchecked files that the watcher isn't going to delete. In both, the files that are gone were deleted by the watcher or weren't found, so check the counts. `folder_changed`: files stay because they came from a folder the watcher no longer runs. `kept`: every file on the PC is one the watcher kept. `overdue`: the run is due, and the watcher hasn't dealt with its files yet. `due`: the watcher will delete files on the date. `none`: nothing to report, for example because the instrument's retention is `off` or `dry_run` and the watcher never dealt with the run's files. `deleted`, `partly_deleted` and `kept` say what the watcher did, so they stay when retention is turned off. `folder_changed`, `overdue` and `due` need a watcher that deletes. When one of them fits, the run has that state even if some of its files are gone.",
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "deleted",
+                      "partly_deleted",
+                      "folder_changed",
+                      "kept",
+                      "overdue",
+                      "due",
+                      "none"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              "date": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "When the last file left the PC (`deleted`, `partly_deleted`), or when the files are due to leave it (`due`, `overdue`). Null in the other states."
+              },
+              "filesDeleted": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Files the watcher deleted from the PC."
+              },
+              "filesNotFound": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Files the watcher looked for on the PC and didn't find. It didn't delete these."
+              },
+              "filesKept": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Files that were due and were left on the PC."
+              },
+              "filesNotUploaded": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Files that stay on the PC because they aren't uploaded. The watcher never deletes these. Files whose upload failed because they weren't on the PC (`folder_missing`, `file_missing`) don't count."
+              },
+              "filesUnchecked": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991,
+                "description": "Uploaded files whose local state is null: the watcher hasn't deleted them, kept them, or found them missing. A dry run leaves the state null, so files that only a dry run checked count here too. The watcher deletes them only in the states `due` and `overdue`, and then only the ones from the folder it runs."
+              }
+            },
+            "required": [
+              "state",
+              "date",
+              "filesDeleted",
+              "filesNotFound",
+              "filesKept",
+              "filesNotUploaded",
+              "filesUnchecked"
+            ],
+            "description": "What became of the run's files on the instrument PC. It is about the raw files the watcher found in the run. Processed files and files deleted in Data Hub don't count."
+          },
           "files": {
             "type": "array",
             "items": {
@@ -1837,6 +2158,67 @@
                       "type": "null"
                     }
                   ]
+                },
+                "localState": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "deleted",
+                            "not_found",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What happened to the file's copy on the instrument PC. `deleted`: the watcher deleted it after Data Hub confirmed the same bytes in S3. `not_found`: the watcher looked for it and it wasn't there. `kept`: it was due to be deleted and was left alone, and the kept reason says why. Null when nobody has checked it, which doesn't promise that it is there. The file in Data Hub isn't affected."
+                },
+                "localKeptReason": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "changed",
+                            "locked",
+                            "read_only",
+                            "unsafe_path",
+                            "s3_unverified"
+                          ]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why the copy was left on the instrument PC. Set when the state is `kept`. `changed`: it isn't the same as the uploaded copy any more. `locked`: another program had it open. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link. `s3_unverified`: Data Hub couldn't compare it with the uploaded copy, because S3 didn't show that copy or has no checksum for it. A kept file is tried again after the retention setting changes, and after a day for `locked` and for a copy that S3 didn't show."
+                },
+                "localStateAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "When the state or the reason last changed. A file found on the PC again after it was gone has a null state and the time it was found."
                 }
               },
               "required": [
@@ -1855,7 +2237,10 @@
                 "stalled",
                 "deletedAt",
                 "deletedBy",
-                "deletedByToken"
+                "deletedByToken",
+                "localState",
+                "localKeptReason",
+                "localStateAt"
               ]
             }
           },
@@ -2055,7 +2440,8 @@
           "deletedByUser",
           "deletedByToken",
           "attributions",
-          "labNotebooks"
+          "labNotebooks",
+          "localCopy"
         ]
       }
     },
@@ -2372,7 +2758,7 @@
     {
       "name": "list_run_files",
       "title": "List Run Files",
-      "description": "List files associated with a run (raw uploads and processed artifacts) with their status, category, and size. Paginated — runs can have thousands of files. Deleted files are left out unless includeDeleted is true; each deleted file has deletedAt and who deleted it, and restore_files brings it back. Filter by status to gather fileIds for request_run_upload (e.g. status=['detected', 'upload_failed']). An upload_failed file is one the watcher gave up on; its errorMessage and uploadFailureReason say why. Use get_file for full per-file detail including metadata and S3 location.",
+      "description": "List files associated with a run (raw uploads and processed artifacts) with their status, category, size, and what happened to their copy on the instrument PC (localState). Paginated — runs can have thousands of files. Deleted files are left out unless includeDeleted is true; each deleted file has deletedAt and who deleted it, and restore_files brings it back. Filter by status to gather fileIds for request_run_upload (e.g. status=['detected', 'upload_failed']). An upload_failed file is one the watcher gave up on; its errorMessage and uploadFailureReason say why. Use get_file for full per-file detail including metadata and S3 location.",
       "group": "runs",
       "scope": "runs:read",
       "annotations": {
@@ -2599,6 +2985,67 @@
                       "type": "null"
                     }
                   ]
+                },
+                "localState": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "deleted",
+                            "not_found",
+                            "kept"
+                          ]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What happened to the file's copy on the instrument PC. `deleted`: the watcher deleted it after Data Hub confirmed the same bytes in S3. `not_found`: the watcher looked for it and it wasn't there. `kept`: it was due to be deleted and was left alone, and the kept reason says why. Null when nobody has checked it, which doesn't promise that it is there. The file in Data Hub isn't affected."
+                },
+                "localKeptReason": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "changed",
+                            "locked",
+                            "read_only",
+                            "unsafe_path",
+                            "s3_unverified"
+                          ]
+                        },
+                        {
+                          "type": "string"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why the copy was left on the instrument PC. Set when the state is `kept`. `changed`: it isn't the same as the uploaded copy any more. `locked`: another program had it open. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link. `s3_unverified`: Data Hub couldn't compare it with the uploaded copy, because S3 didn't show that copy or has no checksum for it. A kept file is tried again after the retention setting changes, and after a day for `locked` and for a copy that S3 didn't show."
+                },
+                "localStateAt": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "When the state or the reason last changed. A file found on the PC again after it was gone has a null state and the time it was found."
                 }
               },
               "required": [
@@ -2617,7 +3064,10 @@
                 "stalled",
                 "deletedAt",
                 "deletedBy",
-                "deletedByToken"
+                "deletedByToken",
+                "localState",
+                "localKeptReason",
+                "localStateAt"
               ]
             }
           },
@@ -6388,7 +6838,7 @@
     {
       "name": "get_file",
       "title": "Get File",
-      "description": "Get detailed metadata for a single file by its numeric ID, including status, S3 location, size, extracted metadata, and any error message. A deleted file is returned too: deletedAt is set, and deletedBy (a user ID) or deletedByToken names who deleted it.",
+      "description": "Get detailed metadata for a single file by its numeric ID, including status, S3 location, size, extracted metadata, any error message, and what happened to its copy on the instrument PC (localState). A deleted file is returned too: deletedAt is set, and deletedBy (a user ID) or deletedByToken names who deleted it.",
       "group": "files",
       "scope": "files:read",
       "annotations": {
@@ -6686,6 +7136,67 @@
           },
           "stalled": {
             "type": "boolean"
+          },
+          "localState": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "deleted",
+                      "not_found",
+                      "kept"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What happened to the file's copy on the instrument PC. `deleted`: the watcher deleted it after Data Hub confirmed the same bytes in S3. `not_found`: the watcher looked for it and it wasn't there. `kept`: it was due to be deleted and was left alone, and the kept reason says why. Null when nobody has checked it, which doesn't promise that it is there. The file in Data Hub isn't affected."
+          },
+          "localKeptReason": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "changed",
+                      "locked",
+                      "read_only",
+                      "unsafe_path",
+                      "s3_unverified"
+                    ]
+                  },
+                  {
+                    "type": "string"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the copy was left on the instrument PC. Set when the state is `kept`. `changed`: it isn't the same as the uploaded copy any more. `locked`: another program had it open. `read_only`: it is marked read-only. `unsafe_path`: its path leaves the watch folder or goes through a link. `s3_unverified`: Data Hub couldn't compare it with the uploaded copy, because S3 didn't show that copy or has no checksum for it. A kept file is tried again after the retention setting changes, and after a day for `locked` and for a copy that S3 didn't show."
+          },
+          "localStateAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the state or the reason last changed. A file found on the PC again after it was gone has a null state and the time it was found."
           }
         },
         "required": [
@@ -6716,7 +7227,10 @@
           "deletedAt",
           "deletedBy",
           "deletedByToken",
-          "stalled"
+          "stalled",
+          "localState",
+          "localKeptReason",
+          "localStateAt"
         ]
       }
     },
@@ -8400,7 +8914,7 @@
     {
       "name": "list_watcher_events",
       "title": "List Watcher Events",
-      "description": "Paginated watcher event log (uploads, errors, config sync, update lifecycle). Useful after get_watcher_heartbeats when diagnosing failures.",
+      "description": "Paginated watcher event log (uploads, errors, config sync, update lifecycle, files deleted from the instrument PC). Useful after get_watcher_heartbeats when diagnosing failures. local_files_deleted and local_files_kept events are running totals: their counts and timestamp change as the watcher goes on.",
       "group": "watchers",
       "scope": "watchers:read",
       "annotations": {
@@ -8437,7 +8951,10 @@
                 "update_succeeded",
                 "update_failed",
                 "upload_requests_cancelled",
-                "uploads_failed"
+                "uploads_failed",
+                "local_files_deleted",
+                "local_files_kept",
+                "local_retention_changed"
               ]
             }
           },
@@ -8502,7 +9019,10 @@
                         "update_succeeded",
                         "update_failed",
                         "upload_requests_cancelled",
-                        "uploads_failed"
+                        "uploads_failed",
+                        "local_files_deleted",
+                        "local_files_kept",
+                        "local_retention_changed"
                       ]
                     },
                     {

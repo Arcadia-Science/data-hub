@@ -54,6 +54,24 @@ describe("write routes a token can reach", () => {
     );
   });
 
+  it("finds the routes that delete files from the instrument PC", () => {
+    const watcher = ["v1", "watchers", "[watcherId]", "local-deletions"];
+    for (const route of [
+      path.join(...watcher, "list", "route.ts"),
+      path.join(...watcher, "[fileId]", "confirm", "route.ts"),
+      path.join(...watcher, "results", "route.ts"),
+      path.join(
+        "v1",
+        "instruments",
+        "[instrumentId]",
+        "local-retention",
+        "route.ts"
+      ),
+    ]) {
+      expect(TOKEN_WRITE_ROUTES).toContain(route);
+    }
+  });
+
   it("finds the routes that delete and restore files", () => {
     const run = ["v1", "instruments", "[instrumentId]", "runs", "[runId]"];
     for (const route of [

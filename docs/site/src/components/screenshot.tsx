@@ -72,23 +72,16 @@ export function BrowserFrame({
 function ThemedImage({
   alt,
   entry,
-  preload,
   sizes,
 }: {
   alt: string;
   entry: ScreenshotEntry;
-  preload?: boolean;
   sizes?: string;
 }) {
   return (
     <>
       <span className="block dark:hidden">
-        <DocsImage
-          alt={alt}
-          preload={preload}
-          sizes={sizes}
-          src={entry.light}
-        />
+        <DocsImage alt={alt} sizes={sizes} src={entry.light} />
       </span>
       <span className="hidden dark:block">
         <DocsImage alt={alt} sizes={sizes} src={entry.dark} />
@@ -101,36 +94,17 @@ export function Screenshot({
   alt,
   className,
   entry,
-  frameless,
-  preload,
   sizes,
 }: {
   alt: string;
   className?: string;
   entry: ScreenshotEntry;
-  // Drops the browser title bar from a window screenshot, for a page such as
-  // the home page that shows the app on its own.
-  frameless?: boolean;
-  preload?: boolean;
   sizes?: string;
 }) {
-  if (entry.kind === "window" && frameless) {
-    return (
-      <span
-        className={cn(
-          "not-prose block overflow-hidden rounded-xl border bg-fd-card shadow-sm",
-          className
-        )}
-      >
-        <ThemedImage alt={alt} entry={entry} preload={preload} sizes={sizes} />
-      </span>
-    );
-  }
-
   if (entry.kind === "window") {
     return (
       <BrowserFrame address={entry.address} className={className}>
-        <ThemedImage alt={alt} entry={entry} preload={preload} sizes={sizes} />
+        <ThemedImage alt={alt} entry={entry} sizes={sizes} />
       </BrowserFrame>
     );
   }
@@ -145,7 +119,7 @@ export function Screenshot({
       )}
       style={{ maxWidth: `${entry.light.width / SCREENSHOT_SCALE}px` }}
     >
-      <ThemedImage alt={alt} entry={entry} preload={preload} sizes={sizes} />
+      <ThemedImage alt={alt} entry={entry} sizes={sizes} />
     </span>
   );
 }

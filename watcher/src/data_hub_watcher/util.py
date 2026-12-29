@@ -7,8 +7,8 @@ a whole multipart object. Python's standard library does not implement it.
 from __future__ import annotations
 import base64
 import hashlib
-import threading
 from pathlib import Path
+from typing import Protocol
 
 from awscrt import checksums
 
@@ -23,11 +23,17 @@ from awscrt import checksums
 HASH_CHUNK_SIZE = 1 << 20
 
 
+class CancelSignal(Protocol):
+    """What says that a hash should stop. A `threading.Event` is one."""
+
+    def is_set(self) -> bool: ...
+
+
 class DigestCancelled(Exception):
-    """`file_digests` stopped early because its *cancel* event was set."""
+    """`file_digests` stopped early because its *cancel* signal was set."""
 
 
-def file_digests(path: Path, cancel: threading.Event | None = None) -> tuple[str, str]:
+def file_digests(path: Path, cancel: CancelSignal | None = None) -> tuple[str, str]:
     """Return ``(sha256_hex, crc64nvme_base64)`` for *path* in one read.
 
     Streams in :data:`HASH_CHUNK_SIZE`-byte chunks so a multi-gigabyte

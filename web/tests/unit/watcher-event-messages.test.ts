@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { watcherEventTypeEnum } from "@/lib/db/schema";
 import {
   describeEvent,
   EVENT_TYPE_OPTIONS,
@@ -729,6 +730,211 @@ describe("describeEvent: error kinds", () => {
   });
 });
 
+describe("describeEvent: local retention", () => {
+  const inRun = {
+    run_id: "run-0001",
+    mode: "delete",
+    dry_run: false,
+    policy_version: 3,
+  };
+  const inDryRun = { mode: "dry_run", dry_run: true, policy_version: 3 };
+
+  it("files that were deleted, with a link to the run", () => {
+    const event = describe_("local_files_deleted", "", {
+      ...inRun,
+      file_count: 48,
+      size_bytes: 55_727_200_665,
+    });
+    expect(event.label).toBe("Deleted from PC");
+    expect(event.tone).toBe("success");
+    expect(event.text).toBe(
+      "Deleted 48 files (51.90 GB) of run run-0001 from the instrument PC"
+    );
+    expect(event.message).toContainEqual({ kind: "run", runId: "run-0001" });
+    expect(event.facts).toEqual([
+      {
+        kind: "note",
+        text: "A running total. The time is when it last went up.",
+      },
+    ]);
+  });
+
+  it("files a dry run would have deleted, over all its runs", () => {
+    const event = describe_("local_files_deleted", "", {
+      ...inDryRun,
+      file_count: 1240,
+      run_count: 52,
+      size_bytes: 332_859_965_440,
+    });
+    expect(event.label).toBe("Dry run");
+    expect(event.tone).toBe("neutral");
+    expect(event.text).toBe(
+      "1,240 files (310.00 GB) in 52 runs would be deleted from the instrument PC"
+    );
+  });
+
+  it("one file in one run, of no size", () => {
+    expect(
+      describe_("local_files_deleted", "", {
+        ...inDryRun,
+        file_count: 1,
+        run_count: 1,
+        size_bytes: 0,
+      }).text
+    ).toBe("1 file in 1 run would be deleted from the instrument PC");
+  });
+
+  it("files of a dry run whose runs another watcher counted", () => {
+    expect(
+      describe_("local_files_deleted", "", {
+        ...inDryRun,
+        file_count: 7,
+        run_count: 0,
+      }).text
+    ).toBe("7 files would be deleted from the instrument PC");
+  });
+
+  it("files that weren't deleted for one reason", () => {
+    const event = describe_("local_files_kept", "", {
+      ...inRun,
+      file_count: 2,
+      reasons: { locked: 2 },
+      size_bytes: 2_097_152,
+    });
+    expect(event.label).toBe("Not deleted from PC");
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "Didn't delete 2 files (2.0 MB) of run run-0001 from the instrument PC: open in another program"
+    );
+  });
+
+  it("files Data Hub couldn't compare with its own copy, without naming S3", () => {
+    const event = describe_("local_files_kept", "", {
+      ...inRun,
+      file_count: 5,
+      reasons: { s3_no_checksum: 2, s3_unverified: 3 },
+    });
+    expect(event.text).toBe(
+      "Didn't delete 5 files of run run-0001 from the instrument PC: 3 not confirmed by Data Hub, 2 without a checksum in Data Hub to compare with"
+    );
+  });
+
+  it("files that weren't on the PC, when that is all of them", () => {
+    const missing = (count: number, details: object) =>
+      describe_("local_files_kept", "", {
+        ...details,
+        file_count: count,
+        reasons: { not_found: count },
+      });
+    const inOneRun = missing(5, { ...inRun, size_bytes: 2_097_152 });
+    expect(inOneRun.label).toBe("Not deleted from PC");
+    expect(inOneRun.text).toBe(
+      "5 files (2.0 MB) of run run-0001 weren't found on the instrument PC"
+    );
+    expect(inOneRun.message).toContainEqual({ kind: "run", runId: "run-0001" });
+    expect(missing(1, inRun).text).toBe(
+      "1 file of run run-0001 wasn't found on the instrument PC"
+    );
+    expect(missing(5, { ...inDryRun, run_count: 2 }).text).toBe(
+      "5 files in 2 runs weren't found on the instrument PC"
+    );
+  });
+
+  it("files that wouldn't be deleted, the most common reason first", () => {
+    const event = describe_("local_files_kept", "", {
+      ...inDryRun,
+      file_count: 3003,
+      reasons: { changed: 1, not_found: 3000, read_only: 2, not_a_reason: 9 },
+      run_count: 4,
+      size_bytes: 2_097_152,
+    });
+    expect(event.label).toBe("Dry run");
+    expect(event.text).toBe(
+      "3,003 files (2.0 MB) in 4 runs wouldn't be deleted from the instrument PC: 3,000 not found on the PC, 2 marked read-only, 1 changed since the upload"
+    );
+  });
+
+  it("a change of the setting, with who made it", () => {
+    const event = describe_("local_retention_changed", "", {
+      reason: "admin_change",
+      from: { mode: "dry_run", days: 30 },
+      to: { mode: "delete", days: 1 },
+      changed_by: { type: "user", id: "user-1", name: "Ada Admin" },
+    });
+    expect(event.label).toBe("Delete from PC setting changed");
+    expect(event.text).toBe(
+      "Ada Admin changed the setting from Dry run after 30 days to Delete after 1 day"
+    );
+  });
+
+  it("a setting that a new watcher lowered, with why", () => {
+    const event = describe_("local_retention_changed", "", {
+      reason: "new_registration",
+      from: { mode: "delete", days: 14 },
+      to: { mode: "dry_run", days: 14 },
+      changed_by: { type: "token", id: "token-1", name: "Bench 4 PC" },
+    });
+    expect(event.tone).toBe("warning");
+    expect(event.text).toBe(
+      "The setting went from Delete after 14 days to Dry run after 14 days because a new watcher registered. An admin can switch it back."
+    );
+    expect(event.facts).toEqual([
+      { kind: "value", label: "Registered by", value: "Bench 4 PC" },
+    ]);
+  });
+
+  it("a change whose details can't be read keeps the server's message", () => {
+    expect(
+      describe_("local_retention_changed", "The setting changed", {
+        from: { mode: "purge" },
+      }).text
+    ).toBe("The setting changed");
+  });
+
+  it("one file Data Hub couldn't confirm by its path, and more with a few paths", () => {
+    const one = error("local_file_not_confirmed", {
+      run_id: "run-0001",
+      file_count: 1,
+      examples: ["run-0001/a.nd2"],
+    });
+    expect(one.tone).toBe("error");
+    expect(one.text).toBe(
+      "Data Hub couldn't confirm its own copy of run-0001/a.nd2, so it stays on the instrument PC"
+    );
+    expect(one.message).toContainEqual({
+      kind: "file",
+      name: "run-0001/a.nd2",
+    });
+    expect(one.facts[0]).toEqual({ kind: "run", runId: "run-0001" });
+
+    const many = error("local_file_not_confirmed", {
+      run_id: "run-0001",
+      file_count: 1500,
+      examples: ["run-0001/a.nd2", "run-0001/b.nd2"],
+    });
+    expect(many.text).toBe(
+      "Data Hub couldn't confirm its own copies of 1,500 files of run run-0001, so they stay on the instrument PC"
+    );
+    expect(many.facts[0]).toEqual({
+      kind: "value",
+      label: "Files, such as",
+      value: "run-0001/a.nd2, run-0001/b.nd2",
+    });
+  });
+
+  it("deletions nobody approved", () => {
+    const event = error("local_deletion_without_go", {
+      run_id: "run-0001",
+      file_count: 2,
+      examples: ["run-0001/a.nd2", "run-0001/b.nd2"],
+    });
+    expect(event.tone).toBe("error");
+    expect(event.text).toBe(
+      "The watcher says it deleted 2 files of run run-0001 from the instrument PC, but Data Hub hadn't confirmed that it could"
+    );
+  });
+});
+
 describe("describeEvent: never shows a raw name", () => {
   const SNAKE_CASE = /\b[a-z]+_[a-z_]+\b/;
   const kinds = [
@@ -752,6 +958,8 @@ describe("describeEvent: never shows a raw name", () => {
     "no_settings",
     "settings_unavailable",
     "settings_not_recorded",
+    "local_file_not_confirmed",
+    "local_deletion_without_go",
     "upload_requests_cancelled",
     "a_kind_nobody_wrote_yet",
   ];
@@ -788,7 +996,14 @@ describe("eventTypeLabel", () => {
       "update_failed",
       "upload_requests_cancelled",
       "uploads_failed",
+      "local_files_deleted",
+      "local_files_kept",
+      "local_retention_changed",
     ]);
+    // Every type the database can hold is offered.
+    expect(EVENT_TYPE_OPTIONS.map((option) => option.value).sort()).toEqual(
+      [...watcherEventTypeEnum.enumValues].sort()
+    );
     expect(eventTypeLabel("update_succeeded")).toBe("Update finished");
   });
 

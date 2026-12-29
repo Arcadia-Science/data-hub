@@ -1,18 +1,24 @@
 """Tests for the fault-injecting proxy, run against a tiny local upstream server."""
 
 from __future__ import annotations
+import contextlib
 import dataclasses
 import hashlib
 import json
 import re
+import select
 import socket
+import socketserver
+import ssl
 import struct
+import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Generator, Iterator
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any, cast, get_args
 from urllib.parse import urlsplit
 
@@ -365,12 +371,20 @@ def test_repeated_response_headers_survive(proxy: FaultProxy) -> None:
     assert raw.count(b"Set-Cookie:") == 2
 
 
-def test_unreachable_upstream_gives_a_502() -> None:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        closed_port = probe.getsockname()[1]
+@contextlib.contextmanager
+def _port_that_hangs_up() -> Generator[int, None, None]:
+    """A port that closes every connection at once, and that nothing else can take."""
+    with socketserver.TCPServer(("127.0.0.1", 0), socketserver.BaseRequestHandler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield server.server_address[1]
+        finally:
+            server.shutdown()
 
-    with FaultProxy(f"http://127.0.0.1:{closed_port}") as dead_end:
+
+def test_unreachable_upstream_gives_a_502() -> None:
+    with _port_that_hangs_up() as port, FaultProxy(f"http://127.0.0.1:{port}") as dead_end:
         with requests.Session() as http:
             http.trust_env = False
             response = http.get(dead_end.base_url + "/x", timeout=10)
@@ -379,8 +393,56 @@ def test_unreachable_upstream_gives_a_502() -> None:
         assert dead_end.requests[0].upstream_status is None
 
 
+@pytest.fixture
+def https_upstream(upstream: _FakeUpstream, tmp_path: Path) -> tuple[str, Path]:
+    """The address of the upstream server behind TLS, and its self-signed certificate."""
+    certificate, key = tmp_path / "certificate.pem", tmp_path / "key.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"]
+        + ["-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"]
+        + ["-keyout", key, "-out", certificate],
+        check=True,
+        capture_output=True,
+    )
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(certificate, key)
+    upstream._server.socket = tls.wrap_socket(upstream._server.socket, server_side=True)
+    return upstream.url.replace("http://", "https://"), certificate
+
+
+def test_an_https_upstream_with_a_trusted_certificate_is_reached(
+    https_upstream: tuple[str, Path],
+    upstream: _FakeUpstream,
+    http: requests.Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url, certificate = https_upstream
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate))
+    with FaultProxy(url) as proxy:
+        assert _get(http, proxy, "/echo?x=1").json()["path"] == "/echo?x=1"
+        # The Host header a virtual host needs, without the scheme.
+        assert upstream.received[0].headers["host"] == f"127.0.0.1:{upstream.port}"
+        with proxy.fault("status", path="^/echo"):
+            assert _get(http, proxy).status_code == 503
+
+
+def test_an_https_upstream_with_an_unknown_certificate_is_refused(
+    https_upstream: tuple[str, Path], upstream: _FakeUpstream, http: requests.Session
+) -> None:
+    with FaultProxy(https_upstream[0]) as proxy:
+        response = _get(http, proxy)
+    assert response.status_code == 502
+    assert "certificate verify failed" in response.json()["detail"].lower()
+    assert upstream.received == []
+
+
+def test_an_https_upstream_uses_the_port_for_https() -> None:
+    assert FaultProxy("https://example.com")._upstream_port == 443
+    assert FaultProxy("http://example.com")._upstream_port == 80
+
+
 def test_invalid_upstream_is_rejected() -> None:
-    for bad in ("127.0.0.1:3000", "https://example.com", "http://127.0.0.1:3000/base", "http://"):
+    for bad in ("127.0.0.1:3000", "ftp://example.com", "http://127.0.0.1:3000/base", "http://"):
         with pytest.raises(ValueError, match="upstream"):
             FaultProxy(bad)
 
@@ -447,10 +509,35 @@ def test_delay_fault_waits_and_then_forwards(
     assert proxy.requests[0].client_gone is False
 
 
+class _HeldDelays(threading.Event):
+    """Stands in for the proxy's ``closing`` event: a delay lasts until the test sets
+    ``release`` or the proxy goes down, however long the test takes."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.release = threading.Event()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        self.release.wait(30)
+        return self.is_set()
+
+    def set(self) -> None:
+        super().set()
+        self.release.set()
+
+
+def _hold_delays(proxy: FaultProxy) -> _HeldDelays:
+    assert proxy._server is not None
+    held = _HeldDelays()
+    proxy._server.closing = held
+    return held
+
+
 @pytest.mark.parametrize("how", ["closes", "resets"])
 def test_delayed_request_is_not_forwarded_if_the_client_hung_up(
     how: str, proxy: FaultProxy, upstream: _FakeUpstream
 ) -> None:
+    delays = _hold_delays(proxy)
     proxy.add_fault("delay", delay_seconds=0.3)
     sock = socket.create_connection(("127.0.0.1", proxy.port), timeout=10)
     sock.sendall(b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nbody")
@@ -460,6 +547,10 @@ def test_delayed_request_is_not_forwarded_if_the_client_hung_up(
         # A reset instead of a clean close, as when the client's process is killed.
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, _linger_reset())
     sock.close()
+    # The delay ends once the close has reached the proxy's end of the connection.
+    assert proxy._server is not None
+    assert select.select(list(proxy._server._connections), [], [], 10)[0]
+    delays.release.set()
 
     gone = proxy.wait_for_request(lambda r: r.client_gone, timeout=10)
     assert gone.fault_mode == "delay"
@@ -603,7 +694,7 @@ def test_add_fault_rejects_bad_arguments(proxy: FaultProxy, kwargs: dict[str, An
 def test_add_fault_accepts_every_mode_in_the_fault_mode_type(proxy: FaultProxy) -> None:
     modes = get_args(FaultMode)
 
-    assert set(modes) == {"status", "delay", "reset", "drop_response"}
+    assert set(modes) == {"status", "delay", "hold", "reset", "drop_response"}
     for mode in modes:
         assert proxy.add_fault(mode).mode == mode
 
@@ -770,6 +861,7 @@ def test_go_down_closes_open_client_connections(proxy: FaultProxy) -> None:
 def test_go_down_abandons_a_request_that_is_being_delayed(
     proxy: FaultProxy, upstream: _FakeUpstream
 ) -> None:
+    _hold_delays(proxy)
     proxy.add_fault("delay", delay_seconds=1.0)
 
     def slow_request() -> int:
@@ -786,9 +878,8 @@ def test_go_down_abandons_a_request_that_is_being_delayed(
         with pytest.raises(requests.ConnectionError):
             future.result(timeout=10)
 
-    # Wait out the whole delay, with room to spare: the abandoned request must not be
-    # sent upstream once the delay is over.
-    time.sleep(2.0)
+    # Going down ended the delay. Give a forward that should not happen time to show up.
+    time.sleep(0.5)
     assert upstream.received == []
 
 
@@ -1021,6 +1112,7 @@ def test_wait_for_request_times_out_and_lists_what_was_seen(
 def test_wait_for_request_sees_a_request_that_is_still_being_delayed(
     proxy: FaultProxy, http: requests.Session
 ) -> None:
+    delays = _hold_delays(proxy)
     proxy.add_fault("delay", delay_seconds=1.0)
     outcome: list[int] = []
     thread = threading.Thread(target=lambda: outcome.append(_get(http, proxy).status_code))
@@ -1029,6 +1121,7 @@ def test_wait_for_request_sees_a_request_that_is_still_being_delayed(
         in_flight = proxy.wait_for_request(lambda r: r.fault_mode == "delay", timeout=10)
         assert in_flight.upstream_status is None
     finally:
+        delays.release.set()
         thread.join()
 
     assert outcome == [200]
@@ -1049,3 +1142,44 @@ def test_wait_for_request_notices_the_upstream_status_arriving(
 
     assert done.fault_mode == "delay"
     assert time.monotonic() - started < 5, "the wait should end as soon as the answer arrives"
+
+
+def test_hold_fault_keeps_each_request_until_the_test_releases_it(
+    proxy: FaultProxy, upstream: _FakeUpstream
+) -> None:
+    held = proxy.add_fault("hold")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(requests.get, f"{proxy.base_url}/first", timeout=30)
+        proxy.wait_for_request(lambda r: r.path == "/first", timeout=10)
+        second = pool.submit(requests.get, f"{proxy.base_url}/second", timeout=30)
+        proxy.wait_for_request(lambda r: r.path == "/second", timeout=10)
+        assert upstream.received == []
+
+        # One release lets one request through.
+        held.release()
+        done, _ = wait([first, second], timeout=10, return_when=FIRST_COMPLETED)
+        assert len(done) == 1
+        assert len(upstream.received) == 1
+
+        # Removing the rule lets the rest through.
+        proxy.remove_fault(held)
+        assert first.result(timeout=10).status_code == 200
+        assert second.result(timeout=10).status_code == 200
+
+    assert [(r.fault_mode, r.upstream_status) for r in proxy.requests] == [("hold", 200)] * 2
+
+
+def test_a_held_request_is_not_forwarded_once_the_proxy_has_gone_down(
+    proxy: FaultProxy, upstream: _FakeUpstream
+) -> None:
+    proxy.add_fault("hold")
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        held = pool.submit(requests.get, f"{proxy.base_url}/echo", timeout=30)
+        proxy.wait_for_request(lambda r: r.fault_mode == "hold", timeout=10)
+        proxy.go_down()
+        with pytest.raises(requests.ConnectionError):
+            held.result(timeout=10)
+
+    assert upstream.received == []

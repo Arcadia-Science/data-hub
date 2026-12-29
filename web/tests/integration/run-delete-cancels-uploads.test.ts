@@ -16,6 +16,7 @@ import {
   closeTestDb,
   getMcpAccessToken,
   getTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -553,7 +554,7 @@ describe("Dashboard runs needing attention after a run is deleted", () => {
       redirect: "manual",
     });
     expect(res.status).toBe(200);
-    const html = await res.text();
+    const html = await renderedHtml(res);
     const match = html.match(
       /Runs needing attention<\/p><p[^>]*>([^<]*)<\/p><p[^>]*>([^<]*)<\/p>/
     );

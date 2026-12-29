@@ -62,7 +62,7 @@ export const listWatcherEventsTool = {
   name: "list_watcher_events",
   title: "List Watcher Events",
   description:
-    "Paginated watcher event log (uploads, errors, config sync, update lifecycle). Useful after get_watcher_heartbeats when diagnosing failures.",
+    "Paginated watcher event log (uploads, errors, config sync, update lifecycle, files deleted from the instrument PC). Useful after get_watcher_heartbeats when diagnosing failures. local_files_deleted and local_files_kept events are running totals: their counts and timestamp change as the watcher goes on.",
   group: "watchers",
   scope: "watchers:read",
   inputSchema: {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { createContext, use, useCallback, useMemo, useState } from "react";
+import { createContext, use, useMemo, useState } from "react";
 import { SelectionNotice } from "@/components/selection-notice";
 import type { RunFileRow } from "@/lib/api/instrument-runs";
 import type { InstrumentType } from "@/lib/db/schema";
@@ -176,6 +176,8 @@ export function FileSelectionProvider({
     });
   }
 
+  // Keep the `useMemo`: without it React Compiler puts the `setStore` below in
+  // a cached block, so it would only run when the compiler's inputs change.
   const refreshed = useMemo(
     () => refreshFileRefs(store.picked, files, instrumentType, currentPage),
     [store.picked, files, instrumentType, currentPage]
@@ -192,82 +194,69 @@ export function FileSelectionProvider({
     });
   }
 
-  const selected = useMemo(
-    () => new Map([...refreshed].map(([id, pick]) => [id, pick.ref])),
-    [refreshed]
-  );
+  const selected = new Map([...refreshed].map(([id, pick]) => [id, pick.ref]));
 
-  const setPicked = useCallback(
-    (update: (prev: Map<number, PickedFile>) => Map<number, PickedFile>) => {
-      setStore((prev) => ({
-        ...prev,
-        picked: update(prev.picked),
-        notice: "",
-      }));
-    },
-    []
-  );
+  function setPicked(
+    update: (prev: Map<number, PickedFile>) => Map<number, PickedFile>
+  ) {
+    setStore((prev) => ({
+      ...prev,
+      picked: update(prev.picked),
+      notice: "",
+    }));
+  }
 
-  const toggle = useCallback(
-    (ref: FileRef) => {
-      setPicked((prev) => {
-        const next = new Map(prev);
-        if (next.has(ref.id)) {
-          next.delete(ref.id);
-        } else {
-          next.set(ref.id, { page: currentPage, ref });
-        }
-        return next;
-      });
-    },
-    [setPicked, currentPage]
-  );
+  function toggle(ref: FileRef) {
+    setPicked((prev) => {
+      const next = new Map(prev);
+      if (next.has(ref.id)) {
+        next.delete(ref.id);
+      } else {
+        next.set(ref.id, { page: currentPage, ref });
+      }
+      return next;
+    });
+  }
 
   // Toggle a page's worth of refs as a unit — if every ref is already
   // selected we deselect them, otherwise we add the missing ones. Matches
   // RunSelectionProvider so the select-all checkbox behaves identically.
-  const selectMany = useCallback(
-    (refs: FileRef[]) => {
-      setPicked((prev) => {
-        const next = new Map(prev);
-        const alreadyAll = refs.length > 0 && refs.every((r) => next.has(r.id));
-        if (alreadyAll) {
-          for (const r of refs) {
-            next.delete(r.id);
-          }
-        } else {
-          for (const r of refs) {
-            next.set(r.id, { page: currentPage, ref: r });
-          }
+  function selectMany(refs: FileRef[]) {
+    setPicked((prev) => {
+      const next = new Map(prev);
+      const alreadyAll = refs.length > 0 && refs.every((r) => next.has(r.id));
+      if (alreadyAll) {
+        for (const r of refs) {
+          next.delete(r.id);
         }
-        return next;
-      });
-    },
-    [setPicked, currentPage]
-  );
+      } else {
+        for (const r of refs) {
+          next.set(r.id, { page: currentPage, ref: r });
+        }
+      }
+      return next;
+    });
+  }
 
-  const clear = useCallback(() => {
+  function clear() {
     setPicked(() => new Map());
-  }, [setPicked]);
+  }
 
-  const value = useMemo<FileSelectionContextValue>(() => {
-    const refs = Array.from(selected.values());
-    const count = refs.length;
-    return {
-      state: { selected },
-      actions: { toggle, selectMany, clear },
-      meta: {
-        count,
-        isSelected: (id) => selected.has(id),
-        allSelected: (visible) =>
-          visible.length > 0 && visible.every((r) => selected.has(r.id)),
-        someSelected: (visible) =>
-          visible.some((r) => selected.has(r.id)) &&
-          !visible.every((r) => selected.has(r.id)),
-        bar: fileBarState(refs),
-      },
-    };
-  }, [selected, toggle, selectMany, clear]);
+  const selectedRefs = Array.from(selected.values());
+  const value: FileSelectionContextValue = {
+    state: { selected },
+    actions: { toggle, selectMany, clear },
+    meta: {
+      count: selectedRefs.length,
+      isSelected: (id) => selected.has(id),
+      allSelected: (visible) =>
+        visible.length > 0 && visible.every((r) => selected.has(r.id)),
+      someSelected: (visible) =>
+        visible.some((r) => selected.has(r.id)) &&
+        !visible.every((r) => selected.has(r.id)),
+      bar: fileBarState(selectedRefs),
+    },
+  };
 
   return (
     <FileSelectionContext.Provider value={value}>

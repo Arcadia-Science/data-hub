@@ -386,7 +386,7 @@ describe("Request Upload URL API", () => {
     );
     const started = await res.json();
     const mirrorFile = path.join(
-      "/tmp/data-hub-integration-s3",
+      process.env.__TEST_S3_MIRROR ?? "",
       TEST_RAW_BUCKET,
       instrumentId,
       runId,
@@ -396,7 +396,7 @@ describe("Request Upload URL API", () => {
     await writeFile(mirrorFile, body);
     await rm(
       path.join(
-        "/tmp/data-hub-integration-s3",
+        process.env.__TEST_S3_MIRROR ?? "",
         ".multipart",
         started.upload_id
       ),

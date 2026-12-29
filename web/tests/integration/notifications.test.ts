@@ -33,6 +33,7 @@ import {
   getTestDb,
   resetDb,
   seedTestUser,
+  waitForServerIdle,
 } from "@/tests/integration/helpers";
 
 // End-to-end + library-level coverage for the in-app notifications system.
@@ -75,25 +76,6 @@ describe("Notifications", () => {
   async function seedInstrument(id: string, displayName: string) {
     const db = getTestDb();
     await db.insert(instruments).values({ id, displayName, status: "active" });
-  }
-
-  /**
-   * Polls until `predicate` resolves true or the deadline lapses. Used by
-   * the HTTP smoke tests to wait out the `after(...)` deferral on the
-   * runs / comments routes.
-   */
-  async function waitForNotification(
-    predicate: () => Promise<boolean>,
-    { timeoutMs = 3000, intervalMs = 50 } = {}
-  ): Promise<void> {
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      if (await predicate()) {
-        return;
-      }
-      await new Promise((r) => setTimeout(r, intervalMs));
-    }
-    throw new Error("Timed out waiting for after()-deferred notification");
   }
 
   // =========================================================================
@@ -261,9 +243,17 @@ describe("Notifications", () => {
         );
       const originalCreatedAt = created.createdAt;
 
-      // Tiny gap so updated_at can strictly advance under SQL's now().
-      await new Promise((r) => setTimeout(r, 10));
       await setInstrumentSubscription(userId, "alpha", false);
+      const [disabled] = await db
+        .select()
+        .from(instrumentNotificationSubscriptions)
+        .where(
+          and(
+            eq(instrumentNotificationSubscriptions.userId, userId),
+            eq(instrumentNotificationSubscriptions.instrumentId, "alpha")
+          )
+        );
+      // Tiny gap so the two updates get different timestamps.
       await new Promise((r) => setTimeout(r, 10));
       await setInstrumentSubscription(userId, "alpha", true);
 
@@ -279,7 +269,7 @@ describe("Notifications", () => {
       expect(final.enabled).toBe(true);
       expect(final.createdAt.getTime()).toBe(originalCreatedAt.getTime());
       expect(final.updatedAt.getTime()).toBeGreaterThan(
-        originalCreatedAt.getTime()
+        disabled.updatedAt.getTime()
       );
     });
   });
@@ -425,13 +415,8 @@ describe("Notifications", () => {
       expect(first.status).toBe(201);
 
       const db = getTestDb();
-      await waitForNotification(async () => {
-        const rows = await db
-          .select()
-          .from(notifications)
-          .where(eq(notifications.userId, userId));
-        return rows.length >= 1;
-      });
+      // The fan-out runs after the response.
+      await waitForServerIdle();
 
       // Sanity check the row shape after the after() callback flushed.
       const [run] = await db
@@ -459,9 +444,8 @@ describe("Notifications", () => {
       });
       expect(dup.status).toBe(200);
 
-      // Wait long enough for any hypothetical after() to flush, then
-      // assert the count is unchanged.
-      await new Promise((r) => setTimeout(r, 300));
+      // A second fan-out would run after the response.
+      await waitForServerIdle();
       const afterDup = await db
         .select()
         .from(notifications)
@@ -734,13 +718,8 @@ describe("Notifications", () => {
       expect(res.status).toBe(201);
 
       const db = getTestDb();
-      await waitForNotification(async () => {
-        const rows = await db
-          .select()
-          .from(notifications)
-          .where(eq(notifications.runId, runInternalId));
-        return rows.length >= 2;
-      });
+      // The fan-out runs after the response.
+      await waitForServerIdle();
 
       const rows = await db
         .select()

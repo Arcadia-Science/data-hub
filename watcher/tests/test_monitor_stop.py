@@ -112,7 +112,9 @@ class TestObserverStopIsBounded:
         finally:
             release.set()
 
-    def test_the_stop_runs_off_the_calling_thread(self, tmp_path: Path, state_db: StateDB) -> None:
+    def test_the_stop_runs_off_the_calling_thread(
+        self, tmp_path: Path, state_db: StateDB, frozen_clock: None
+    ) -> None:
         monitor, observer, _checker = _monitor_with_running_threads(tmp_path, state_db)
         threads: list[threading.Thread] = []
         observer.stop.side_effect = lambda: threads.append(threading.current_thread())
@@ -144,15 +146,20 @@ class TestObserverStopEndsWhenToldTo:
         monitor, observer, _checker = _monitor_with_running_threads(tmp_path, state_db)
         release = threading.Event()
         observer.stop.side_effect = lambda: release.wait(30)
-        cancel = threading.Event()
-        threading.Timer(0.3, cancel.set).start()
+        polls: list[None] = []
+
+        def cancel_on_the_third_call() -> bool:
+            polls.append(None)
+            return len(polls) >= 3
+
         try:
-            started = time.monotonic()
             with caplog.at_level(logging.WARNING, logger="data_hub_watcher.monitor"):
                 # A limit far past the test, so the cancel is what ends the wait.
-                monitor.stop(timeout=0.0, observer_timeout=30, should_cancel=cancel.is_set)
+                monitor.stop(
+                    timeout=0.0, observer_timeout=30, should_cancel=cancel_on_the_third_call
+                )
 
-            assert 0.25 <= time.monotonic() - started < 3
+            assert len(polls) == 3
             assert "because the watcher is stopping" in caplog.text
             # The observer's thread is not waited for either.
             observer.join.assert_not_called()

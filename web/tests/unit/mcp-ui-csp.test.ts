@@ -49,8 +49,9 @@ describe("runReportUiMeta", () => {
     vi.stubEnv("S3_RAW_DATA_BUCKET", "raw-bucket");
     vi.stubEnv("S3_ARCHIVES_BUCKET", "archives-bucket");
 
-    expect(runReportUiMeta().ui.csp.resourceDomains).not.toContain(
-      "https://archives-bucket.s3.us-west-1.amazonaws.com"
+    // Whatever the region, no origin names that bucket.
+    expect(runReportUiMeta().ui.csp.resourceDomains.join()).not.toContain(
+      "archives-bucket"
     );
   });
 

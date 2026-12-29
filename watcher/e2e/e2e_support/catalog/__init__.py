@@ -36,6 +36,7 @@ module                 test file                 covers
 ``registration_tokens`` ``test_registration_tokens`` registration, tokens, deregistration
 ``config_sync``        ``test_config_sync``      revisions, ``config edit``, rebuilds
 ``settings_migration`` ``test_settings_migration`` moving settings out of config.yaml
+``local_deletion``     ``test_local_deletion``   deleting uploaded files from the PC
 ``shutdown``           ``test_shutdown``         graceful stops, kill, ordering
 ``self_update``        ``test_self_update``      updating from a package index
 ``windows_service``    ``test_windows_service``  the Windows service
@@ -54,6 +55,7 @@ from e2e_support.catalog import (
     detection,
     events,
     heartbeat_status,
+    local_deletion,
     registration_tokens,
     self_update,
     settings_migration,
@@ -114,6 +116,7 @@ _MODULES = (
     registration_tokens,
     config_sync,
     settings_migration,
+    local_deletion,
     shutdown,
     self_update,
     windows_service,

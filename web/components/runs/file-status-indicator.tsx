@@ -1,5 +1,6 @@
 "use client";
 
+import { TruncatedTooltip } from "@/components/truncated-tooltip";
 import {
   Tooltip,
   TooltipContent,
@@ -10,6 +11,7 @@ import type { RunFileRow } from "@/lib/api/instrument-runs";
 import { formatDateTime } from "@/lib/date";
 import { deletedTooltip } from "@/lib/runs/deleted-file-note";
 import { cn } from "@/lib/utils";
+import { NOT_DELETED_SUMMARY } from "@/lib/watchers/local-retention";
 import { FILE_STATUS_CONFIG, getFileStatusKey } from "./file-status-config";
 
 export function FileStatusIndicator({ file }: { file: RunFileRow }) {
@@ -74,5 +76,33 @@ export function FileStatusIndicator({ file }: { file: RunFileRow }) {
         {tooltip}
       </TooltipContent>
     </Tooltip>
+  );
+}
+
+/**
+ * The line under the status of a file that the watcher left on the instrument
+ * PC when it was due, with the reason. Other files get nothing. It is cut off to
+ * keep the row at two lines, and like a cut-off file name it is a button, so the
+ * tooltip with the whole reason opens on keyboard focus too. Its click bubbles
+ * to the row, which opens the file.
+ */
+export function KeptOnPcNote({
+  file,
+}: {
+  file: Pick<RunFileRow, "localKeptReason">;
+}) {
+  if (file.localKeptReason === null) {
+    return null;
+  }
+  const note = `Kept on the PC: ${NOT_DELETED_SUMMARY[file.localKeptReason]}`;
+  return (
+    <TruncatedTooltip text={note}>
+      <button
+        className="block max-w-40 cursor-pointer truncate rounded-sm text-left text-muted-foreground text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring lg:max-w-64"
+        type="button"
+      >
+        {note}
+      </button>
+    </TruncatedTooltip>
   );
 }

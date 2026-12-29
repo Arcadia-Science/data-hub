@@ -14,7 +14,8 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
+from stat import S_ISREG
 
 from watchdog.events import (
     FileCreatedEvent,
@@ -162,6 +163,12 @@ class FileMonitor:
         Optional callback run at the end of every stability check, even when
         no files are pending, on the same thread as `on_stable_file`. Lets the
         owner do periodic work without waiting for a filesystem event.
+    on_forget:
+        Called with the relative path of each file to forget (see
+        `request_forget`), on the same thread as `on_stable_file`. It clears the
+        path from the run detector and the state database
+        (`RunDetector.forget_file`). If it raises, the path is tried again at the
+        next stability check.
     state_db:
         Used to skip files that have already been uploaded.
     recursive:
@@ -214,6 +221,7 @@ class FileMonitor:
         seed_baseline: bool = False,
         max_stability_wait_seconds: int = MAX_STABILITY_WAIT_SECONDS,
         on_tick: Callable[[], None] | None = None,
+        on_forget: Callable[[str], None] | None = None,
         report_only: Callable[[str, float], bool] | None = None,
         on_report_only_file: Callable[[Path], None] | None = None,
         on_watch_root_gone: Callable[[], None] | None = None,
@@ -227,7 +235,7 @@ class FileMonitor:
         self._on_watch_root_gone = on_watch_root_gone
         self._should_stop = should_stop
         # Paths the initial scan picked out with `report_only`. Removed once
-        # the file is dispatched, times out or disappears.
+        # the file is dispatched, times out, disappears or is forgotten.
         self._report_only_paths: set[Path] = set()
         # Compile the patterns once and reuse for both the initial scan
         # and the watchdog event handler. Hot-path scans of large
@@ -238,6 +246,7 @@ class FileMonitor:
         self._max_stability_wait_seconds = max_stability_wait_seconds
         self._on_stable = on_stable_file
         self._on_tick = on_tick
+        self._on_forget = on_forget
         self._state_db = state_db
         self._recursive = recursive
         # Optional so unit tests that build a FileMonitor in isolation
@@ -247,6 +256,16 @@ class FileMonitor:
 
         self._pending: dict[Path, _PendingFile] = {}
         self._lock = threading.Lock()
+
+        # The paths to forget, in the order they were asked for: a dict used as an ordered
+        # set, so a path asked for twice is there once. It has its own lock, because
+        # `_lock` is held while every pending file is looked at, which can take long on a
+        # slow share.
+        self._forget_requests: dict[str, None] = {}
+        self._forget_lock = threading.Lock()
+        # Whether the last try to forget a path failed. Only the first failure in a row is
+        # logged as a warning.
+        self._forget_failing = False
 
         self._observer = Observer()
         self._checker_stop = threading.Event()
@@ -397,6 +416,31 @@ class FileMonitor:
         For an owner that asks again and again while it waits for the checker.
         """
         return self._checker_thread is None or not self._checker_thread.is_alive()
+
+    def has_pending_files(self) -> bool:
+        """Whether any file is waiting to become stable.
+
+        Takes no lock. `_check_pending` holds it while it stats every pending file, which a
+        hung share can block, and the deletion worker asks this while it is told to stop.
+        """
+        return bool(self._pending)
+
+    def request_forget(self, relative_path: str) -> None:
+        """Ask the monitor to forget everything the watcher remembers about one file.
+
+        *relative_path* is the file's `relative_key`: its forward-slash path relative to
+        the watch folder. Can be called from any thread, and only notes the request. The
+        stability checker carries it out at its next check (`_run_forget_requests`), after
+        which a file at the path is treated as a new one, whether it is there already or
+        arrives later. A path the watcher doesn't know, or one asked for twice, is fine.
+
+        The request is kept in memory only. One made before the stability checker's last
+        pass (see `_stability_loop`) is carried out, and one that comes later, or that a
+        kill cuts off, is lost: the next start remembers the file again, and it has to be
+        asked for again.
+        """
+        with self._forget_lock:
+            self._forget_requests[relative_path] = None
 
     def _wait_for_checker(self, timeout: float) -> bool:
         if self._checker_thread and self._checker_thread.is_alive():
@@ -665,15 +709,87 @@ class FileMonitor:
         """Periodically check pending files for stability or timeout."""
         while not self._checker_stop.wait(timeout=1.0):
             self._check_pending()
+        # Carry out what was asked for since the last check, so the next start doesn't
+        # bring those files back from the state database.
+        self._run_forget_requests()
+
+    def _run_forget_requests(self) -> None:
+        """Forget each file `request_forget` was called for. Never raises.
+
+        Runs on the stability checker's thread, the only one that may touch the run
+        detector. A failure, such as a state database that can't be written, ends the pass:
+        the file goes to the back of the line, and the rest wait for the next check. So a
+        database that stays locked holds up a check once, and one file that keeps failing
+        doesn't keep the others from their turn.
+        """
+        with self._forget_lock:
+            requests = list(self._forget_requests)
+            self._forget_requests.clear()
+        for index, relative_path in enumerate(requests):
+            try:
+                self._forget(relative_path)
+            except Exception:
+                logger.log(
+                    logging.DEBUG if self._forget_failing else logging.WARNING,
+                    "Could not forget %s. It is tried again at each check until the watcher stops",
+                    relative_path,
+                    exc_info=True,
+                )
+                self._forget_failing = True
+                with self._forget_lock:
+                    for waiting in (*requests[index + 1 :], relative_path):
+                        self._forget_requests[waiting] = None
+                return
+            self._forget_failing = False
+
+    def _forget(self, relative_path: str) -> None:
+        """Forget one file, then queue whatever is at its path now as a new file."""
+        if self._on_forget is None:
+            logger.error("Can't forget %s: this monitor has no `on_forget`", relative_path)
+            return
+        self._on_forget(relative_path)
+        path = self._watch_dir / relative_path
+        with self._lock:
+            self._pending.pop(path, None)
+            self._report_only_paths.discard(path)
+        if self._checker_stop.is_set():
+            # Nothing would wait for the file to become stable. The next start's scan
+            # finds it, because the state database no longer knows the path.
+            return
+        # A file that landed before the forget may have become stable already, and the run
+        # detector dropped it as one it knew. No event comes for it again, so look here.
+        self._enqueue_if_scannable(relative_path, path)
+
+    def _enqueue_if_scannable(self, relative_path: str, path: Path) -> None:
+        """Queue the file at *path* if there is one and the initial scan would queue it."""
+        # The path came from outside the monitor, and must not lead out of the watch folder.
+        if ".." in PurePath(relative_path).parts or not path.is_relative_to(self._watch_dir):
+            return
+        if not self._matches_name(path.name):
+            return
+        if not self._recursive and path.parent != self._watch_dir:
+            return
+        try:
+            st = path.lstat()
+        except OSError:
+            return
+        if S_ISREG(st.st_mode):
+            self._enqueue(path, stat_result=st)
 
     def _check_pending(self) -> None:
-        """Poll each pending file's size + mtime against its last-known values.
+        """Forget the files it was asked to, then look at each pending file.
 
-        A file is "stable" when its size and mtime haven't changed for the full
+        Forgetting comes first, so that nothing below reports, retries or uploads a file
+        that is about to be forgotten.
+
+        Each pending file's size + mtime is compared with its last-known values. A file
+        is "stable" when its size and mtime haven't changed for the full
         stability period.  If the file keeps changing beyond
         ``max_stability_wait_seconds`` it is abandoned — this guards against
         files that are continuously appended to (e.g. active log streams).
         """
+        self._run_forget_requests()
+
         now = time.monotonic()
         stable: list[tuple[Path, bool]] = []
         timed_out: list[Path] = []

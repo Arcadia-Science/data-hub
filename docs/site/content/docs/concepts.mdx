@@ -111,6 +111,10 @@ Every file in a run has a category, shown as a label in the run’s files table:
 
 Both categories download the same way, and file filters on the run page work on this label. See [Download files](/docs/browse-runs#download-files).
 
+### Copy on the instrument PC [#instrument-pc-copy]
+
+The original of a raw file, in the watch folder on the instrument PC. Uploading copies the file to Data Hub and leaves the original where it is. An admin can have the watcher delete the originals of uploaded files after a run has been quiet for a set number of days. The copy in Data Hub stays, so the file still opens and downloads as before. See [Delete files from instrument PCs](/docs/delete-files-from-instrument-pcs).
+
 ### Processor [#preprocessor]
 
 The server-side code that reads a raw file, extracts metadata, and writes processed files. It runs in an AWS Lambda when a file arrives in raw storage, or when you choose **Reprocess**. Reprocessing starts at most 10 files at a time and queues the rest; see [How reprocessing is queued](/docs/browse-runs#reprocess-queue). Which processor runs depends on the [instrument type](#instrument-type), and not every type has one. Per-type inputs and outputs are in [Instrument data preprocessing](/docs/instrument-preprocessing).
@@ -169,7 +173,7 @@ Data Hub marks things deleted instead of erasing them, so their history stays fo
 
 ### Role [#role]
 
-Data Hub has two roles, **Member** and **Admin**. Members sign in, browse instruments and runs, claim and comment on runs, send feedback, and read the token list. Admins can also confirm and update instruments, create and revoke tokens, promote or demote other users, delete any comment, review feedback, and manage integrations. Full permission tables are in [Security and permissions](/docs/security#roles).
+Data Hub has two roles, **Member** and **Admin**. Members sign in, browse instruments and runs, claim and comment on runs, send feedback, and read the token list. Admins can also confirm and update instruments, choose when uploaded files are deleted from an instrument PC, create and revoke tokens, promote or demote other users, delete any comment, review feedback, and manage integrations. Full permission tables are in [Security and permissions](/docs/security#roles).
 
 ### Personal access token [#personal-access-token]
 

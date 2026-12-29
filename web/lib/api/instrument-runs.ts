@@ -842,14 +842,54 @@ export type RunDetail = NonNullable<
 
 export type RunFile = typeof files.$inferSelect;
 
+// The columns of a file that the run page sends to the browser. Never add
+// `localFolder`: a folder on an instrument PC can hold a person's name.
+const runFileRowColumns = {
+  autoUploadExpectedAt: files.autoUploadExpectedAt,
+  category: files.category,
+  contentType: files.contentType,
+  createdAt: files.createdAt,
+  deletedAt: files.deletedAt,
+  errorMessage: files.errorMessage,
+  fileCreatedAt: files.fileCreatedAt,
+  filename: files.filename,
+  id: files.id,
+  localKeptReason: files.localKeptReason,
+  processedAt: files.processedAt,
+  processingStartedAt: files.processingStartedAt,
+  relativePath: files.relativePath,
+  // The reprocess gate reads it: a file with no object can't be reprocessed.
+  s3Key: files.s3Key,
+  sizeBytes: files.sizeBytes,
+  sourceFileId: files.sourceFileId,
+  status: files.status,
+  uploadedAt: files.uploadedAt,
+};
+
 // Run-page file row with stall decided on the server so the files table
 // does not re-read the clock during hydration, and the deleter named so a
 // deleted row can say who deleted it. `deleter` is null for a file that is not
 // deleted and for one deleted before Data Hub recorded who did it.
-export type RunFileRow = RunFile & {
+export type RunFileRow = Pick<RunFile, keyof typeof runFileRowColumns> & {
   deleter: Actor | null;
   stalledProcessing: boolean;
 };
+
+// What the run's report needs of a file. The S3 location is for the server,
+// which reads some of these files.
+const runReportFileColumns = {
+  category: files.category,
+  contentType: files.contentType,
+  deletedAt: files.deletedAt,
+  filename: files.filename,
+  id: files.id,
+  s3Bucket: files.s3Bucket,
+  s3Key: files.s3Key,
+  sizeBytes: files.sizeBytes,
+  status: files.status,
+};
+
+export type RunReportFile = Pick<RunFile, keyof typeof runReportFileColumns>;
 
 // Server-truth row shape for the paginated runs list. Derived from
 // buildRunListQuery's return type so any column added to the Drizzle
@@ -1046,7 +1086,9 @@ export interface RunFilesPage {
 function selectRunFileRows() {
   return db
     .select({
-      file: files,
+      file: runFileRowColumns,
+      deletedByUserId: files.deletedBy,
+      deletedByTokenId: files.deletedByToken,
       deletedByName: users.name,
       deletedByEmail: users.email,
       deletedByImage: users.image,
@@ -1070,11 +1112,11 @@ function toRunFileRow(
     ...file,
     stalledProcessing: isStalledProcessing(file, now),
     deleter: resolveActor({
-      userId: file.deletedBy,
+      userId: row.deletedByUserId,
       userName: row.deletedByName,
       userEmail: row.deletedByEmail,
       userImage: row.deletedByImage,
-      tokenId: file.deletedByToken,
+      tokenId: row.deletedByTokenId,
       tokenName: row.deletedByTokenName,
       tokenRevokedAt: row.deletedByTokenRevokedAt,
     }),
@@ -1230,9 +1272,14 @@ export async function buildRunFilesQuery(
 // run detail page's `generateMetadata`.
 export interface RunFileStats {
   active: number;
+  // Files the watcher deleted from the instrument PC. Leaves out the ones it
+  // looked for and didn't find.
+  deletedFromPc: number;
   // Files awaiting an upload request (status = detected).
   detected: number;
   failed: number;
+  // Files the watcher left on the instrument PC when they were due.
+  keptOnPc: number;
   // Files still on the instrument PC that are waiting for an upload or a
   // request: detected or upload_requested. Leaves out upload_failed files,
   // which may no longer be on the PC.
@@ -1287,6 +1334,8 @@ export async function getRunFileStats(
       processedActive: sql<number>`cast(count(*) filter (where ${files.category} = 'processed' and ${activeNotDeleted}) as int)`,
       detected: sql<number>`cast(count(*) filter (where ${files.status} = 'detected' and ${activeNotDeleted}) as int)`,
       failed: sql<number>`cast(count(*) filter (where ${files.status} = 'failed' and ${activeNotDeleted}) as int)`,
+      deletedFromPc: sql<number>`cast(count(*) filter (where ${files.localState} = 'deleted' and ${activeNotDeleted}) as int)`,
+      keptOnPc: sql<number>`cast(count(*) filter (where ${files.localState} = 'kept' and ${activeNotDeleted}) as int)`,
       pending: sql<number>`cast(count(*) filter (where ${filePendingUploadSql(now)} and ${activeNotDeleted}) as int)`,
       uploadFailed: sql<number>`cast(count(*) filter (where ${fileInRunBucketSql("upload_failed", now)} and ${activeNotDeleted}) as int)`,
       uploaded: sql<number>`cast(count(*) filter (where ${inArray(files.status, UPLOADED_NOT_PROCESSING_STATUSES)} and ${activeNotDeleted}) as int)`,
@@ -1339,9 +1388,9 @@ export async function getRunFileStats(
 // the thousands of raw files that motivated server-side pagination.
 export async function getRunReportFiles(
   runInternalId: string
-): Promise<RunFile[]> {
+): Promise<RunReportFile[]> {
   return await db
-    .select()
+    .select(runReportFileColumns)
     .from(files)
     .where(
       and(
@@ -1487,7 +1536,7 @@ async function streamToBuffer(
 }
 
 export async function getProcessedCsvData(
-  runFiles: RunFile[]
+  runFiles: RunReportFile[]
 ): Promise<RawWellRow[]> {
   const csvFiles = runFiles.filter(
     (f) =>
@@ -1527,7 +1576,7 @@ export async function getProcessedCsvData(
 }
 
 export async function getAuntyPlateData(
-  runFiles: RunFile[]
+  runFiles: RunReportFile[]
 ): Promise<AuntyPlateData | null> {
   const plateFile = runFiles.find(
     (f) =>
@@ -1560,7 +1609,7 @@ export async function getAuntyPlateData(
 }
 
 export async function getQpcrMeltingPlateData(
-  runFiles: RunFile[]
+  runFiles: RunReportFile[]
 ): Promise<QpcrMeltingPlateData | null> {
   const plateFile = runFiles.find(
     (f) =>
@@ -1611,7 +1660,7 @@ export interface ProcessedCsvSummary {
 // cost (and download bytes) so a pathological multi-CSV run can't blow the
 // MCP route's request budget just to compute a total.
 export async function getProcessedCsvSummary(
-  runFiles: RunFile[],
+  runFiles: RunReportFile[],
   sampleLimit: number,
   scanLimit: number
 ): Promise<ProcessedCsvSummary> {

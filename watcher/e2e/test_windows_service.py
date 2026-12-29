@@ -41,7 +41,7 @@ from e2e_support.files import SMALL, ExclusiveWriter, payload, write_run
 from e2e_support.proxy_helpers import stopped_heartbeats
 from e2e_support.server import HeartbeatRow, ServerView
 from e2e_support.service_driver import READY_LINE, START_LINE, WindowsServiceDriver
-from e2e_support.waiting import stays_true, wait_until
+from e2e_support.waiting import seen_to_exist, stays_true, wait_until
 from e2e_support.windows_scm import SERVICE_FAILURE_EXIT_CODE, ServiceState
 
 pytestmark = pytest.mark.e2e
@@ -345,15 +345,15 @@ def test_a_stopped_service_starts_again_without_reporting_its_files_twice(
     proxy.clear_log()
 
     # Stop and start twice: each is a new process that remembers the run.
-    seen_pids = {pc.pid}
     for _ in range(2):
+        mark = pc.mark_logs()
         assert pc.stop() == 0
         assert pc.pid is None
         server.wait_for_watcher_status(pc.watcher_id, "stopped")
         pc.start()
         server.wait_for_watcher_status(pc.watcher_id, "watching")
-        assert pc.pid not in seen_pids
-        seen_pids.add(pc.pid)
+        # A new process. Windows hands pids out again, so look for its start line.
+        assert START_LINE.search(pc.log_text(mark))
 
     assert [
         (r.method, r.path)
@@ -382,6 +382,7 @@ def test_a_killed_service_is_restarted_by_the_scm_after_a_minute(
     killed_at = time.monotonic()
     assert pc.exit_code not in (None, 0)
     assert [b.status for b in server.heartbeats(pc.watcher_id)][-1] == "watching"
+    before_restart = server.last_heartbeat_id(pc.watcher_id)
 
     status = pc.wait_for_new_process(old_pid, timeout=150, after_starts=starts_before)
     waited = time.monotonic() - killed_at
@@ -391,6 +392,8 @@ def test_a_killed_service_is_restarted_by_the_scm_after_a_minute(
     assert status.pid != old_pid or pc.start_lines() > starts_before
     pc.wait_for_log(READY_LINE.pattern, timeout=60, since=mark)
     server.wait_for_events(pc.watcher_id, count=2, event_type="watcher_started")
+    # The row still says `watching` from before the kill, so wait for the new process to beat.
+    server.wait_for_heartbeats(pc.watcher_id, after_id=before_restart)
     server.wait_for_watcher_status(pc.watcher_id, "watching")
 
 
@@ -450,7 +453,13 @@ def test_state_and_the_upgrade_files_are_beside_the_registered_config_not_in_the
     database = pc.state_db_path()
     assert database.is_file()
     assert os.path.normcase(database.parent) == os.path.normcase(config_path.parent)
-    assert pc.state_query("SELECT count(*) FROM uploaded_files") == [(1,)]
+    # The watcher records the upload after the server has it.
+    wait_until(
+        lambda: pc.state_query("SELECT count(*) FROM uploaded_files") == [(1,)],
+        30,
+        pc.log_tail,
+        what="the service to record the upload",
+    )
     # The worker's script was written there too, so the sentinels it reads are the service's.
     assert os.path.normcase(pc.worker_script.parent) == os.path.normcase(config_path.parent)
     # And nothing went to the `.data-hub` of LocalSystem's own profile.
@@ -467,14 +476,17 @@ def test_an_override_in_the_env_file_applies_once_the_service_has_restarted(
     start_watching(pc, server)
     # The 2-second heartbeat of the suite's env file, announced when the service started.
     assert f"{variable}=2" in pc.log_text()
+    # A gap is never shorter than the interval, and a stall only lengthens one, so the
+    # shortest shows the interval.
     pace = _watching_gaps(server.wait_for_heartbeats(pc.watcher_id, count=4))
-    assert max(pace) < 4, pace
+    assert min(pace) < 4, pace
 
     # A new value in the file changes nothing until the service restarts.
     pc.write_env(overrides={variable: "5"})
     after = server.last_heartbeat_id(pc.watcher_id)
-    still = _watching_gaps(server.wait_for_heartbeats(pc.watcher_id, count=3, after_id=after))
-    assert max(still) < 4, still
+    still = _watching_gaps(server.wait_for_heartbeats(pc.watcher_id, count=4, after_id=after))
+    # The first gap may have begun before the file was written.
+    assert min(still[1:]) < 4, still
 
     mark = pc.mark_logs()
     pc.restart()
@@ -487,7 +499,8 @@ def test_an_override_in_the_env_file_applies_once_the_service_has_restarted(
 
 def _watching_gaps(beats: list[HeartbeatRow]) -> list[float]:
     """Seconds between consecutive heartbeats of a running service (``stopped`` ones left out)."""
-    stamps = [b.created_at for b in beats if b.status == "watching"]
+    # The watcher's own send times: the server's arrival times also move with the network.
+    stamps = [b.timestamp for b in beats if b.status == "watching"]
     return [
         (later - earlier).total_seconds()
         for earlier, later in zip(stamps, stamps[1:], strict=False)
@@ -879,7 +892,18 @@ def test_a_mandatory_release_is_installed_by_the_worker_and_the_service_comes_ba
     files = write_run(watch_dir, "RUN001", {"a.csv": SMALL})
     server.wait_for_uploaded(instrument_id, "RUN001", "RUN001/a.csv", content=files["a.csv"])
 
-    admin.set_release(bumped_version, mandatory=True).raise_for_status()
+    # The marker the updater writes before it dispatches is in the config directory, beside the
+    # config the service was registered with, and not in the profile of LocalSystem. The
+    # service that comes back removes it, so look for it from before the update.
+    marker = pc.config_dir() / UPGRADE_MARKER_FILENAME
+    with seen_to_exist(marker) as marker_seen:
+        admin.set_release(bumped_version, mandatory=True).raise_for_status()
+        wait_until(
+            marker_seen.is_set,
+            60,
+            pc.log_tail,
+            what="the in-progress marker in the config directory",
+        )
 
     # The service hands the install to the scheduled task, and says so. The spec keeps the
     # `windows-service` extra: without it the reinstall would remove pywin32.
@@ -887,12 +911,6 @@ def test_a_mandatory_release_is_installed_by_the_worker_and_the_service_comes_ba
     assert started.details["via_worker"] is True
     assert started.details["mandatory"] is True
     assert started.details["pkg_spec"] == f"data-hub-watcher[windows-service]=={bumped_version}"
-    # The marker the updater writes before it dispatches is in the config directory, beside the
-    # config the service was registered with, and not in the profile of LocalSystem.
-    marker = pc.config_dir() / UPGRADE_MARKER_FILENAME
-    wait_until(
-        marker.exists, 30, pc.log_tail, what="the in-progress marker in the config directory"
-    )
     wait_for_wheel_request(pc, package_index, bumped_version)
 
     # The worker stops the service (a clean stop, not an exit for the SCM to restart), runs uv,
@@ -1022,14 +1040,15 @@ def test_reinstall_stops_removes_installs_and_starts_the_service_in_one_command(
 ) -> None:
     pc = service_pc(watcher)
     start_watching(pc, server)
-    old_pid = pc.pid
-    assert old_pid is not None
+    mark = pc.mark_logs()
 
     result = pc.reinstall_service()
 
     for step in ("Service stopped", "Service uninstalled", "Service installed", "Service started"):
         assert step in result.stdout, result.output
-    assert pc.pid not in (None, old_pid)
+    # A new process. Windows hands pids out again, so look for its start line.
+    assert pc.pid is not None
+    assert START_LINE.search(pc.log_text(mark))
     # A new process, which the server saw stop and start again.
     server.wait_for_watcher_status(pc.watcher_id, "watching")
     assert len(server.events(pc.watcher_id, event_type="watcher_started")) == 2

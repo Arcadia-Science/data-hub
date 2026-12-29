@@ -19,7 +19,8 @@ against a different database, update the expected URL in
 `clear-run-file-records.ts` is the deliberate exception: it targets a
 **remote** database on purpose, so it does not use the local-only gate. Its
 guardrails are different (dry-run by default + explicit `--confirm`) — see
-its section below.
+its section below. `reseed-staging/` targets staging and has a guard of its own,
+also described below.
 
 ## `reset-database.ts`
 
@@ -101,11 +102,51 @@ DATABASE_URL='<remote-url>' npm run db:clear-runs -- --confirm
 DATABASE_URL='<remote-url>' npm run db:clear-runs -- --confirm --clear-watcher-activity
 ```
 
+## `reseed-staging/`
+
+Replaces staging's lab data (instruments, watchers, runs, files, comments, lab
+notebooks, notifications) with the data `seed-database.ts` makes locally, and
+leaves accounts, access tokens and settings alone. The `Reseed staging` workflow
+runs it. [CI and deployment](../../docs/developer/ci-and-deployment.md#reseed-staging-reseed-stagingyml)
+says what stays, what goes, and how it differs from the local seed.
+
+It refuses to run unless:
+
+- `--target staging` is passed,
+- `DATABASE_URL`, `DATA_HUB_API_URL`, `S3_RAW_DATA_BUCKET` and
+  `S3_ARCHIVES_BUCKET` are set, and `DATA_HUB_API_URL` isn't production's,
+- the database holds that app's own MCP address in `oauth_resource`, and
+- a real person is an admin there.
+
+It doesn't read `web/.env`, so it can't pick up a local setting by accident.
+
+| File | What it does |
+| --- | --- |
+| `run.ts` | The command: arguments, connection, and what it prints when it fails |
+| `reseed.ts` | The steps, in order |
+| `guard.ts` | The checks above |
+| `lab-rows.ts` | Which tables are replaced, and deleting their rows |
+| `examples.ts` | Uploads the example files and waits for the Lambda |
+| `errors.ts` | Turns an error into text that is safe for a public log |
+
+### Usage
+
+```sh
+# Count the rows it would delete, and change nothing
+npm run db:reseed-staging -- --target staging --count-only
+
+# Replace the lab data
+npm run db:reseed-staging -- --target staging
+```
+
 ## Helper modules (not run directly)
 
 - `assert-local-db.ts` — the local-only safety gate imported by
   `reset-database.ts`, `seed-database.ts`, and `process-seeded-fixtures.ts`
   (see [Local-only safety gate](#local-only-safety-gate)).
+- `test-watcher-tokens.ts` — the two access tokens of the
+  [test watchers](../../docs/developer/local-development.md#test-watchers),
+  which `seed-database.ts` adds after its rows.
 - `process-fixtures.ts` — shared lambda probe/spawn logic imported by
   `seed-database.ts` and `process-seeded-fixtures.ts`.
 

@@ -15,6 +15,7 @@ import { nameDeleters } from "@/lib/api/file-batch";
 import { deleteFiles } from "@/lib/api/file-deletion";
 import { dispatchQueuedFiles } from "@/lib/api/file-reprocessing";
 import { deletedFileToWire, linkedDeleteToWire } from "@/lib/api/file-wire";
+import { fileLocalCopyToRest } from "@/lib/api/local-deletion/wire";
 import { patchFileBody, readJsonBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import { runFileS3Key } from "@/lib/api/run-file-location";
@@ -315,6 +316,7 @@ export const PATCH = withApiRoute(
       created_at: updated.createdAt,
       file_created_at: updated.fileCreatedAt,
       deleted_at: updated.deletedAt,
+      ...fileLocalCopyToRest(updated),
     });
   }
 );

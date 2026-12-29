@@ -32,6 +32,7 @@ UPLOAD_POLL = "DATA_HUB_WATCHER_UPLOAD_POLL_INTERVAL_SECONDS"
 CHECK_TICKS = "DATA_HUB_WATCHER_UPDATE_CHECK_INTERVAL_TICKS"
 IDLE_TICKS = "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS"
 INDEX_URL = "DATA_HUB_WATCHER_INDEX_URL"
+ALLOW_LOCAL_DELETION = "DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION"
 LOGGER = "data_hub_watcher.testing_overrides"
 
 # (variable, accessor, default) for each integer override.
@@ -73,6 +74,7 @@ class TestEnvVarNames:
             "DATA_HUB_WATCHER_UPDATE_CHECK_INTERVAL_TICKS",
             "DATA_HUB_WATCHER_UPDATE_IDLE_TICKS",
             "DATA_HUB_WATCHER_INDEX_URL",
+            "DATA_HUB_WATCHER_ALLOW_LOCAL_DELETION",
         )
 
 
@@ -118,8 +120,36 @@ class TestDefaultsWhenUnset:
         for _name, accessor, default in INTEGER_OVERRIDES:
             assert accessor() == default
         assert overrides.index_url() == DEFAULT_INDEX_URL
+        assert overrides.allow_local_deletion() is False
         overrides.announce_active_overrides()
         assert warnings_logged() == []
+
+
+class TestAllowLocalDeletion:
+    def test_it_is_off_unless_the_variable_is_set(self) -> None:
+        assert overrides.allow_local_deletion() is False
+
+    def test_one_turns_it_on_and_is_announced(
+        self, monkeypatch: pytest.MonkeyPatch, warnings_logged: Callable[[], list[str]]
+    ) -> None:
+        monkeypatch.setenv(ALLOW_LOCAL_DELETION, "1")
+
+        assert overrides.allow_local_deletion() is True
+        (message,) = warnings_logged()
+        assert f"{ALLOW_LOCAL_DELETION}=1" in message
+
+    @pytest.mark.parametrize("value", ["0", "true", "yes", "on", "11", "-1"])
+    def test_nothing_but_one_turns_it_on(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        warnings_logged: Callable[[], list[str]],
+        value: str,
+    ) -> None:
+        monkeypatch.setenv(ALLOW_LOCAL_DELETION, value)
+
+        assert overrides.allow_local_deletion() is False
+        (message,) = warnings_logged()
+        assert "expected 1" in message
 
 
 class TestValidValues:
@@ -587,6 +617,7 @@ class TestAnnounceActiveOverrides:
         monkeypatch.setenv(CHECK_TICKS, "4")
         monkeypatch.setenv(IDLE_TICKS, "5")
         monkeypatch.setenv(INDEX_URL, "http://127.0.0.1:8123/simple/")
+        monkeypatch.setenv(ALLOW_LOCAL_DELETION, "1")
 
         overrides.announce_active_overrides()
 

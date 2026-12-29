@@ -2,6 +2,11 @@
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
 @import "fumadocs-openapi/css/preset.css";
+@import "../components/landing/landing-motion.css";
+
+/* `@data-hub/display`. Tailwind doesn't scan the packages in node_modules, so
+   it needs the folder the link points to. */
+@source "../../../../web/components/display";
 
 @keyframes accordion-down {
   from {
@@ -27,6 +32,123 @@
   --color-fd-background: hsl(0, 0%, 100%);
   --animate-accordion-down: accordion-down 200ms ease-out;
   --animate-accordion-up: accordion-up 200ms ease-out;
+}
+
+/* The landing page's bright colors and dark panels, the same in both themes. All
+   but `violet-deep`, `ink` and `terminal` are on the app's plate map scale,
+   `PLASMA_STOPS` in `web/components/display/plate-map-values.ts`. `purple` and
+   `yellow` are for small details only. */
+@theme {
+  --color-landing-amber: #fdca26;
+  --color-landing-coral: #ed7953;
+  --color-landing-indigo: #0d0887;
+  --color-landing-ink: #171717;
+  --color-landing-magenta: #bd3786;
+  --color-landing-purple: #7201a8;
+  --color-landing-terminal: #161616;
+  --color-landing-violet: #46039f;
+  --color-landing-violet-deep: #2f0270;
+  --color-landing-yellow: #f0f921;
+}
+
+/* The web app's color names, for the landing page's drawings of the app and for
+   `@data-hub/display`. They have values only inside `.app-theme`. */
+@theme inline {
+  --color-background: var(--background);
+  --color-border: var(--border);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-input: var(--input);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+}
+
+/* Values copied from `web/app/globals.css`. */
+@layer base {
+  .app-theme {
+    --background: oklch(1 0 0);
+    --border: oklch(0.922 0 0);
+    --card: oklch(1 0 0);
+    --foreground: oklch(0.145 0 0);
+    --input: oklch(0.922 0 0);
+    --muted: #f7f7f7;
+    --muted-foreground: oklch(0.556 0 0);
+    --primary: oklch(0.205 0 0);
+    --primary-foreground: oklch(0.985 0 0);
+    --ring: oklch(0.708 0 0);
+    --sidebar: #f3f3f3;
+    --sidebar-accent: oklch(0.91 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    color: var(--foreground);
+  }
+
+  .app-theme,
+  .app-theme * {
+    border-color: var(--border);
+  }
+
+  .dark .app-theme {
+    --background: oklch(0.145 0 0);
+    --border: oklch(1 0 0 / 10%);
+    --card: oklch(0.21 0 0);
+    --foreground: oklch(0.985 0 0);
+    --input: oklch(1 0 0 / 15%);
+    --muted: oklch(0.269 0 0);
+    --muted-foreground: oklch(0.708 0 0);
+    --primary: oklch(0.922 0 0);
+    --primary-foreground: oklch(0.205 0 0);
+    --ring: oklch(0.556 0 0);
+    --sidebar: oklch(0.2 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-foreground: oklch(0.985 0 0);
+  }
+
+  /* The drawings of the app. Many of their boxes have a fixed size in pixels, so
+     text and spacing are in pixels here too. In `rem` they would grow with the
+     reader's font size and spill out of the boxes. */
+  .app-drawing {
+    --spacing: 4px;
+    --text-base: 16px;
+    --text-lg: 18px;
+    --text-sm: 14px;
+    --text-xl: 20px;
+    --text-xs: 12px;
+    font-size: 16px;
+  }
+}
+
+/* The shadow under the landing page's floating windows and cards. */
+@utility landing-shadow {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 6%),
+    0 18px 40px -18px rgb(0 0 0 / 28%);
+
+  @variant dark {
+    box-shadow:
+      0 1px 2px rgb(0 0 0 / 40%),
+      0 18px 40px -18px rgb(0 0 0 / 80%);
+  }
+}
+
+/* The window's width, for the landing page's opening scene. The scene divides it
+   by another length with `tan(atan2())`, and Firefox accepts only pixels there.
+   Registering the variable as a length turns `100vw` into pixels first. */
+@property --landing-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 1230px;
 }
 
 #nd-sidebar,

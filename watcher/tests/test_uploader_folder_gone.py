@@ -396,7 +396,7 @@ def _wait_for(uploader: Uploader, path: Path) -> object:
 
 
 def test_the_callback_may_be_called_from_several_threads(
-    uploader: Uploader, folder: _Folder, state_db: StateDB
+    uploader: Uploader, folder: _Folder, state_db: StateDB, caplog: pytest.LogCaptureFixture
 ) -> None:
     # The upload worker's file threads all ask, so the answer has to be safe to ask for at once.
     state_db.record_report(
@@ -408,10 +408,23 @@ def test_the_callback_may_be_called_from_several_threads(
     folder.gone = True
     uploader._parallelism = 4
 
-    threads = [threading.Thread(target=uploader.retry_pending_uploads) for _ in range(3)]
+    errors: list[BaseException] = []
+
+    def retry() -> None:
+        try:
+            uploader.retry_pending_uploads()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=retry) for _ in range(3)]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join(10)
 
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+    # An error on one of the uploader's own file threads is only logged.
+    assert "Upload task failed" not in caplog.text
+    assert folder.asked >= 8
     assert len(state_db.pending_uploads()) == 8

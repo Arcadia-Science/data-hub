@@ -1,7 +1,6 @@
 "use client";
 
 import { parseAsStringLiteral, useQueryState } from "nuqs";
-import { useCallback } from "react";
 import { InstrumentActions } from "@/components/instruments/instrument-actions";
 import {
   InstrumentsTable,
@@ -59,12 +58,9 @@ export function InstrumentsView({
   );
 
   // `InstrumentActions` uses hooks, so render it as JSX, not a function call.
-  // Memoized so tab switches don't hand the tables a fresh function each render.
-  const renderRow = useCallback(
-    (row: InstrumentListItem) => <InstrumentActions instrument={row} />,
-    []
-  );
-  const renderRowActions = isAdmin ? renderRow : undefined;
+  const renderRowActions = isAdmin
+    ? (row: InstrumentListItem) => <InstrumentActions instrument={row} />
+    : undefined;
 
   return (
     <Tabs onValueChange={(v) => setTab(v as Tab)} value={tab}>

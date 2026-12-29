@@ -20,6 +20,7 @@ import { Pool } from "pg";
 import { assertLocalDatabaseUrl } from "./assert-local-db";
 import { processSeededFixtures } from "./process-fixtures";
 import { seedWorkspace } from "./seed-workspace";
+import { seedTestWatcherTokens } from "./test-watcher-tokens";
 
 const databaseUrl = assertLocalDatabaseUrl("db:seed");
 
@@ -27,6 +28,7 @@ const pool = new Pool({ connectionString: databaseUrl });
 const db = drizzle(pool, { schema });
 
 const { admin } = await seedWorkspace(db);
+await seedTestWatcherTokens(db, admin.userId);
 
 // Drive the lambda handler over each fixture-bearing run so the
 // dashboard shows real processed artifacts (gel-doc PNGs, plate-

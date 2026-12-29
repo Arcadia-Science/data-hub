@@ -13,9 +13,15 @@ process.env.VC_MICROFRONTENDS_CONFIG ??= fileURLToPath(
 
 const withMDX = createMDX();
 
+// `@data-hub/display` links to `web/components/display`, and Next.js can only
+// read files inside its root folder. So the root is the whole repo.
+const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
+
 /** @type {import('next').NextConfig} */
 const config = {
   reactStrictMode: true,
+  turbopack: { root: repoRoot },
+  outputFileTracingRoot: repoRoot,
   // `docs/site/AGENTS.md` carries its own Next.js guidance. Without this,
   // every `next dev` writes its managed block back into that file.
   agentRules: false,

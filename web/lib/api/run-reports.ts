@@ -4,7 +4,7 @@ import {
   getRunImageFiles,
   getRunReportFiles,
   lookupRunByNaturalKey,
-  type RunFile,
+  type RunReportFile,
 } from "@/lib/api/instrument-runs";
 import { db } from "@/lib/db";
 import { files } from "@/lib/db/schema";
@@ -69,7 +69,7 @@ function truncateError(message: string | null): string | null {
   return `${message.slice(0, RUN_REPORT_ERROR_MESSAGE_MAX)}…`;
 }
 
-function toReportFileRef(f: RunFile) {
+function toReportFileRef(f: RunReportFile) {
   return {
     id: f.id,
     filename: f.filename,

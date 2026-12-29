@@ -2,7 +2,7 @@
 
 import { BellOff, CloudAlert, Settings } from "lucide-react";
 import Link from "next/link";
-import { type MouseEvent, type ReactNode, useMemo } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { INSTRUMENT_BADGE_CONFIG } from "@/components/instruments/instrument-badge-config";
 import { useNotifications } from "@/components/notifications/notifications-provider";
 import { RunGroup } from "@/components/notifications/run-group";
@@ -95,10 +95,7 @@ export function NotificationBellContent({
   const { recent, markAllRead, markOneRead, unreadCount } = useNotifications();
   const timeZone = useViewerTimeZone();
 
-  const sections = useMemo(
-    () => buildNotificationFeed(recent, timeZone, new Date()),
-    [recent, timeZone]
-  );
+  const sections = buildNotificationFeed(recent, timeZone, new Date());
 
   const isEmpty = recent.length === 0;
   const hasUnread = unreadCount > 0;

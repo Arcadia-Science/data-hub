@@ -33,6 +33,18 @@ export {
   patchInstrumentBody,
 } from "./schemas/instruments";
 export {
+  localDeletionConfirmBody,
+  localDeletionConfirmResponse,
+  localDeletionListBody,
+  localDeletionListResponse,
+  localDeletionResultsBody,
+  localDeletionResultsResponse,
+  localRetention,
+  localRetentionPreview,
+  localRetentionPreviewQuery,
+  putLocalRetentionBody,
+} from "./schemas/local-deletion";
+export {
   createNotebookBody,
   notebook,
   notebookCreated,

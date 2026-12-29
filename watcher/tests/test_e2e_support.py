@@ -21,7 +21,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +30,7 @@ from typing import Any
 import pytest
 from click.testing import CliRunner
 
-from data_hub_shared.testing_proxy import FaultProxy
+from data_hub_shared.testing_proxy import FaultProxy, RecordedRequest
 from data_hub_watcher import cli as cli_module
 from data_hub_watcher.config_io import load_config, save_config
 from data_hub_watcher.constants import ConfigEditExit
@@ -42,7 +42,7 @@ from data_hub_watcher.models import (
     RegisterWatcherResponse,
     WatcherConfig,
 )
-from e2e_support import drivers
+from e2e_support import drivers, waiting
 from e2e_support.drivers import (
     CliDriver,
     EditAnswers,
@@ -78,6 +78,13 @@ from e2e_support.waiting import (
 )
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+
+
+@pytest.fixture(autouse=True)
+def _no_proxy_for_loopback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``urllib`` sends requests to 127.0.0.1 to an ``HTTP_PROXY`` unless told not to."""
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.setenv(name, "127.0.0.1,localhost")
 
 
 # ---------------------------------------------------------------------------
@@ -817,23 +824,29 @@ FAKE_WATCHER = """\
         sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 
     time.sleep(float(os.environ.get("FAKE_START_DELAY", "0")))
-    for line in os.environ.get("FAKE_STDERR", "").split("|"):
-        if line:
-            print(line, file=sys.stderr, flush=True)
-    print("argv=" + " ".join(sys.argv[1:]), flush=True)
-    print("Press Ctrl+C to stop.", flush=True)
+    gate = os.environ.get("FAKE_START_GATE")
+    while gate and not os.path.exists(gate):
+        time.sleep(0.02)
 
     def stop(signum, frame):
         print("stopping", flush=True)
         sys.exit(0)
 
+    # Before the ready line: a test may send a signal as soon as it has read it.
     if mode == "graceful":
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
     elif mode == "stubborn":
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-    elif mode == "exit1":
+
+    for line in os.environ.get("FAKE_STDERR", "").split("|"):
+        if line:
+            print(line, file=sys.stderr, flush=True)
+    print("argv=" + " ".join(sys.argv[1:]), flush=True)
+    print("Press Ctrl+C to stop.", flush=True)
+
+    if mode == "exit1":
         sys.exit(1)
     elif mode == "insert":
         # Write a row to the state database all the time, as the watcher does.
@@ -931,13 +944,17 @@ class TestCliDriver:
         assert "stopping" in fake_driver.output()
         assert "Press Ctrl+C to stop." in fake_driver.log_text()
 
-    def test_start_can_return_before_the_watcher_is_ready(self, fake_driver: CliDriver) -> None:
-        fake_driver.extra_environment["FAKE_START_DELAY"] = "1"
+    def test_start_can_return_before_the_watcher_is_ready(
+        self, fake_driver: CliDriver, tmp_path: Path
+    ) -> None:
+        gate = tmp_path / "may-be-ready"
+        fake_driver.extra_environment["FAKE_START_GATE"] = str(gate)
 
         fake_driver.start(wait_ready=False)
 
         assert fake_driver.is_running()
         assert "Press Ctrl+C" not in fake_driver.output()
+        gate.touch()
         fake_driver.wait_until_ready()
         assert "Press Ctrl+C" in fake_driver.output()
 
@@ -1279,6 +1296,8 @@ class TestCliDriver:
 
         with fake_driver.stall_writes("pending_uploads"):
             assert triggers(fake_driver) == ["e2e_stall_pending_uploads"]
+            # The stand-in is inside the insert once it keeps the write lock.
+            fake_driver.wait_for_state_db_busy()
             rows = fake_driver.state_query("SELECT count(*) FROM pending_uploads")[0][0]
             # Stuck in an insert: no row is added for as long as we look.
             stays_true(
@@ -1295,6 +1314,29 @@ class TestCliDriver:
         # trigger was dropped nevertheless.
         assert not fake_driver.is_running()
         assert fake_driver.exit_code == -signal.SIGKILL
+        assert triggers(fake_driver) == []
+
+    def test_stall_writes_can_pick_the_operation_and_the_rows(self, fake_driver: CliDriver) -> None:
+        make_state_db(fake_driver, extra_tables=30)
+        fake_driver.state_execute("INSERT INTO meta VALUES ('old', 'x')")
+
+        def finishes(sql: str) -> bool:
+            """Whether the statement ends. One that is stuck in the trigger is interrupted."""
+            with contextlib.closing(sqlite3.connect(fake_driver.state_db_path())) as conn:
+                conn.set_progress_handler(lambda: 1, 1_000_000)
+                try:
+                    conn.execute(sql)
+                except sqlite3.OperationalError as exc:
+                    assert "interrupted" in str(exc)
+                    return False
+            return True
+
+        with fake_driver.stall_writes("meta", when="NEW.value = 'slow'"):
+            assert finishes("INSERT INTO meta VALUES ('a', 'fast')")
+            assert not finishes("INSERT INTO meta VALUES ('b', 'slow')")
+        with fake_driver.stall_writes("meta", operation="DELETE"):
+            assert finishes("INSERT INTO meta VALUES ('c', 'slow')")
+            assert not finishes("DELETE FROM meta WHERE key = 'old'")
         assert triggers(fake_driver) == []
 
     def test_stall_writes_drops_its_trigger_when_the_watcher_was_killed_inside_the_block(
@@ -1365,20 +1407,24 @@ def test_lock_state_db_blocks_writers_until_the_block_ends(
         after.execute("INSERT INTO meta VALUES ('a', 'b')")
 
 
-def _hold_the_write_lock(
-    driver: CliDriver, *, start_after: float, seconds: float
-) -> threading.Thread:
-    """Take the state database's write lock after ``start_after`` seconds and keep it for
-    ``seconds``, from a thread, as a watcher stuck inside a write would."""
+@contextlib.contextmanager
+def _simulated_time(
+    monkeypatch: pytest.MonkeyPatch, after_each_sleep: Callable[[float], None]
+) -> Generator[list[float], None, None]:
+    """Make the drivers and their waits run on a clock that only their own sleeps move, so
+    how long a lock is held doesn't depend on the scheduler. Yields the time, and calls
+    ``after_each_sleep`` with it."""
+    now = [0.0]
 
-    def hold() -> None:
-        time.sleep(start_after)
-        with driver.lock_state_db():
-            time.sleep(seconds)
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+        after_each_sleep(now[0])
 
-    thread = threading.Thread(target=hold, daemon=True)
-    thread.start()
-    return thread
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=sleep)
+    with monkeypatch.context() as patched:
+        patched.setattr(drivers, "time", clock)
+        patched.setattr(waiting, "time", clock)
+        yield now
 
 
 @posix_only
@@ -1388,27 +1434,41 @@ class TestWaitForStateDbBusy:
         return fake_driver
 
     def test_it_returns_once_the_lock_has_been_held_for_the_whole_time(
-        self, fake_driver: CliDriver
+        self, fake_driver: CliDriver, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         driver = self.make(fake_driver)
-        holder = _hold_the_write_lock(driver, start_after=0.3, seconds=3)
-        started = time.monotonic()
+        taken_at: list[float] = []
 
-        driver.wait_for_state_db_busy(hold_seconds=1.0, timeout=10)
+        with contextlib.ExitStack() as locks:
 
-        # The lock was taken at about 0.3 s, so a hold of one second is seen at about 1.3 s,
-        # while it is still held.
-        assert 1.0 <= time.monotonic() - started < 2.8
-        holder.join(10)
+            def take_the_lock(now: float) -> None:
+                if now >= 0.3 and not taken_at:
+                    locks.enter_context(driver.lock_state_db())
+                    taken_at.append(now)
 
-    def test_a_lock_that_is_let_go_of_early_does_not_count(self, fake_driver: CliDriver) -> None:
+            with _simulated_time(monkeypatch, take_the_lock) as now:
+                driver.wait_for_state_db_busy(hold_seconds=1.0, timeout=10)
+
+        # A hold of one second is seen one second after the lock was taken, and not later.
+        assert now[0] - taken_at[0] == pytest.approx(1.0, abs=0.1)
+
+    def test_a_lock_that_is_let_go_of_early_does_not_count(
+        self, fake_driver: CliDriver, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         driver = self.make(fake_driver)
-        holder = _hold_the_write_lock(driver, start_after=0.1, seconds=0.4)
 
-        with pytest.raises(WaitTimeout, match="hold the write lock of its state database"):
-            driver.wait_for_state_db_busy(hold_seconds=1.5, timeout=2.5)
+        with contextlib.ExitStack() as locks:
+            locks.enter_context(driver.lock_state_db())
 
-        holder.join(10)
+            def let_go(now: float) -> None:
+                if now >= 0.4:
+                    locks.close()
+
+            with (
+                _simulated_time(monkeypatch, let_go),
+                pytest.raises(WaitTimeout, match="hold the write lock of its state database"),
+            ):
+                driver.wait_for_state_db_busy(hold_seconds=1.5, timeout=2.5)
 
     def test_a_free_database_is_never_busy_and_the_probe_leaves_it_writable(
         self, fake_driver: CliDriver
@@ -1516,13 +1576,14 @@ class TestSilenceHeartbeats:
 
 class TestWaitForAnswer:
     @contextlib.contextmanager
-    def proxy_to_upstream_that_answers_after(
-        self, seconds: float
+    def proxy_to_upstream(
+        self, answer_when: threading.Event | None = None
     ) -> Generator[FaultProxy, None, None]:
         class Handler(BaseHTTPRequestHandler):
             def do_PATCH(self) -> None:
                 self.rfile.read(int(self.headers.get("Content-Length", 0)))
-                time.sleep(seconds)
+                if answer_when is not None:
+                    answer_when.wait(30)
                 self.send_response(200)
                 self.send_header("Content-Length", "2")
                 self.end_headers()
@@ -1553,20 +1614,27 @@ class TestWaitForAnswer:
             return exc.code
 
     def test_it_waits_for_the_status_of_a_request_the_server_has_not_answered_yet(self) -> None:
-        with self.proxy_to_upstream_that_answers_after(0.5) as proxy:
+        answer = threading.Event()
+        with self.proxy_to_upstream(answer_when=answer) as proxy:
             sender = threading.Thread(target=self.patch, args=(proxy,), daemon=True)
             sender.start()
             proxy.wait_for_request(lambda r: r.method == "PATCH", timeout=5)
             # The request is in the log, and the server has not answered it.
             assert [r.upstream_status for r in proxy.requests] == [None]
 
-            answered = wait_for_answer(proxy, lambda: proxy.requests, what="the answer")
+            def select() -> list[RecordedRequest]:
+                # The server answers only after the wait has seen the request without a status.
+                seen = proxy.requests
+                answer.set()
+                return seen
+
+            answered = wait_for_answer(proxy, select, what="the answer")
 
             assert [r.upstream_status for r in answered] == [200]
             sender.join(5)
 
     def test_it_runs_out_when_the_newest_request_is_one_a_fault_answered(self) -> None:
-        with self.proxy_to_upstream_that_answers_after(0) as proxy:
+        with self.proxy_to_upstream() as proxy:
             with proxy.fault("status", status=503):
                 assert self.patch(proxy) == 503
 
@@ -1866,10 +1934,11 @@ class TestFileHelpers:
             while target.stat().st_size < 10 and time.monotonic() < deadline:
                 time.sleep(0.01)
             grown = target.stat().st_size
+            writer = growing._thread
         final = target.read_bytes()
 
         assert grown >= 10
         assert len(final) >= grown
         assert len(final) == growing.size
-        time.sleep(0.1)
-        assert target.read_bytes() == final
+        # With its thread gone, nothing can append to the file any more.
+        assert writer is not None and not writer.is_alive()

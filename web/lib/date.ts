@@ -218,6 +218,22 @@ export function formatDateTimeShort(date: Date, timeZone: string): string {
   return formatInTimeZone(date, timeZone, "MMM d, h:mm a");
 }
 
+/**
+ * `formatDateTimeShort` in the current year and `formatDateTime` in any other,
+ * for a date that can be far from today, e.g. `"Jun 26, 9:13 AM"` or
+ * `"Jun 26, 2027 9:13 AM"`. Inject `now` in tests to pin the clock.
+ */
+export function formatDateTimeCompact(
+  date: Date,
+  timeZone: string,
+  now: Date = new Date()
+): string {
+  const yearOf = (day: Date) => formatInTimeZone(day, timeZone, "yyyy");
+  return yearOf(date) === yearOf(now)
+    ? formatDateTimeShort(date, timeZone)
+    : formatDateTime(date, timeZone);
+}
+
 /** Returns the date as a `"yyyy-MM-dd"` string for HTML date inputs. */
 export function toDateInputValue(date: Date, timeZone: string): string {
   return formatInTimeZone(date, timeZone, "yyyy-MM-dd");

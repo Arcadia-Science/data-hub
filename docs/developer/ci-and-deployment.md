@@ -2,7 +2,7 @@
 
 ## GitHub Actions
 
-Six workflows run on pushes to `staging`/`production` and on pull requests targeting those branches. `apply-migrations.yml` runs on merges to `staging`/`production` that touch migration files, `deploy-lambda.yml` runs on merges that touch the Lambda or its infrastructure (see [Lambda (AWS)](#lambda-aws)), and `publish-watcher.yml` runs only on `watcher-v*` tag pushes and manual dispatch. `watcher-e2e.yml` is never part of a pull request: it runs as a job of `publish-watcher.yml` and on manual dispatch. `docs-screenshots.yml` runs monthly and on demand (see [Docs screenshots](local-development.md#docs-screenshots)).
+Six workflows run on pushes to `staging`/`production` and on pull requests targeting those branches. `apply-migrations.yml` runs on merges to `staging`/`production` that touch migration files, `deploy-lambda.yml` runs on merges that touch the Lambda or its infrastructure (see [Lambda (AWS)](#lambda-aws)), and `publish-watcher.yml` runs only on `watcher-v*` tag pushes and manual dispatch. `watcher-e2e.yml` is never part of a pull request: it runs as a job of `publish-watcher.yml` and on manual dispatch. `docs-screenshots.yml` runs monthly and on demand (see [Docs screenshots](local-development.md#docs-screenshots)). `reseed-staging.yml` runs only when someone starts it (see [Reseed staging](#reseed-staging-reseed-stagingyml)).
 
 ### Python lint and typecheck (`python-lint.yml`)
 
@@ -31,7 +31,7 @@ Runs when a change touches `lambda/`, `packages/`, `watcher/` (which includes th
 
 ### Docs lint, typecheck, and link check (`docs-lint.yml`)
 
-Runs when `docs/**`, `web/lib/docs.ts`, `web/lib/mcp/docs/docs-bundle.snapshot.json`, `web/content/changelog/**`, or `web/microfrontends.json` changes. It works in `docs/site` with Node.js 24:
+Runs when `docs/**`, `web/components/display/**`, `web/lib/docs.ts`, `web/lib/mcp/docs/docs-bundle.snapshot.json`, `web/content/changelog/**`, or `web/microfrontends.json` changes. It works in `docs/site` with Node.js 24:
 
 1. Install dependencies with `npm ci`.
 2. `npm run lint:check` — Biome (via Ultracite), combined formatter + linter check.
@@ -49,7 +49,7 @@ Runs when `docs/**`, `web/lib/docs.ts`, `web/lib/mcp/docs/docs-bundle.snapshot.j
 
 Runs when `infra/**`, `deploy-lambda.yml`, `.github/scripts/check_sam_deploy_overrides.py`, or the `Makefile` changes:
 
-1. `make sam-validate` — lints both CloudFormation templates with cfn-lint.
+1. `make sam-validate` — lints the three CloudFormation templates with cfn-lint.
 2. `make sam-check-overrides` — runs the CI and Makefile `sam deploy` commands with dummy credentials and no reachable AWS endpoint, to catch parameter overrides SAM rejects before they reach AWS.
 
 ### Apply database migrations (`apply-migrations.yml`)
@@ -57,6 +57,42 @@ Runs when `infra/**`, `deploy-lambda.yml`, `.github/scripts/check_sam_deploy_ove
 Triggered on pushes to `staging`/`production` (i.e. PR merges) that change files under `web/drizzle/`. The single job sets `environment: ${{ github.ref_name }}` so GitHub selects that environment's secrets and protection rules, then runs `npm run db:migrate` (Drizzle) against the environment's PostgreSQL database using the environment's `DATABASE_URL` secret. A per-branch `concurrency` group prevents overlapping migration runs.
 
 Production is gated by a required-reviewer protection rule on the `production` GitHub environment, so production migrations pause for manual approval before applying. Each environment needs a `DATABASE_URL` secret pointing at its PostgreSQL database, and that database must accept connections from GitHub-hosted runners. On Render, the secret holds the external **direct** URL (port 5432), not the pool URL, so migrations skip the pool and its limits. The `DATABASE_URL` env var in Vercel is a different value: the external pool URL. See [Connection pooling](first-time-deployment.md#connection-pooling).
+
+### Reseed staging (`reseed-staging.yml`)
+
+Replaces staging's instruments, watchers, runs and files with the data that [the local seed](local-development.md#what-the-seed-builds) makes. **It deletes the lab data that is there for good**, so take a database backup first if anyone might need it.
+
+To run it, open **Actions > Reseed staging > Run workflow** and type `staging`. Tick **Count the rows it would delete** to see how many rows would go from each table, without changing anything.
+
+What stays and what goes:
+
+- **Stays:** accounts, sessions, connected AI assistants, access tokens, Slack and Linear settings, notification preferences, and the watcher version setting. People also keep their alert choices for instruments that the seed has.
+- **Goes:** every run, file, comment, watcher and lab notebook, everyone's in-app notifications, and any instrument that the seed doesn't have. The seed's own instruments go back to how a new one starts, so a retirement or a setting for deleting uploaded files is undone.
+
+A real watcher that reports to staging has to be registered again afterwards. Its access token stays, but until then the token isn't limited to its own instrument, because that limit comes from the deleted registration.
+
+Nothing runs the seeded watchers, so within minutes their instruments read as offline. Where staging's `instrument-offline-alerts` schedule is on, people who kept their alerts for those instruments are told so about half an hour after each reseed, in the bell and on Slack if they turned that on. Which deployments run it is under [Web application](#web-application-vercel).
+
+`TABLE_ROLES` in [web/scripts/reseed-staging/lab-rows.ts](../../web/scripts/reseed-staging/lab-rows.ts) lists every table as one or the other. A unit test fails when a new table isn't in it.
+
+How the data differs from local:
+
+- The real admins on staging share what belongs to Alice locally: some runs, comments and lab notebooks, and a set of notifications each. With no real admin the reseed refuses to run, so sign in as one first.
+- The made-up teammates (`@example.com`) are there, but nobody can sign in as one. They have no password and no token, and none is an admin. If an earlier seed left anyone made up with admin rights, a sign-in or a connected AI assistant, Alice included, the reseed takes those away. An access token that an earlier seed made stays, like every other access token, and works until an admin revokes it under **Settings → Access tokens**.
+- Each instrument with example files keeps one failed run and one unprocessed run, as it does locally. The files that make them so are never uploaded to staging, so previewing, downloading or reprocessing one of those files fails.
+- Nobody gets a new alert subscription. The pending instrument's watcher has no token.
+- There is one more instrument, Windows Test PC, with no watcher and no runs.
+
+It runs in two steps:
+
+1. The rows are deleted and the new ones written in one transaction. Pages keep working meanwhile, and anything that writes lab data, such as a watcher's heartbeat, waits or is told to try again. If this step fails, nothing changes.
+2. The example files (gel images, plate reader, qPCR and Aunty exports) are uploaded through `request-upload-url`, the way a watcher does it, and the job waits for the staging Lambda to process each one. The access token for this can only ask for upload addresses. It is revoked when the uploads end, and it expires after an hour if the run is cut off. If a file fails, the job fails and names it.
+
+Running it again is safe after any failure.
+
+Before it changes anything, the job checks that the database holds staging's own MCP address, which it works out from `DATA_HUB_API_URL`. So the origin of that secret has to be the origin in staging's `BETTER_AUTH_URL`. It uses the `staging` environment's `DATABASE_URL` and `DATA_HUB_API_URL` secrets and always runs the code on the `staging` branch.
+
+The repository is public, and so are the logs. For a database error the job prints the error code and the table, and never the message, because it can hold emails and tokens.
 
 ### Watcher end-to-end tests (`watcher-e2e.yml`)
 
@@ -67,11 +103,11 @@ Runs the end-to-end suite described in [Testing](testing.md#end-to-end-tests-of-
 
 A push to `production` doesn't run it, so a watcher release runs the suite once, on its tag. A release with server changes only gets no end-to-end run unless you start one by hand.
 
-The `linux` job (`ubuntu-latest`, 45-minute limit):
+The `linux` job (`ubuntu-latest`, 55-minute limit):
 
 1. Starts a Postgres 17 service container and installs Node.js 24, `uv`, the web packages (`npm ci`) and the Python packages.
 2. Downloads the wheel artifact, when one is named.
-3. `make py-test-e2e`, with `DATA_HUB_E2E_ARTIFACTS` set to a folder under the runner's temp directory. The step has a 35-minute limit of its own, under the job's, so a hung test fails the step and the steps after it still run (a job that hits its own limit is cancelled with no chance to upload). `pytest` prints the stack of every thread when one test takes longer than 5 minutes (`-o faulthandler_timeout=300` in the Makefile target), which shows where a hang is.
+3. `make py-test-e2e`, with `DATA_HUB_E2E_ARTIFACTS` set to a folder under the runner's temp directory. The step has a 45-minute limit of its own, under the job's, so a hung test fails the step and the steps after it still run (a job that hits its own limit is cancelled with no chance to upload). `pytest` prints the stack of every thread when one test takes longer than 5 minutes (`-o faulthandler_timeout=300` in the Makefile target), which shows where a hang is.
 4. If the tests fail or the job is cancelled, uploads that folder as the `watcher-e2e-linux-artifacts` artifact (kept 14 days): per failed test, or for the test that was running when the run was cancelled, the watcher logs and state database, the server log, the fault proxy's request log, and a listing of the S3 stand-in.
 
 The `windows` job (`windows-latest`, 90-minute limit) runs the same suite against the real Windows service, with `DATA_HUB_E2E_DRIVER=service`. The suite installs the watcher with `uv tool install`, sets it up with `init` and `service install`, and drives the service from outside. It has the same triggers and inputs as the `linux` job.
@@ -80,7 +116,7 @@ The job is a matrix of three shards that run at the same time, each on its own r
 
 | Shard | Runs |
 | --- | --- |
-| `service` | `test_windows_service.py`, what only a Windows service has |
+| `service` | `test_windows_service.py`, what only a Windows service has. When you start the workflow by hand, also `test_test_watchers.py`, which installs the [test watchers](test-watchers-on-aws.md) of the commit from GitHub and drives them. A release skips that one, because it tests a developer tool |
 | `updates-uploads` | `test_self_update.py`, `test_upload_auto.py` and `test_upload_queue.py`, the slow shared files |
 | `rest` | everything else in `watcher/e2e`: it ignores the files the other two name, so a new test file is picked up here and can't be left out. A file that is renamed makes the shard that names it fail with "file or directory not found" |
 
@@ -162,11 +198,17 @@ The project's settings:
 | Git repository | `Arcadia-Science/data-hub` |
 | Root Directory | `docs/site` |
 | Production branch | `production` |
-| Include source files outside of the Root Directory in the Build Step | On (the build reads `web/microfrontends.json`) |
+| Include source files outside of the Root Directory in the Build Step | On (the build reads `web/microfrontends.json` and `web/components/display/`) |
 
-Production deploys when `staging` is promoted to `production`, at the same moment as the web app changes the docs describe. Every other branch and pull request gets a preview deployment. `docs/site/vercel.json` sets `ignoreCommand` to `docs/site/scripts/vercel-ignore-build.sh`, which skips the build when nothing under `docs/site/` or `web/microfrontends.json` changed since the last successful deployment. Changes to `docs/developer/` never rebuild the site, because the site does not render them.
+Production deploys when `staging` is promoted to `production`, at the same moment as the web app changes the docs describe. Every other branch and pull request gets a preview deployment. `docs/site/vercel.json` sets `ignoreCommand` to `docs/site/scripts/vercel-ignore-build.sh`, which skips the build when nothing under `docs/site/`, `web/components/display/` or `web/microfrontends.json` changed since the last successful deployment. Changes to `docs/developer/` never rebuild the site, because the site does not render them.
 
-The docs build needs no network. The API, MCP, and watcher CLI reference pages render from the three snapshot files in `docs/site/src/lib/`, which CI keeps in sync with the code (see the TypeScript lint and Python tests workflows above).
+The folder `web/components/display/` holds the parts of the web app that the docs site can draw too, such as the plate map. `docs/site/package.json` links to it as `@data-hub/display`, so both sites run the same code. It also holds `step-logic.ts`, which picks the step that the docs landing page shows while a reader scrolls. Its tests are in `web/tests/unit/`, because the docs site has no test runner.
+
+- Files there may import only React and each other, because `@/` points to a different folder in each app. `web/tests/unit/display-imports.test.ts` checks this.
+- The docs site can import every `.tsx` file in the folder. A plain `.ts` file also needs its own line under `exports` in the folder's `package.json`.
+- `preserveSymlinks` in `docs/site/tsconfig.json` lets the type check find React for these files when `web/node_modules` is missing, as it is in CI and on Vercel.
+
+The docs build needs the network only to download its fonts from Google Fonts, and it fails if it can't reach them. The API, MCP, and watcher CLI reference pages render from the three snapshot files in `docs/site/src/lib/`, which CI keeps in sync with the code (see the TypeScript lint and Python tests workflows above).
 
 ### Database (PostgreSQL)
 
@@ -283,6 +325,10 @@ make docker-push-lambda ENV=staging
 # Deploy to staging (loads infra/.env.staging automatically).
 make sam-deploy ENV=staging
 ```
+
+#### The test watchers' stack
+
+[infra/test-watchers.yaml](../../infra/test-watchers.yaml) is a stack of its own, `data-hub-test-watchers`, with the two machines of the [test watchers on AWS](test-watchers-on-aws.md). It is for staging only. An admin deploys it with `make test-watchers-deploy`, and no workflow does. A change to that file still starts `deploy-lambda.yml`, which runs for everything under `infra/` and deploys the main stack again.
 
 #### S3 notifications
 

@@ -24,6 +24,11 @@ export const RUN_DELETED_REASON = "run_deleted";
 // The Lambda reads it to tell a file deleted while it was being processed from
 // any other conflict: it stops quietly instead of retrying.
 export const FILE_DELETED_REASON = "file_deleted";
+// `details.reason` on the 409 that refuses the retention modes `dry_run` and
+// `delete` while the instrument's watcher is too old for them, or hasn't said
+// which version it is. The settings dialog reads it to show the page's current
+// state.
+export const WATCHER_UPDATE_REQUIRED_REASON = "watcher_update_required";
 // Paired with HTTP 404. Returned by the heartbeat route and `GET /watchers/{id}`
 // when the watcher's row exists but was deregistered (soft-deleted). The
 // heartbeat route sends it only to a caller that may act for the watcher (see

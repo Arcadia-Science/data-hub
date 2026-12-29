@@ -153,6 +153,7 @@ def test_a_reader_never_sees_part_of_a_report(db: StateDB) -> None:
     reports_each = 25
     errors: list[str] = []
     stop = threading.Event()
+    reading = threading.Event()
 
     def reader() -> None:
         # One statement is one snapshot, so a run row is either complete or absent.
@@ -161,10 +162,14 @@ def test_a_reader_never_sees_part_of_a_report(db: StateDB) -> None:
             "(SELECT count(*) FROM detected_files d WHERE d.run_id = runs.run_id), "
             "(SELECT count(*) FROM pending_uploads p WHERE p.run_id = runs.run_id) FROM runs"
         )
-        while not stop.is_set():
-            for run_id, detected, pending in db._conn.execute(sql).fetchall():
-                if (detected, pending) != (files, files):
-                    errors.append(f"{run_id}: {detected} detected, {pending} pending")
+        try:
+            while not stop.is_set():
+                for run_id, detected, pending in db._conn.execute(sql).fetchall():
+                    if (detected, pending) != (files, files):
+                        errors.append(f"{run_id}: {detected} detected, {pending} pending")
+                reading.set()
+        except BaseException as exc:
+            errors.append(f"the reader raised {exc!r}")
 
     def writer(writer_id: int) -> None:
         for n in range(reports_each):
@@ -175,6 +180,7 @@ def test_a_reader_never_sees_part_of_a_report(db: StateDB) -> None:
 
     reader_thread = threading.Thread(target=reader)
     reader_thread.start()
+    assert reading.wait(30), errors
     threads = [threading.Thread(target=writer, args=(w,)) for w in range(writers)]
     for t in threads:
         t.start()

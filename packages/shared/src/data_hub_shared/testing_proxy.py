@@ -15,25 +15,28 @@ import http.client
 import json
 import re
 import socket
+import ssl
 import struct
 import sys
 import threading
 import time
 from collections.abc import Callable, Generator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Literal, cast, get_args
 from urllib.parse import urlsplit
 
 __all__ = ["MAX_RECORDED_BODY_BYTES", "FaultMode", "FaultProxy", "FaultRule", "RecordedRequest"]
 
-FaultMode = Literal["status", "delay", "reset", "drop_response"]
+FaultMode = Literal["status", "delay", "hold", "reset", "drop_response"]
 """What a fault rule does to a matching request.
 
 - ``"status"``: answer with a fixed status code and a small JSON body, without
   contacting the upstream server.
 - ``"delay"``: wait, then forward the request as usual. If the client has hung up by
   the end of the wait, the request is not forwarded.
+- ``"hold"``: like ``"delay"``, but the wait ends when the test calls
+  :meth:`FaultRule.release`, or removes the rule.
 - ``"reset"``: close the client's connection abruptly, without any response, and
   without contacting the upstream server.
 - ``"drop_response"``: forward the request so the upstream server fully processes it,
@@ -87,8 +90,8 @@ class RecordedRequest:
     with, or ``None`` when the upstream server was not contacted (or never answered).
     ``headers`` are the request headers as the client sent them, as ``(name, value)``
     pairs in order, with repeated headers kept and the names in the client's own case.
-    ``client_gone`` is true when a ``"delay"`` rule was waiting and the client hung up
-    before the wait ended, so the request was never forwarded. ``body`` is the request
+    ``client_gone`` is true when a ``"delay"`` or ``"hold"`` rule was waiting and the client
+    hung up before the wait ended, so the request was never forwarded. ``body`` is the request
     body when it has one of at most ``MAX_RECORDED_BODY_BYTES``, and ``None`` otherwise.
 
     A request is logged as soon as it arrives, and ``upstream_status`` is filled in once
@@ -134,6 +137,15 @@ class FaultRule:
     delay_seconds: float = 0.0
     count: int | None = None
     hits: int = 0
+    _releases: threading.Semaphore = field(
+        default_factory=lambda: threading.Semaphore(0), init=False, repr=False
+    )
+    _removed: threading.Event = field(default_factory=threading.Event, init=False, repr=False)
+
+    def release(self) -> None:
+        """Let one request that a ``"hold"`` rule holds go on. A call made before the
+        request arrives lets the next one through."""
+        self._releases.release()
 
     @property
     def exhausted(self) -> bool:
@@ -152,8 +164,10 @@ class FaultRule:
 class FaultProxy:
     """A threaded HTTP reverse proxy with switchable faults and a request log.
 
-    ``upstream`` is the server to forward to, such as ``http://127.0.0.1:3000``.
-    Clients talk to :attr:`base_url`. The port is chosen when the proxy first starts and
+    ``upstream`` is the server to forward to, such as ``http://127.0.0.1:3000``. The
+    certificate of an ``https://`` one is checked, and one that isn't trusted counts as a
+    server that can't be reached. Clients talk to :attr:`base_url`, which is always plain
+    HTTP and only reachable from this computer. The port is chosen when the proxy first starts and
     stays the same for the proxy's whole lifetime, including across
     :meth:`go_down` and :meth:`come_up`.
 
@@ -174,13 +188,15 @@ class FaultProxy:
 
     def __init__(self, upstream: str, *, upstream_timeout: float = 330.0) -> None:
         parts = urlsplit(upstream)
-        if parts.scheme != "http" or not parts.hostname:
-            raise ValueError(f"upstream must look like http://host:port, got {upstream!r}")
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError(f"upstream must look like http(s)://host:port, got {upstream!r}")
         if parts.path not in ("", "/") or parts.query or parts.fragment:
             raise ValueError(f"upstream must not include a path or query, got {upstream!r}")
         self._upstream = upstream
         self._upstream_host = parts.hostname
-        self._upstream_port = parts.port or 80
+        # None for plain HTTP. The default context checks the certificate and the host name.
+        self._upstream_tls = ssl.create_default_context() if parts.scheme == "https" else None
+        self._upstream_port = parts.port or (443 if self._upstream_tls else 80)
         self._upstream_netloc = parts.netloc
         self._upstream_timeout = upstream_timeout
 
@@ -409,14 +425,18 @@ class FaultProxy:
         return rule
 
     def remove_fault(self, rule: FaultRule) -> None:
-        """Remove one rule. Does nothing if it was already removed."""
+        """Remove one rule, and let go of every request it holds. Does nothing if it was
+        already removed."""
         with self._lock:
             if rule in self._rules:
                 self._rules.remove(rule)
+        rule._removed.set()
 
     def clear_faults(self) -> None:
         """Remove every rule, so all requests pass through again."""
         with self._lock:
+            for rule in self._rules:
+                rule._removed.set()
             self._rules.clear()
 
     @contextlib.contextmanager
@@ -453,6 +473,12 @@ class FaultProxy:
                     rule.hits += 1
                     return rule
         return None
+
+    def _connect_upstream(self) -> http.client.HTTPConnection:
+        address, timeout = (self._upstream_host, self._upstream_port), self._upstream_timeout
+        if self._upstream_tls is None:
+            return http.client.HTTPConnection(*address, timeout=timeout)
+        return http.client.HTTPSConnection(*address, timeout=timeout, context=self._upstream_tls)
 
     # ------------------------------------------------------------------
     # Request log
@@ -693,8 +719,8 @@ class _ProxyHandler(BaseHTTPRequestHandler):
             )
             return
 
-        if rule is not None and rule.mode == "delay":
-            if self._proxy_server.closing.wait(rule.delay_seconds):
+        if rule is not None and rule.mode in ("delay", "hold"):
+            if not self._wait_out(rule):
                 return  # The proxy went down while this request was waiting.
             if self._client_has_hung_up():
                 # Nobody is waiting for the answer, and forwarding the request now would
@@ -716,6 +742,16 @@ class _ProxyHandler(BaseHTTPRequestHandler):
         if rule is not None and rule.mode == "drop_response":
             return  # The upstream server has handled the request. The client gets silence.
         self._respond(status, reason, headers, payload)
+
+    def _wait_out(self, rule: FaultRule) -> bool:
+        """Wait as a ``"delay"`` or ``"hold"`` rule says. False if the proxy went down."""
+        closing = self._proxy_server.closing
+        if rule.mode == "delay":
+            return not closing.wait(rule.delay_seconds)
+        while not rule._removed.is_set() and not rule._releases.acquire(timeout=0.05):
+            if closing.is_set():
+                return False
+        return not closing.is_set()
 
     def _client_has_hung_up(self) -> bool:
         """True if the client closed its end of the connection while it was waiting.
@@ -790,9 +826,7 @@ class _ProxyHandler(BaseHTTPRequestHandler):
                 continue
             headers.append((name, value))
 
-        conn = http.client.HTTPConnection(
-            proxy._upstream_host, proxy._upstream_port, timeout=proxy._upstream_timeout
-        )
+        conn = proxy._connect_upstream()
         try:
             conn.putrequest(self.command, self.path, skip_host=True, skip_accept_encoding=True)
             for name, value in headers:

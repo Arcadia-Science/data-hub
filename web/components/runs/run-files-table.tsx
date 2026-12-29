@@ -5,10 +5,10 @@ import {
   lazy,
   Suspense,
   useEffect,
-  useMemo,
   useState,
 } from "react";
 import { toast } from "sonner";
+import { FILE_CATEGORY_COLORS } from "@/components/display/badge-colors";
 import { LoadErrorBoundary } from "@/components/load-error-boundary";
 import { TruncatedTooltip } from "@/components/truncated-tooltip";
 import { Badge } from "@/components/ui/badge";
@@ -35,15 +35,9 @@ import {
 } from "./file-select-checkbox";
 import { buildFileRef, useFileSelection } from "./file-selection-provider";
 import { DELETED_BADGE_CLASS, DELETED_TEXT_CLASS } from "./file-status-config";
-import { FileStatusIndicator } from "./file-status-indicator";
+import { FileStatusIndicator, KeptOnPcNote } from "./file-status-indicator";
 import { FileStatusLegendButton } from "./file-status-legend";
 import { FilesSortHeader } from "./files-sort-header";
-
-const CATEGORY_BADGE_CLASSES: Record<string, string> = {
-  raw: "bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300",
-  processed:
-    "bg-purple-100 text-purple-700 dark:bg-purple-950 dark:text-purple-300",
-};
 
 // ---------------------------------------------------------------------------
 // Shared table pieces used by both the editable and read-only variants.
@@ -97,11 +91,8 @@ function useFilePreview({
   const [openFileId, setOpenFileId] = useState<number | null>(null);
   // Stays mounted after the first open so closing still plays its animation.
   const [hasOpened, setHasOpened] = useState(false);
-  const previewFiles = useMemo(() => previewFilesOf(files), [files]);
-  const relatedPreviewFiles = useMemo(
-    () => previewFilesOf(relatedFiles),
-    [relatedFiles]
-  );
+  const previewFiles = previewFilesOf(files);
+  const relatedPreviewFiles = previewFilesOf(relatedFiles);
   const isOpenFileListed =
     previewFiles.some((f) => f.id === openFileId) ||
     relatedPreviewFiles.some((f) => f.id === openFileId);
@@ -219,7 +210,7 @@ function FileInfoCells({ file }: { file: RunFileRow }) {
             "capitalize",
             deleted
               ? DELETED_BADGE_CLASS
-              : (CATEGORY_BADGE_CLASSES[file.category] ??
+              : (FILE_CATEGORY_COLORS[file.category] ??
                   "bg-slate-100 text-slate-700 dark:bg-slate-950 dark:text-slate-300")
           )}
         >
@@ -242,6 +233,7 @@ function FileInfoCells({ file }: { file: RunFileRow }) {
       </TableCell>
       <TableCell className="py-2 align-middle">
         <FileStatusIndicator file={file} />
+        <KeptOnPcNote file={file} />
       </TableCell>
     </>
   );

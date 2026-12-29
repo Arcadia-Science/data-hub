@@ -1,5 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import type { NextRequest } from "next/server";
+import { actorRefFromAuth } from "@/lib/api/actor";
 import { authorizeToken } from "@/lib/api/auth";
 import {
   apiError,
@@ -7,6 +8,7 @@ import {
   NOT_FOUND,
   VALIDATION_ERROR,
 } from "@/lib/api/errors";
+import { stepDownForNewWatcher } from "@/lib/api/local-deletion/policy";
 import { readJsonBody, registerWatcherBody } from "@/lib/api/openapi";
 import { withApiRoute } from "@/lib/api/route-handler";
 import { db } from "@/lib/db";
@@ -68,20 +70,31 @@ export const POST = withApiRoute(async (request: NextRequest) => {
     );
   }
 
-  const [created] = await db
-    .insert(watchers)
-    .values({
+  // An instrument that deletes files from its PC goes back to a dry run with a
+  // new watcher, in the same transaction, so the watcher never sees `delete`
+  // before an admin has looked at what it would do.
+  const created = await db.transaction(async (tx) => {
+    const [row] = await tx
+      .insert(watchers)
+      .values({
+        instrumentId,
+        hostname: body.hostname ?? null,
+        osInfo: body.os_info ?? null,
+        status: "registered",
+        // Bind this watcher to the registering PAT so later ops can't be
+        // driven by a different watchers:report token (cross-control IDOR).
+        // If the token is revoked right after auth, the binding is ignored
+        // later (see `enforceWatcherBinding`), so it cannot lock anyone out.
+        registeredByToken: authResult.tokenId,
+      })
+      .returning({ id: watchers.id });
+    await stepDownForNewWatcher(tx, {
+      actor: actorRefFromAuth(authResult),
       instrumentId,
-      hostname: body.hostname ?? null,
-      osInfo: body.os_info ?? null,
-      status: "registered",
-      // Bind this watcher to the registering PAT so later ops can't be
-      // driven by a different watchers:report token (cross-control IDOR).
-      // If the token is revoked right after auth, the binding is ignored
-      // later (see `enforceWatcherBinding`), so it cannot lock anyone out.
-      registeredByToken: authResult.tokenId,
-    })
-    .returning({ id: watchers.id });
+      watcherId: row.id,
+    });
+    return row;
+  });
 
   return Response.json({ watcher_id: created.id }, { status: 201 });
 });
