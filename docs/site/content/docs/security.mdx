@@ -20,9 +20,18 @@ Data Hub stores only a SHA-256 hash of each token. It shows the token itself onc
 
 ### Who can sign in
 
-Any Google account that finishes signing in becomes a member of your deployment. Data Hub doesn’t check anything itself: it has no invitations, no email allowlist, and no email-domain check. The first successful sign-in creates the member record.
+Two checks decide who can sign in, and a Google account has to pass both:
 
-You limit who can sign in on the Google side instead, in the OAuth client your team creates when it deploys Data Hub. A consent screen set to **Internal** accepts only accounts in your Google Workspace organization. A consent screen set to **External** accepts any Google account, including personal ones. Engineers make that choice when they [create the OAuth client](https://github.com/Arcadia-Science/data-hub/blob/production/docs/developer/first-time-deployment.md#create-a-google-oauth-client).
+- **Google’s consent screen**: your team sets this in the OAuth client it creates when it deploys Data Hub. **Internal** accepts only accounts in your Google Workspace organization, and is the recommended setting. **External** accepts any Google account, including personal ones.
+- **`ALLOWED_EMAIL_DOMAINS`**: Data Hub checks every Google sign-in against this environment variable, a comma-separated list of Google Workspace domains such as `example.com`. If it isn’t set, Data Hub refuses every Google sign-in. `*` allows any Google account.
+
+Data Hub compares the list with the Workspace domain Google reports for the account, not with the email address. A personal Google account made on a company email address has no Workspace domain, so Data Hub refuses it unless the list has `*`. With **External** and `*`, someone who has left your organization can use an account like that to get back into their old Data Hub membership, with the role it had.
+
+Data Hub has no invitations and no list of allowed people. Anyone who passes both checks becomes a member the first time they sign in.
+
+Data Hub checks the list only when someone signs in. Taking a domain off it blocks the next sign-in from that domain, but doesn’t end sessions that are already open, or disconnect AI clients that are already connected. [Session lifetime](#session-lifetime) and [MCP access](#mcp-access) explain how to end each one.
+
+Engineers choose both settings when they [deploy the web app](https://github.com/Arcadia-Science/data-hub/blob/production/docs/developer/first-time-deployment.md#choose-who-can-sign-in).
 
 Data Hub accepts 10 Google sign-in attempts per minute from one IP address and rejects the rest.
 
@@ -34,7 +43,7 @@ Signing in stores a session in the database and sets a signed cookie. The sessio
 
 The cookie also holds a signed copy of the session for 5 minutes, so most page loads don’t need the database. Requests read the copy instead of the database row. A change made directly in the database, such as deleting a session, takes effect when the copy expires, not on the next request.
 
-Removing someone’s access on the Google side, for example by removing them from your Workspace organization, blocks their next sign-in. Any session they already have open keeps working until it expires. To cut them off sooner, delete that user’s rows from the `session` table. Signing out from the sidebar ends the session immediately.
+Removing someone’s access on the Google side, for example by removing them from your Workspace organization, blocks their next sign-in, unless your deployment [allows personal Google accounts](#who-can-sign-in). Any session they already have open keeps working until it expires. To cut them off sooner, delete that user’s rows from the `session` table. Signing out from the sidebar ends the session immediately.
 
 ## Roles
 
@@ -191,7 +200,7 @@ Data Hub rejects a token issued to a client with no person behind it, so every M
 
 A grant belongs to one client and one person, and it has that person’s own permissions. Clients register themselves when they connect. Registering creates an OAuth client record but grants nothing on its own. Google sign-in still decides who gets through, and the consent screen still decides what they hand over.
 
-The web app has no screen for reviewing or revoking MCP grants yet. Removing someone from your Google Workspace organization blocks new grants. To cut off a client that already has a token, delete the matching rows from the `oauthAccessToken` and `oauthRefreshToken` tables.
+The web app has no screen for reviewing or revoking MCP grants yet. Removing someone from your Google Workspace organization blocks new grants once their web session ends. To cut off a client that already has a token, delete the matching rows from the `oauth_access_token` and `oauth_refresh_token` tables. An access token it already has can keep working for up to an hour.
 
 To set up a client, see [MCP overview](/docs/mcp).
 

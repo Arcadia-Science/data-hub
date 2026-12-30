@@ -97,14 +97,32 @@ The Next.js app (which also serves the REST API and MCP server) deploys on [Verc
 
 Browser sign-in runs on Google OAuth, so the web app needs a client ID and secret before anyone can reach the dashboard. Create the client in [Google Cloud Console](https://console.cloud.google.com/apis/credentials). One client serves every environment as long as you register a redirect URI for each:
 
-1. Configure the OAuth consent screen. **Internal** accepts only accounts in your Google Workspace organization; **External** accepts any Google account, including personal ones.
+1. Configure the OAuth consent screen. Choose **Internal**, which accepts only accounts in your Google Workspace organization. **External** accepts any Google account, including personal ones.
 2. Create an **OAuth client ID** credential with application type **Web application**.
 3. Add one authorized redirect URI per environment. The path is always `/api/auth/callback/google` on your deployment's host, so a staging URI reads `https://your-staging-deployment.vercel.app/api/auth/callback/google`.
 4. Copy the client ID and secret. They become `AUTH_GOOGLE_ID` and `AUTH_GOOGLE_SECRET` in the next section.
 
-That consent screen choice is the only gate on who can sign in. Data Hub has no email allowlist and no domain check of its own, so every account Google lets through gets a member record on first sign-in. `ADMIN_EMAILS` grants the admin role separately and is not an entry check. Choose **Internal** unless you mean to accept personal Google accounts. [Who can sign in](https://datahub.arcadiascience.com/docs/security#who-can-sign-in) states the same model for operators and admins.
-
 > **Note:** Google matches redirect URIs exactly, and Vercel gives each preview deployment its own URL. To sign in on previews, enable Better Auth's OAuth proxy (below) so Google callbacks to the staging host and the profile is handed back to the preview. For laptop work, use the dev-only sign-in, which needs no Google client at all: see [Local development](local-development.md#sign-in-dev-only).
+
+### Choose who can sign in
+
+Two settings decide who can sign in, and an account has to pass both:
+
+- **The consent screen** is Google's check. You chose **Internal** or **External** above.
+- **`ALLOWED_EMAIL_DOMAINS`** is Data Hub's own check, on every Google sign-in. Set it to your Google Workspace domain, such as `example.com`, or to several domains separated by commas.
+
+Set `ALLOWED_EMAIL_DOMAINS` on Preview, staging and production before anyone signs in. While it is unset or empty, Data Hub refuses every Google sign-in. A preview runs the check itself, even when it signs in through the staging host, so it needs the variable too.
+
+Data Hub compares the list with the Workspace domain that Google sends for the account (the `hd` claim), not with the email address. A personal Google account made on a company email address has no Workspace domain, so it is refused. `*` lets in any Google account, including personal ones. With an **External** consent screen and `*`, someone who has left can use a personal account on their old company address to get back into their old membership, with the role it had.
+
+When Data Hub refuses a sign-in, the login page says why. The server logs an `[auth] refused` line that names the variable and the account's Workspace domain, so you can see what to add.
+
+- **Upgrading an existing deployment:** set the variable before you deploy a version that has this check, or Google sign-ins stop working. People who are already signed in stay signed in, because only new sign-ins are checked.
+- **Removing a domain:** this blocks the next sign-in from that domain. It doesn't end sessions that are already open, or disconnect AI clients that are already connected over MCP. To end both, delete that user's rows from the `session` and `oauth_refresh_token` tables. An AI client's current access token can keep working for up to an hour.
+
+Vercel applies a changed variable only to new deployments, so redeploy after you change it.
+
+`ADMIN_EMAILS` only grants the admin role. It doesn't let anyone in. [Who can sign in](https://datahub.arcadiascience.com/docs/security#who-can-sign-in) explains the same rules for operators and admins.
 
 ### Set the initial environment variables
 
@@ -116,6 +134,7 @@ In the Vercel dashboard, scoped to the environment, set at least the following. 
 | `AUTH_SECRET` | Session encryption key (generate a 32+ character random string). |
 | `BETTER_AUTH_URL` | Public origin of this deployment and OAuth issuer base (issuer `{origin}/api/auth`; e.g. `https://your-staging-deployment.vercel.app`). |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Client ID and secret from the [OAuth client](#create-a-google-oauth-client) above. |
+| `ALLOWED_EMAIL_DOMAINS` | Comma-separated Google Workspace domains whose accounts can sign in, such as `example.com`. See [Choose who can sign in](#choose-who-can-sign-in). |
 | `ADMIN_EMAILS` | Comma-separated emails auto-promoted to admin on sign-in. This bootstraps the first admin, so set it before you sign in. |
 | `CRON_SECRET` | Shared secret for Vercel Cron jobs. The upload-queue sweep, the instrument offline alerts, and the reprocess-queue cron (`web/vercel.json`) reject invocations without it. Without it the reprocess-queue cron is rejected, and a queued file can wait until the next reprocess request or the next file to finish. Nobody is told when an instrument goes offline either. |
 | `INTEGRATION_SECRETS_KEY` | 64 hex characters (`openssl rand -hex 32`). Encrypts Slack and Linear secrets admins save in the database. Saving a secret fails until this is set. |

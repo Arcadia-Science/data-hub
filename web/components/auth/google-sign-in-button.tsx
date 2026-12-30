@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
 import { SignIn, useClientSignIn } from "@/components/auth/sign-in";
 import { signIn } from "@/lib/auth-client";
+import { mcpSignInErrorPath } from "@/lib/callback-url";
 
 function GoogleIcon() {
   return (
@@ -40,9 +41,10 @@ const GOOGLE_SUBMIT_CLASS =
 interface GoogleSignInButtonProps {
   /**
    * Server action used for normal (non-MCP-OAuth) Google sign-in so Set-Cookie
-   * still flows through `nextCookies` + Next's `cookies()` helper.
+   * still flows through `nextCookies` + Next's `cookies()` helper. Receives
+   * `prompt` via FormData when Google should ask which account to use.
    */
-  signInAction: () => Promise<void>;
+  signInAction: (formData: FormData) => Promise<void>;
 }
 
 function GoogleSubmit() {
@@ -54,11 +56,23 @@ function GoogleSubmit() {
   );
 }
 
-function GoogleOAuthProvider({ children }: { children: ReactNode }) {
+function GoogleOAuthProvider({
+  children,
+  chooseAccount,
+}: {
+  children: ReactNode;
+  chooseAccount: boolean;
+}) {
   const value = useClientSignIn(async () => {
     // `oauthProviderClient` reads authorize params from the URL and
     // forwards them; omit callbackURL so the OAuth resume path wins.
-    const result = await signIn.social({ provider: "google" });
+    const result = await signIn.social({
+      provider: "google",
+      errorCallbackURL: mcpSignInErrorPath(window.location.search),
+      additionalParams: chooseAccount
+        ? { prompt: "select_account" }
+        : undefined,
+    });
     return result.error
       ? (result.error.message ?? "Couldn't start Google sign-in.")
       : null;
@@ -67,9 +81,9 @@ function GoogleOAuthProvider({ children }: { children: ReactNode }) {
   return <SignIn.Provider {...value}>{children}</SignIn.Provider>;
 }
 
-function GoogleOAuthSignIn() {
+function GoogleOAuthSignIn({ chooseAccount }: { chooseAccount: boolean }) {
   return (
-    <GoogleOAuthProvider>
+    <GoogleOAuthProvider chooseAccount={chooseAccount}>
       <SignIn.ClientFrame className="w-full">
         <GoogleSubmit />
         <SignIn.Error className="mt-4" />
@@ -79,12 +93,17 @@ function GoogleOAuthSignIn() {
 }
 
 function GoogleServerSignIn({
+  chooseAccount,
   signInAction,
 }: {
-  signInAction: () => Promise<void>;
+  chooseAccount: boolean;
+  signInAction: (formData: FormData) => Promise<void>;
 }) {
   return (
     <SignIn.Frame action={signInAction} className="w-full">
+      {chooseAccount ? (
+        <input name="prompt" type="hidden" value="select_account" />
+      ) : null}
       <GoogleSubmit />
     </SignIn.Frame>
   );
@@ -93,10 +112,16 @@ function GoogleServerSignIn({
 export function GoogleSignInButton({ signInAction }: GoogleSignInButtonProps) {
   const searchParams = useSearchParams();
   const isOAuthAuthorize = Boolean(searchParams.get("client_id"));
+  // Google can reuse the browser's only Google account without asking. After a
+  // refusal that is the refused account again, so make Google ask.
+  const chooseAccount = searchParams.get("error") === "account_not_allowed";
 
   return isOAuthAuthorize ? (
-    <GoogleOAuthSignIn />
+    <GoogleOAuthSignIn chooseAccount={chooseAccount} />
   ) : (
-    <GoogleServerSignIn signInAction={signInAction} />
+    <GoogleServerSignIn
+      chooseAccount={chooseAccount}
+      signInAction={signInAction}
+    />
   );
 }

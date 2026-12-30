@@ -7,6 +7,7 @@ import { eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { cache } from "react";
 import { isAdminEmail } from "@/lib/admin-emails";
+import { refuseGoogleSignIn } from "@/lib/allowed-email-domains";
 import { signInMethod } from "@/lib/analytics/sign-in-method";
 import { trackEvent } from "@/lib/analytics/track";
 import { appOrigin } from "@/lib/app-origin";
@@ -162,8 +163,8 @@ export const authInstance = betterAuth({
     enabled: isDevAuthEnabled,
     // Seeded users only — no open registration on the email path.
     disableSignUp: true,
-    // Google SSO is the production gate; we never require a verified
-    // inbox for the (dev-only) email/password path.
+    // Only seeded users can use this dev-only path, so it never asks for a
+    // verified inbox. `user.validateUserInfo` below checks Google sign-ins.
     requireEmailVerification: false,
   },
   account: {
@@ -182,6 +183,10 @@ export const authInstance = betterAuth({
         input: false,
       },
     },
+    // Runs on every Google sign-in, for new and existing members, and on
+    // previews that sign in through `oAuthProxy`. It doesn't run when a
+    // seeded user signs in with email and password.
+    validateUserInfo: ({ source }) => refuseGoogleSignIn(source.oauth?.profile),
   },
   session: {
     expiresIn: 60 * 60 * 24 * 7,
@@ -271,8 +276,8 @@ export const authInstance = betterAuth({
       // each client restricts nothing.
       enforcePerClientResources: false,
       // Cursor / mcp-remote still require RFC 7591 Dynamic Client Registration.
-      // Open registration only creates OAuth clients — Google Workspace still
-      // gates who can sign in.
+      // Open registration only creates OAuth clients. People still have to
+      // sign in, and `ALLOWED_EMAIL_DOMAINS` limits which Google accounts can.
       //
       // Include `write` in the DCR default scope set. Better Auth stores that
       // list on the client and later rejects authorize scopes outside it.

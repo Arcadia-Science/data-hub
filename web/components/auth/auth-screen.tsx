@@ -51,7 +51,7 @@ export function AuthScreen({
 }: AuthScreenProps) {
   const callbackUrl = safeCallbackPath(requestedCallbackUrl);
   const errorPath = signInErrorPath(callbackUrl, fromLoginPage);
-  async function signInWithGoogle() {
+  async function signInWithGoogle(formData: FormData) {
     "use server";
     try {
       const result = await authInstance.api.signInSocial({
@@ -59,6 +59,10 @@ export function AuthScreen({
           provider: "google",
           callbackURL: callbackUrl,
           errorCallbackURL: errorPath,
+          additionalParams:
+            formData.get("prompt") === "select_account"
+              ? { prompt: "select_account" }
+              : undefined,
         },
         headers: await headers(),
       });
