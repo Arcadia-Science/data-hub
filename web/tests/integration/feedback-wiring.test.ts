@@ -11,7 +11,11 @@ import {
   notifyFeedbackUpdated,
   updatePreferences,
 } from "@/lib/api/notifications";
-import { linearIntegrationConfig, slackConnections } from "@/lib/db/schema";
+import {
+  linearIntegrationConfig,
+  slackConnections,
+  users,
+} from "@/lib/db/schema";
 import {
   api,
   clearCapturedSlackDms,
@@ -20,6 +24,7 @@ import {
   getCapturedSlackDms,
   getMcpAccessToken,
   getTestDb,
+  renderedHtml,
   resetDb,
   seedSessionCookie,
   seedTestUser,
@@ -113,6 +118,13 @@ function sendReport(cookie: string, title: string) {
     method: "POST",
     headers: { Cookie: cookie },
     body: { kind: "bug", title, description: "Stops halfway." },
+  });
+}
+
+function getPage(path: string, cookie: string) {
+  return api(path, {
+    headers: { Accept: "text/html", Cookie: cookie },
+    redirect: "manual",
   });
 }
 
@@ -387,6 +399,104 @@ describe("Feedback in Data Hub", () => {
       }
     );
     expect(page.status).toBe(200);
+  });
+
+  it("lists reports for an admin and opens the one in the address, but shows a member neither", async () => {
+    const admin = await seedTestUser({ isAdmin: true, name: "Admin" });
+    const reporter = await seedTestUser({
+      email: "listed-reporter@example.com",
+      name: "Listed Reporter",
+    });
+    const adminCookie = await seedSessionCookie(admin.userId);
+    const reporterCookie = await seedSessionCookie(reporter.userId);
+    await enableLinear(adminCookie);
+    const created = await sendReport(reporterCookie, "Plate map is blank");
+    expect(created.status).toBe(201);
+    const id = (await created.json()).feedback.id as string;
+
+    const list = await renderedHtml(
+      await getPage("/settings/feedback", adminCookie)
+    );
+    expect(list).toContain("Plate map is blank");
+    expect(list).toContain("Listed Reporter");
+    // The table leaves the description out, so only an open report has it.
+    // The window draws in the browser, so the page carries the report in its
+    // script data and not in the HTML.
+    const closed = await (
+      await getPage("/settings/feedback", adminCookie)
+    ).text();
+    expect(closed).not.toContain("Stops halfway.");
+    const opened = await (
+      await getPage(`/settings/feedback?item=${id}`, adminCookie)
+    ).text();
+    expect(opened).toContain("Stops halfway.");
+
+    // The whole response, so a title in the script data counts as a leak.
+    const denied = await (
+      await getPage(`/settings/feedback?item=${id}`, reporterCookie)
+    ).text();
+    expect(denied).toContain("Admins only");
+    expect(denied).not.toContain("Plate map is blank");
+    expect(denied).not.toContain("Stops halfway.");
+  });
+
+  it("stops showing reports to an admin as soon as they are demoted", async () => {
+    const admin = await seedTestUser({ isAdmin: true });
+    const cookie = await seedSessionCookie(admin.userId);
+    await enableLinear(cookie);
+    expect((await sendReport(cookie, "Plate map is blank")).status).toBe(201);
+
+    // Better Auth keeps a copy of the session, role included, in a second
+    // cookie for a few minutes. A browser sends it back with the first one.
+    const session = await api("/api/auth/get-session", {
+      headers: { Cookie: cookie },
+    });
+    const browserCookies = [
+      cookie,
+      ...session.headers.getSetCookie().map((value) => value.split(";")[0]),
+    ].join("; ");
+    await getTestDb()
+      .update(users)
+      .set({ isAdmin: false })
+      .where(eq(users.id, admin.userId));
+
+    // The copy still says admin, or this test would prove nothing.
+    const stale = await (
+      await api("/api/auth/get-session", {
+        headers: { Cookie: browserCookies },
+      })
+    ).json();
+    expect(stale.user.isAdmin).toBe(true);
+
+    const page = await (
+      await getPage("/settings/feedback", browserCookies)
+    ).text();
+    expect(page).toContain("Admins only");
+    expect(page).not.toContain("Plate map is blank");
+  });
+
+  it("shows the saved Linear settings once setup is finished", async () => {
+    const admin = await seedTestUser({ isAdmin: true });
+    const cookie = await seedSessionCookie(admin.userId);
+    await enableLinear(cookie);
+
+    const html = await renderedHtml(
+      await getPage("/settings/integrations/linear", cookie)
+    );
+    for (const text of [
+      "Connected",
+      "Replace credentials",
+      "client-1",
+      "Where reports go",
+      "Only production adds it.",
+      `${getBaseUrl()}/api/v1/integrations/linear/webhook`,
+      "Danger zone",
+      "Disconnect",
+    ]) {
+      expect(html).toContain(text);
+    }
+    expect(html).not.toContain("Connect your Linear app");
+    expect(html).not.toContain(WEBHOOK_SECRET);
   });
 
   it("shows only this deployment's reports, even in a Linear team that others share", async () => {
