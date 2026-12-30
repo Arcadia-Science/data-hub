@@ -36,6 +36,8 @@ export function CopyButton({
       className={cn(className)}
       onClick={handleCopy}
       size={size}
+      // Without a type, a button inside a form submits it.
+      type="button"
       variant={variant}
     >
       {copied ? (

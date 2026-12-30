@@ -10,10 +10,11 @@ import { useRouter } from "next/navigation";
 import { type MouseEvent, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { LastChangedFooter } from "@/components/integrations/last-changed-footer";
 import { SecretInput } from "@/components/integrations/secret-input";
+import { SecretValue } from "@/components/integrations/secret-value";
 import {
   SettingsCard,
-  SettingsCardFooter,
   SettingsSection,
 } from "@/components/settings/settings-section";
 import { DangerRow, ValueRow } from "@/components/settings/value-row";
@@ -23,8 +24,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { useViewerTimeZone } from "@/components/viewer-time-zone-provider";
-import { formatDateTime } from "@/lib/date";
 import type {
   PlainFieldStatus,
   SecretFieldStatus,
@@ -32,7 +31,6 @@ import type {
 import type { LastUpdated } from "@/lib/integrations/last-updated";
 import type { SlackAppConfigPutBody } from "@/lib/slack/app-config";
 import { slackWebhookUrlSchema } from "@/lib/slack/webhook-url";
-import { formatRelativeTime } from "@/lib/utils";
 
 const SLACK_APP_URL = "/api/v1/settings/integrations/slack";
 const SLACK_CHANNEL_URL = "/api/v1/settings/slack-channel";
@@ -170,19 +168,6 @@ export function SlackAppCredentials({
       </SettingsCard>
     </SettingsSection>
   );
-}
-
-function SecretValue({ status }: { status: SecretFieldStatus }) {
-  if (status.source === "database") {
-    return <Badge variant="success">Saved</Badge>;
-  }
-  if (status.source === "environment") {
-    return <Badge variant="secondary">Set on server</Badge>;
-  }
-  if (status.source === "unreadable") {
-    return <Badge variant="destructive">Can’t read saved value</Badge>;
-  }
-  return <span className="text-muted-foreground">Not set</span>;
 }
 
 function SecretRow({
@@ -428,9 +413,7 @@ export function SlackChannelPosts({
   lastUpdated: LastUpdated | null;
 }) {
   const save = useSave();
-  const timeZone = useViewerTimeZone();
   const verb = configured ? "Replace" : "Set";
-  const changedBy = lastUpdated?.byName ?? lastUpdated?.byEmail;
 
   return (
     <SettingsSection
@@ -495,15 +478,7 @@ export function SlackChannelPosts({
             <span className="text-muted-foreground">Not set</span>
           )}
         </ValueRow>
-        {lastUpdated ? (
-          <SettingsCardFooter suppressHydrationWarning>
-            Last changed{" "}
-            <span title={formatDateTime(new Date(lastUpdated.at), timeZone)}>
-              {formatRelativeTime(lastUpdated.at)}
-            </span>
-            {changedBy ? ` by ${changedBy}` : null}
-          </SettingsCardFooter>
-        ) : null}
+        <LastChangedFooter lastUpdated={lastUpdated} />
       </SettingsCard>
     </SettingsSection>
   );

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { PlainFieldStatus } from "@/lib/integrations/field-status";
-import { slackIntegrationStatus } from "@/lib/integrations/status";
+import {
+  linearIntegrationStatus,
+  slackIntegrationStatus,
+} from "@/lib/integrations/status";
 
 const missing: PlainFieldStatus = { set: false, source: null, value: null };
 const fromEnv: PlainFieldStatus = {
@@ -63,5 +66,51 @@ describe("slackIntegrationStatus", () => {
         channelConfigured: true,
       })
     ).toBe("needs-attention");
+  });
+});
+
+describe("linearIntegrationStatus", () => {
+  const readable = { set: true, source: "database" as const };
+  const lost = { set: false, source: "unreadable" as const };
+  const ready = {
+    clientSecret: readable,
+    connection: "connected" as const,
+    team: { id: "team-1", name: "Data Hub" },
+    webhookSecret: readable,
+  };
+
+  it("is connected once a team is saved, with or without status updates", () => {
+    expect(linearIntegrationStatus(ready)).toBe("connected");
+    expect(
+      linearIntegrationStatus({
+        ...ready,
+        webhookSecret: { set: false, source: null },
+      })
+    ).toBe("connected");
+  });
+
+  it("is not set up until a team is saved, even with working credentials", () => {
+    expect(linearIntegrationStatus({ ...ready, team: null })).toBe(
+      "not-set-up"
+    );
+  });
+
+  it("needs attention while Linear's updates are refused", () => {
+    expect(
+      linearIntegrationStatus({ ...ready, connection: "needs_attention" })
+    ).toBe("needs-attention");
+  });
+
+  it("needs attention when a saved secret can't be read", () => {
+    expect(
+      linearIntegrationStatus({
+        ...ready,
+        clientSecret: lost,
+        connection: "not_connected",
+      })
+    ).toBe("needs-attention");
+    expect(linearIntegrationStatus({ ...ready, webhookSecret: lost })).toBe(
+      "needs-attention"
+    );
   });
 });
