@@ -287,6 +287,43 @@ export const changelogSearchParams = {
   changelog: parseAsString,
 };
 
+// Settings → Feedback. `item` is the ID of the report that is open. A
+// report's link in Linear leads here with it.
+export const FEEDBACK_TABS = ["open", "closed"] as const;
+export type FeedbackTab = (typeof FEEDBACK_TABS)[number];
+
+// Older links used `resolved` and `declined` as their own tabs. Both are Closed
+// now.
+const parseAsFeedbackTab = createParser<FeedbackTab>({
+  parse(value) {
+    if (value === "open") {
+      return "open";
+    }
+    return ["closed", "resolved", "declined"].includes(value) ? "closed" : null;
+  },
+  serialize: (value) => value,
+});
+
+// Counts from 1. Anything lower would ask for reports before the first one.
+const parseAsPageNumber = createParser<number>({
+  parse(value) {
+    const page = parseAsInteger.parse(value);
+    return page !== null && page >= 1 ? page : null;
+  },
+  serialize: String,
+});
+
+export const feedbackSearchParams = {
+  status: parseAsFeedbackTab
+    .withDefault("open")
+    .withOptions({ clearOnDefault: true }),
+  page: parseAsPageNumber.withDefault(1).withOptions({ clearOnDefault: true }),
+  item: parseAsString,
+};
+
+export const feedbackParamsCache =
+  createSearchParamsCache(feedbackSearchParams);
+
 export function hasActiveFilters(params: {
   search: string;
   instrument_id: string[];

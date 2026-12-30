@@ -70,6 +70,8 @@ export function UserMenuFooter({
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+              // The Send feedback window looks this up to give focus back.
+              data-account-menu=""
               size="lg"
             >
               <span className="relative">

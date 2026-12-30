@@ -263,14 +263,16 @@ The S3 bucket names default to `arcadia-data-hub-raw-<env>` and `arcadia-data-hu
 
 ### Set up Linear
 
-Feedback reports are stored as Linear issues. An admin sets this up in the app after the deploy. Generate `INTEGRATION_SECRETS_KEY` first (`openssl rand -hex 32`) and set it on the deployment, or saving the Linear secrets fails.
+Feedback reports are stored as Linear issues. An admin sets this up in the app after the deploy. Generate `INTEGRATION_SECRETS_KEY` first (`openssl rand -hex 32`) and set it on the deployment. Until then, the Linear page shows a warning and none of its steps open.
 
-1. In Linear, create an OAuth application and turn on **client credentials tokens**. The app needs the `read` and `issues:create` scopes. If client credentials are off, **Test connection** in Data Hub says so and tells you to turn them on in the app's settings in Linear.
-2. In Data Hub, open **Settings → Integrations**. In the **Linear** card, paste the client ID and client secret, then choose **Test connection**.
-3. Choose the team that receives reports. Only public teams are listed, because Data Hub signs in to Linear as the app, and the app cannot see private teams. A project is optional. You can also pick one label for each kind of report (bug, feature request, other), from the team's labels or the workspace's labels. Save the card.
-4. In Linear, create a webhook for the **Issue** resource type. Copy the **Webhook URL** shown on the Linear card into Linear, then paste Linear's signing secret into **Webhook signing secret** in Data Hub and save. The card then shows when Linear last sent an event.
+Open **Settings → Integrations** in Data Hub and choose **Configure** next to Linear. The page walks you through four steps, with the instructions for each:
 
-Until a team is saved, the Feedback item stays hidden and the feedback tools tell the caller that feedback is not set up.
+1. **Connect your Linear app.** In Linear, create an OAuth application and turn on **Client credentials**. Paste its client ID and client secret into Data Hub and choose **Connect**. Data Hub checks them with Linear before it saves them, and says so if client credentials are off. You don't set scopes in Linear: the feedback package asks for `read`, `write`, and `issues:create`. `write` lets it create the `app:data-hub` label.
+2. **Choose where reports go.** Choose the team that receives reports. Only public teams are listed, because Data Hub signs in to Linear as the app, and the app cannot see private teams. A project is optional. You can also pick one label for each kind of report (bug, feature request, other), from the team's labels or the workspace's labels. Choose **Save and turn on feedback**.
+3. **Get status updates from Linear.** In Linear, create a webhook for the same team, paste the **Webhook URL** from the step, and turn on **Issues** only. Paste its signing secret into Data Hub and save. The step then shows when Linear last sent an update.
+4. **Send a test report.** Choose **Send test report**, then move its issue to **Done** in Linear. The step confirms that the update and the notification arrived.
+
+Until a team is saved, the Feedback item stays hidden and the feedback tools tell the caller that feedback is not set up. [Set up integrations](https://datahub.arcadiascience.com/docs/integrations#linear) has the full guide.
 
 > **Note:** Slack channel notifications are configured after deploy, not via an environment variable. A workspace admin pastes the incoming webhook URL under Settings > Integrations (stored in the `slack_channel_config` table). Personal Slack DMs use `SLACK_BOT_TOKEN`, `SLACK_CLIENT_ID`, and `SLACK_CLIENT_SECRET`, or the same values saved under Settings > Integrations. A saved value wins over the environment variable. See [Environment variables](getting-started.md#environment-variables).
 

@@ -1,14 +1,7 @@
 "use client";
 
 import { Loader2 } from "lucide-react";
-import {
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useState } from "react";
 import { DisabledReasonButton } from "@/components/disabled-reason-button";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +14,13 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { useSaveForm } from "@/hooks/use-save-form";
+import { cn } from "@/lib/utils";
+
+const SIZE_CLASS = {
+  default: "sm:max-w-md",
+  wide: "sm:max-w-xl",
+} as const;
 
 /**
  * The small form behind a `ValueRow`'s button. It edits one value and has its
@@ -28,9 +28,9 @@ import {
  *
  * The fields are plain uncontrolled inputs. The dialog's content unmounts when
  * it closes, so every open starts from the saved value again. `onSave` gets
- * the form's data and resolves to an error message to show, or to null when
- * the value saved, which closes the dialog. Focus then returns to the button.
- * After an error, focus goes back to the first field so it can be fixed.
+ * the form's data and resolves to an error to show, or to null when the value
+ * saved, which closes the dialog. Focus then returns to the button. After an
+ * error, focus goes back to the first field so it can be fixed.
  */
 export function ValueRowDialog({
   id,
@@ -41,6 +41,8 @@ export function ValueRowDialog({
   description,
   children,
   extraAction,
+  saveLabel = "Save",
+  size = "default",
   onSave,
 }: {
   /** The button's id, so another part of the page can move focus to it. */
@@ -59,25 +61,21 @@ export function ValueRowDialog({
    * value. It gets a function that closes the dialog.
    */
   extraAction?: (close: () => void) => ReactNode;
-  onSave: (data: FormData) => Promise<string | null>;
+  /** The save button's text, when "Save" doesn't say what happens. */
+  saveLabel?: string;
+  /** `wide` leaves room for instructions above the fields. */
+  size?: keyof typeof SIZE_CLASS;
+  onSave: (data: FormData) => Promise<ReactNode>;
 }) {
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const errorId = useId();
-  const fieldsRef = useRef<HTMLFieldSetElement>(null);
-
-  // The fields are disabled while saving, which drops focus to the page.
-  useEffect(() => {
-    if (!error) {
-      return;
-    }
-    const field = fieldsRef.current?.querySelector<HTMLInputElement>(
-      "input:not([type=hidden]), textarea, select, [role=combobox]"
-    );
-    field?.focus();
-    field?.select?.();
-  }, [error]);
+  const { clearError, error, errorId, fieldsRef, handleSubmit, saving } =
+    useSaveForm(async (data) => {
+      const failure = await onSave(data);
+      if (!failure) {
+        setOpen(false);
+      }
+      return failure;
+    });
 
   if (disabledReason) {
     return (
@@ -97,24 +95,8 @@ export function ValueRowDialog({
     if (saving) {
       return;
     }
-    setError(null);
+    clearError();
     setOpen(next);
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      const message = await onSave(new FormData(event.currentTarget));
-      if (message) {
-        setError(message);
-        return;
-      }
-      setOpen(false);
-    } finally {
-      setSaving(false);
-    }
   }
 
   return (
@@ -130,7 +112,12 @@ export function ValueRowDialog({
           {triggerLabel}
         </Button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent
+        className={cn(
+          "max-h-[calc(100svh-2rem)] overflow-y-auto",
+          SIZE_CLASS[size]
+        )}
+      >
         <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
@@ -147,9 +134,9 @@ export function ValueRowDialog({
             {children}
           </fieldset>
           {error ? (
-            <p className="text-destructive text-sm" id={errorId} role="alert">
+            <div className="text-destructive text-sm" id={errorId} role="alert">
               {error}
-            </p>
+            </div>
           ) : null}
           <DialogFooter className="sm:justify-between">
             <div>{extraAction?.(() => setOpen(false))}</div>
@@ -166,7 +153,7 @@ export function ValueRowDialog({
                     data-icon="inline-start"
                   />
                 ) : null}
-                Save
+                {saveLabel}
               </Button>
             </div>
           </DialogFooter>

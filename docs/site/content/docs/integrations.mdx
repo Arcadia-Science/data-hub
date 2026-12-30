@@ -11,7 +11,7 @@ contentType: How-to
 - **Linear**: where feedback reports go, and where their status comes from
 - **Slack**: the app credentials behind personal Slack direct messages and **Connect Slack**, and a webhook that posts a message to a shared channel whenever a new run arrives
 
-Each service shows **Connected** once it’s set up, and **Not set up** before that. Linear is set up once it has a team for reports. Slack is set up once it has either the app credentials or a channel webhook, and shows **Needs attention** when Data Hub can’t read one of its saved values. Choose **Configure** to open a service’s own page.
+Each service shows **Connected** once it’s set up, and **Not set up** before that. Linear is set up once it has a team for reports. Slack is set up once it has either the app credentials or a channel webhook. Either one shows **Needs attention** when Data Hub can’t read one of its saved values. Linear also shows it when Data Hub is rejecting the updates Linear sends. Choose **Configure** to open a service’s own page.
 
 Each person’s own notification choices are separate, under **Settings → Notifications**. See [Configure notifications](/docs/configure-notifications).
 
@@ -29,7 +29,7 @@ If the key changes after secrets were saved, Data Hub can’t read them anymore.
 
 Feedback that people send from Data Hub becomes an issue in your Linear workspace, and the report’s status follows that issue. Until an admin saves a Linear team here, the **Feedback** item stays out of the account menu. Sending feedback through the API or an AI assistant returns an error saying feedback isn’t set up. [Send feedback](/docs/send-feedback) covers what reporters see.
 
-Choose **Configure** next to Linear. Its page walks you through four steps.
+Choose **Configure** next to Linear. Until setup is finished, its page walks you through four steps. A finished step shows a tick, and you can choose **Change** to go back to it.
 
 ![Linear settings page before Linear is connected, showing the first step with fields for the client ID and client secret](/images/integrations-linear.webp)
 
@@ -87,6 +87,8 @@ Choose **Save and turn on feedback**. Everyone sees **Feedback** in their accoun
 
 </Steps>
 
+A production Data Hub also adds the `app:data-hub` label to each new report, and creates the label if the team doesn’t have it. The label puts the report in the Inbox of the software factory, Arcadia’s automated system for working on bugs and requests, where it waits until a person starts it. Other deployments, such as staging, never add the label, and neither do test reports.
+
 Changing the team later clears the project and labels. Status updates also stop until the Linear webhook from step 3 points at the new team.
 
 ### 3. Get status updates from Linear [#linear-status-updates]
@@ -115,20 +117,25 @@ Save the webhook, then copy its signing secret into **Signing secret** in Data H
 
 Data Hub uses the signing secret to check that each update comes from Linear. The step shows **Waiting for an update from Linear** until the first one arrives. Any change to an issue in the team sends one, including the test report in the next step.
 
+You can choose **Skip for now**. People can still send feedback, but Data Hub doesn’t hear when an issue closes, so it doesn’t tell the person who sent the report. To add the webhook later, open the Linear page again. It opens on this step until a signing secret is saved.
+
 ### 4. Send a test report [#linear-test-report]
 
 Choose **Send test report**. Data Hub files a report as you and links to the new Linear issue. Move that issue to **Done** in Linear.
 
-The step confirms that the issue closed and that you got a Data Hub notification. You can also skip the test.
+The step confirms that the issue closed and that you got a Data Hub notification. You can also choose **Skip the test**, and send a test report later from the finished page.
 
 ### After setup [#linear-after-setup]
 
-Once setup is finished, the Linear page shows a summary:
+Once setup is finished, the Linear page shows the saved settings. Each button opens a small form that saves only that part:
 
-- The connected workspace
-- Where reports go
-- Whether status updates are working, and when the last one arrived
-- What reporters see for each Linear status, as in this table
+- **Linear app** shows the connected workspace and the client ID. Choose **Replace credentials** to paste a new client ID and client secret.
+- **Where reports go** shows the team, project, and labels. Choose **Change** to edit them together. **App label** shows the label that production adds, or **None** on other deployments. You can’t change it here.
+- **Status updates** shows when Linear’s last update arrived, the webhook URL to paste into Linear, and whether the signing secret is saved. Choose **Set** or **Replace** to paste a signing secret.
+
+**Send test report**, at the top, runs the test from step 4 again. **View in Linear** opens the project or team that receives reports.
+
+A report’s status follows its Linear issue:
 
 | When the Linear issue moves to | The reporter sees |
 | --- | --- |
@@ -139,9 +146,9 @@ Once setup is finished, the Linear page shows a summary:
 
 Data Hub notifies the reporter once, when the issue first closes. Moving an issue from one closed status to another, such as **Done** to **Released**, doesn’t notify again. Reopening an issue and closing it again does.
 
-If Data Hub keeps rejecting updates from Linear, **Status updates** shows **Not working**. Look for a wrong signing secret, or for Linear turning the webhook off after repeated failures. Paste the signing secret again from the webhook’s page in Linear, and check that the webhook is still turned on.
+If Data Hub is rejecting updates from Linear, the page shows **Needs attention** beside its title and **Not working** under **Status updates**. The usual cause is a wrong signing secret. Choose **Replace** next to **Signing secret** and paste it again from the webhook’s page in Linear. Linear may also have turned the webhook off after repeated failures, so check that it’s still on.
 
-**Disconnect Linear** turns feedback off. Issues already in Linear stay there.
+**Disconnect**, under **Danger zone**, turns feedback off. Issues already in Linear stay there.
 
 ## Slack app for direct messages [#slack-app]
 

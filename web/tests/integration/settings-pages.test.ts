@@ -22,8 +22,9 @@ const SETTINGS_PAGES = [
   "/settings/tokens",
 ];
 
-// The integration pages each check the role themselves.
+// These pages each check the role themselves.
 const ADMIN_ONLY_PAGES = [
+  "/settings/feedback",
   "/settings/integrations",
   "/settings/integrations/linear",
   "/settings/integrations/slack",
@@ -69,4 +70,22 @@ describe("Settings pages", () => {
       expect(html).not.toContain("App credentials");
     }
   );
+
+  it("walks an admin through the Linear setup before it is connected", async () => {
+    const res = await api("/settings/integrations/linear", {
+      headers: { Accept: "text/html", Cookie: adminCookie },
+      redirect: "manual",
+    });
+    const html = await renderedHtml(res);
+    for (const text of [
+      "Not set up",
+      "Connect your Linear app",
+      "Choose where reports go",
+      "Get status updates from Linear",
+      "Send a test report",
+    ]) {
+      expect(html).toContain(text);
+    }
+    expect(html).not.toContain("Danger zone");
+  });
 });
