@@ -4,7 +4,7 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarNavGroupsProvider } from "@/components/app-sidebar/app-sidebar-content";
 import { ChangelogProvider } from "@/components/changelog/changelog-provider";
 import { FeedbackMenuItem } from "@/components/feedback/feedback-menu-item";
-import { DataHubFeedbackProvider } from "@/components/feedback/feedback-provider";
+import { FeedbackProvider } from "@/components/feedback/feedback-provider";
 import { NotificationBell } from "@/components/notifications/notification-bell";
 import { NotificationsProvider } from "@/components/notifications/notifications-provider";
 import { ArchiveDownloadProvider } from "@/components/runs/archive-download-provider";
@@ -122,9 +122,7 @@ export default async function AppLayout({
     <NotificationsProvider initialUnreadCount={initialUnreadCount}>
       <ArchiveDownloadProvider>
         <ClaimPromptProvider userId={session.user.id}>
-          {/* Wraps the whole shell, not just the sidebar: the review page and the
-            Linear setup read their settings from it too. */}
-          <DataHubFeedbackProvider>
+          <FeedbackProvider>
             <ChangelogProvider sections={changelogSections}>
               <SidebarProvider defaultOpen={sidebarDefaultOpen}>
                 {/* First tab stop, so keyboard users can skip the sidebar and
@@ -173,7 +171,7 @@ export default async function AppLayout({
                 </SidebarInset>
               </SidebarProvider>
             </ChangelogProvider>
-          </DataHubFeedbackProvider>
+          </FeedbackProvider>
         </ClaimPromptProvider>
       </ArchiveDownloadProvider>
     </NotificationsProvider>
