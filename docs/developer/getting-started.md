@@ -46,12 +46,13 @@ vercel env pull
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | Yes | PostgreSQL connection string. Local development uses plain Postgres on port 5432. On Render, staging and production use the external pool URL; see [Connection pooling](first-time-deployment.md#connection-pooling) |
-| `AUTH_GOOGLE_ID` | Yes | Google OAuth client ID. See [Create a Google OAuth client](first-time-deployment.md#create-a-google-oauth-client) for where it comes from and who it lets sign in |
+| `AUTH_GOOGLE_ID` | Yes | Google OAuth client ID. See [Create a Google OAuth client](first-time-deployment.md#create-a-google-oauth-client) for where it comes from |
 | `AUTH_GOOGLE_SECRET` | Yes | Google OAuth client secret, from the same client |
 | `AUTH_SECRET` | Yes | Better Auth session encryption key (any 32+ character random string; also accepted as `BETTER_AUTH_SECRET`) |
 | `BETTER_AUTH_URL` | Yes | Public origin of the web app and OAuth issuer base (issuer is `{origin}/api/auth`; e.g. `http://localhost:3000` or `https://your-deployment.vercel.app`) |
 | `OAUTH_PROXY_URL` | No | Staging origin used as the Google OAuth callback host for Vercel previews. Set on Staging and Preview; see [First-time deployment](first-time-deployment.md#set-the-initial-environment-variables) |
 | `OAUTH_PROXY_SECRET` | No | Shared secret for the preview↔staging OAuth proxy handoff (same value on both; do not reuse `AUTH_SECRET`) |
+| `ALLOWED_EMAIL_DOMAINS` | Yes | Comma-separated Google Workspace domains whose accounts can sign in, such as `example.com`. `*` allows any Google account. While it is unset, every Google sign-in is refused. The local "Sign in (dev)" form doesn't use it. See [Choose who can sign in](first-time-deployment.md#choose-who-can-sign-in) |
 | `ADMIN_EMAILS` | No | Comma-separated emails promoted to workspace admin on sign-in. Bootstraps the first admin, so set it before anyone signs in |
 | `AWS_REGION` | No | AWS region for S3 presigned URLs and Lambda Function URL SigV4 signing (defaults to `us-west-1`) |
 | `AWS_ROLE_ARN` | No | IAM role ARN for Vercel OIDC federation. Used to presign S3 URLs and SigV4-sign Lambda Function URL invocations (only needed on Vercel) |

@@ -71,9 +71,9 @@ An engineer deploys these pieces once:
 - A PostgreSQL database for instruments, runs, files, and comments
 - Three AWS S3 buckets for raw files, processed files, and download archives
 - An AWS Lambda that processes each instrument’s files and builds download archives
-- A Google OAuth client, which decides who can sign in
+- A Google OAuth client, which people sign in through
 
-The Google OAuth client allows either only your Google Workspace organization or any Google account. Nothing inside Data Hub can override it, so the engineer makes that choice when deploying, and an admin can’t change it later.
+The engineer also chooses who can sign in, through the Google OAuth client and a list of allowed Google Workspace domains. Both are set outside the web app, so an admin can’t change them in Data Hub. See [Who can sign in](/docs/security#who-can-sign-in).
 
 Until those pieces exist, nobody can sign in and no watcher can upload. [Deploy Data Hub](/docs/self-hosting) explains the deployment and links to the step-by-step guides in the repository.
 

@@ -22,7 +22,7 @@ You deploy three pieces:
 | Web app | Serves the web pages, the REST API, and the MCP endpoint | Vercel |
 | Storage and processing | S3 buckets for raw, processed, and archived files, plus the Lambda that processes uploads | AWS, deployed with AWS SAM |
 
-You’ll also create a Google OAuth client, which decides who can sign in to your deployment. Data Hub has no invitations and no email allowlist of its own, so that client’s setting is the whole access policy. Read [Who can sign in](/docs/security#who-can-sign-in) before you create it.
+You’ll also create a Google OAuth client, and set `ALLOWED_EMAIL_DOMAINS` to the Google Workspace domains whose accounts can sign in. An account has to be accepted by both. Read [Who can sign in](/docs/security#who-can-sign-in) before you set them up.
 
 Give `staging` and `production` separate databases and separate AWS stacks. They’re independent deployments holding independent data.
 
@@ -71,6 +71,7 @@ The web app deploys at step 2 but doesn’t fully work yet. Files, uploads, repr
 
 Each of these can break a first deploy:
 
+- **Set `ALLOWED_EMAIL_DOMAINS` before anyone signs in**, on production, staging, and Vercel previews. Data Hub refuses every Google sign-in until it’s set. If you’re upgrading a deployment that doesn’t have it yet, set it before you deploy the new version. People who are already signed in stay signed in
 - **Set `ADMIN_EMAILS` before you sign in for the first time.** It makes the first admin. If you sign in before setting it, your account can’t create tokens or confirm instruments
 - **Point `BETTER_AUTH_URL` at this deployment’s own public origin.** Data Hub builds the Google callback URL from it, so a value copied from another environment sends people to that other host and sign-in fails. AI clients read the same value when they sign in over MCP, so a wrong one breaks them too
 - **Google sign-in on Vercel preview deployments needs `OAUTH_PROXY_URL` and `OAUTH_PROXY_SECRET`.** Google accepts only redirect URLs registered in advance, and every preview gets a new URL. Previews therefore send the sign-in through one fixed deployment whose URL is registered. Production registers its own URL and leaves both variables unset

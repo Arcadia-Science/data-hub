@@ -103,7 +103,7 @@ Changing the watcher or the Lambda needs Python 3.13 and [uv](https://docs.astra
 
 ## Deploy your own
 
-A deployment is a PostgreSQL database, the web app on Vercel, three S3 buckets, and one Lambda. A Google OAuth client created during the deploy decides who can sign in at all. [First-time deployment](docs/developer/first-time-deployment.md) walks through it in order, and [CI and deployment](docs/developer/ci-and-deployment.md) covers the `staging` and `production` branches and what redeploys on merge.
+A deployment is a PostgreSQL database, the web app on Vercel, three S3 buckets, and one Lambda. A Google OAuth client and a list of allowed Google Workspace domains, both set up during the deploy, decide who can sign in. [First-time deployment](docs/developer/first-time-deployment.md) walks through it in order, and [CI and deployment](docs/developer/ci-and-deployment.md) covers the `staging` and `production` branches and what redeploys on merge.
 
 ## Checks and tests
 

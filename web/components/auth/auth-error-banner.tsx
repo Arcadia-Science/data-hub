@@ -16,6 +16,10 @@ const MESSAGES: Record<string, string> = {
   state_mismatch: "Sign-in expired. Please try again.",
   unable_to_get_user_info:
     "We couldn't read your Google profile. Please try again.",
+  account_not_allowed:
+    "This Google account can't sign in here. Please use your work account.",
+  sign_in_not_configured:
+    "Google sign-in isn't set up on this deployment. Whoever deployed it needs to set ALLOWED_EMAIL_DOMAINS.",
 };
 
 const GENERIC_SIGN_IN_FAILED = "Sign-in failed. Please try again.";

@@ -26,4 +26,4 @@ You can’t change your own role, so the role button on your row is turned off. 
 
 The first admins come from the `ADMIN_EMAILS` environment variable, a comma-separated list of email addresses that ignores case. Data Hub makes each listed person an admin every time they sign in. After that, any admin can promote others from this page.
 
-People appear on this page after they first sign in to your deployment, and Data Hub has no invitations. Any Google account that your Google OAuth client accepts can sign in. That client, which your team created when it set up Data Hub, decides who appears here. See [Who can sign in](/docs/security#who-can-sign-in).
+People appear on this page after they first sign in to your deployment, and Data Hub has no invitations. An account can sign in if your Google OAuth client accepts it and its Google Workspace domain is listed in the `ALLOWED_EMAIL_DOMAINS` environment variable. Your team sets up both when it deploys Data Hub. See [Who can sign in](/docs/security#who-can-sign-in).
