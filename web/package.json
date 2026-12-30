@@ -43,7 +43,7 @@
     "zod": "$zod"
   },
   "dependencies": {
-    "@arcadiascience/app-feedback-toolkit": "^0.5.0",
+    "@arcadiascience/app-feedback-toolkit": "^0.5.1",
     "@asteasolutions/zod-to-openapi": "^8.5.0",
     "@aws-sdk/client-s3": "^3.1021.0",
     "@aws-sdk/crc64-nvme": "^3.972.5",

@@ -540,6 +540,67 @@ describe("Feedback in Data Hub", () => {
     ]);
   });
 
+  // Marking one report's issue as a duplicate of another in Linear moves its
+  // report over, so one issue can hold two people's reports.
+  it("shows each member only their own report when two share a Linear issue", async () => {
+    const admin = await seedTestUser({ isAdmin: true });
+    await enableLinear(await seedSessionCookie(admin.userId));
+    const people = await Promise.all(
+      ["First", "Second"].map(async (name) => ({
+        ...(await seedTestUser({
+          email: `${name.toLowerCase()}-sharer@example.com`,
+          name: `${name} Sharer`,
+        })),
+        title: `${name} person's report`,
+      }))
+    );
+    const issueId = randomUUID();
+    await linearPost("issues", {
+      id: issueId,
+      title: people[0].title,
+      state: { name: "Todo", type: "unstarted" },
+      attachments: people.map(({ title, userId }, index) => ({
+        url: feedbackAttachmentUrl({
+          origin: getBaseUrl(),
+          reporterId: userId,
+          kind: "bug",
+          // The second report keeps the ID of the issue it was filed as.
+          issueId: index === 0 ? issueId : randomUUID(),
+        }),
+        metadata: {
+          version: 1,
+          reporterUserId: userId,
+          kind: "bug",
+          title,
+          description: `${title}, in full.`,
+          source: "web",
+        },
+      })),
+    });
+
+    for (const { title, userId } of people) {
+      const own = [
+        expect.objectContaining({
+          title,
+          reporter: expect.objectContaining({ id: userId }),
+        }),
+      ];
+
+      const res = await api("/api/v1/feedback", {
+        headers: { Cookie: await seedSessionCookie(userId) },
+      });
+      expect((await res.json()).feedback).toEqual(own);
+
+      const listed = await callTool(
+        await getMcpAccessToken(userId, "read"),
+        "list_feedback",
+        {}
+      );
+      expect(listed.result?.isError).not.toBe(true);
+      expect(listed.result?.structuredContent?.feedback).toEqual(own);
+    }
+  });
+
   it("sends and reads feedback over MCP with a real OAuth token", async () => {
     const admin = await seedTestUser({
       isAdmin: true,
