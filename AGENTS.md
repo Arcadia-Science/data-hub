@@ -16,7 +16,7 @@ Public docs URLs, redacted error messages, and synthetic fixtures are safe. To d
 
 ## Changelog
 
-- A user-visible change to the web app, file processing, the API, or AI assistant behavior needs an entry in `web/content/changelog/` in the same branch.
+- A user-visible change to the web app, file processing, the API, or AI agent behavior needs an entry in `web/content/changelog/` in the same branch.
 - Name the file `YYYY-MM-DD-short-slug.md` with today's date, and rename it if the pull request merges into `staging` on a later day. The tests for `web/lib/changelog/parse.ts` check the name and frontmatter.
 - If the change needs a new watcher version, the entry names that version.
 - Tests, docs, CI, dependency updates, infrastructure, and watcher-only releases don't get entries.

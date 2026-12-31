@@ -9,4 +9,4 @@ Runs tables have a **Lab Notebook** column. Filter it to **No link** to find run
 
 Global search finds runs by a pasted notebook URL, even when your copy differs in `www.`, the part after `#`, or tracking parameters. Notion links match by page ID, so they still match after the page is renamed.
 
-The REST API has new `notebook-links` endpoints and a `runs:link` token scope, and run responses include `notebook_links`. AI assistants get the `add_notebook_link`, `update_notebook_link`, and `remove_notebook_link` tools, and `get_run` and `search_runs` return each run's links.
+The REST API has new `notebook-links` endpoints and a `runs:link` token scope, and run responses include `notebook_links`. AI agents get the `add_notebook_link`, `update_notebook_link`, and `remove_notebook_link` tools, and `get_run` and `search_runs` return each run's links.

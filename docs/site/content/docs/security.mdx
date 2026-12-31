@@ -110,7 +110,7 @@ A personal access token acts as itself, not as the admin who created it. Data Hu
 
 A revoked token keeps its record, so its name stays visible and is marked **(revoked)**.
 
-Claiming runs, sending feedback, and reviewing feedback need a signed-in person, because a token isn’t a person. Tokens can’t do them, whatever their scopes. AI assistants can, because they sign in as the person who approved them; see [MCP access](#mcp-access).
+Claiming runs, sending feedback, and reviewing feedback need a signed-in person, because a token isn’t a person. Tokens can’t do them, whatever their scopes. AI agents can, because they sign in as the person who approved them; see [MCP access](#mcp-access).
 
 The routes that the watcher and the Lambda call work the other way round. They accept only tokens and return `401 Unauthorized` to a browser session, so a signed-in member can’t act as a watcher. These routes cover:
 

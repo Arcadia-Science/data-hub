@@ -10,5 +10,5 @@ title: Watched folders, clickable run metadata, and more
 - Runs tables no longer show upload, download, reprocess, and delete buttons when you hover over a row. Check the box next to one or more runs and use the bar at the bottom of the page instead.
 - Recent comments on the home page and profile pages show how long ago each comment was written, such as "3 days ago".
 - **Settings → Watchers** lists a new watcher release as soon as it's published.
-- AI assistants connected to Data Hub get an instrument's watched folder when they look it up.
+- AI agents connected to Data Hub get an instrument's watched folder when they look it up.
 - The sign-in page links to the source code on GitHub.

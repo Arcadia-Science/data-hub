@@ -183,10 +183,10 @@ When two admins edit the same watcher at once, the second save is refused with a
 
 Members see the same cards, with the current settings, any notice, and the history, but no form and no **Restore**. A line with a lock icon says “Only admins can change watcher settings.”
 
-### Change settings with the API or an AI assistant
+### Change settings with the API or an AI agent
 
 - **API**: `POST /api/v1/watchers/:watcherId/config-revisions` with `base_revision` and the full `settings`. Signed-in callers must be admins; tokens must list `watchers:admin` explicitly (legacy `*` and `watchers:write` tokens are refused). `GET /api/v1/watchers/:watcherId/config-revisions` lists the history. See the [generated API docs](/docs/api).
-- **MCP**: the `update_watcher_config` tool, for admins. It changes only the settings you name. The assistant shows you the change and asks you to confirm before it saves.
+- **MCP**: the `update_watcher_config` tool, for admins. It changes only the settings you name. The agent shows you the change and asks you to confirm before it saves.
 
 ## Deregister a watcher [#deregister-a-watcher]
 

@@ -1,5 +1,5 @@
 ---
-title: The API and AI assistants can delete uploaded files
+title: The API and AI agents can delete uploaded files
 docs: https://datahub.arcadiascience.com/docs/mcp/tools
 ---
 
