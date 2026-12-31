@@ -1,3 +1,4 @@
+import { appDescription, appHeadline } from "@/lib/shared";
 import { ButtonLink } from "./layout-parts";
 import { RunPage } from "./run-page";
 import { Scene } from "./scene";
@@ -7,11 +8,10 @@ export function Opening() {
     <>
       <section className="flex flex-col items-center gap-6 px-5 pt-16 text-center min-[601px]:px-8">
         <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,76px)] leading-[0.98] tracking-[-0.055em]">
-          An open-source data platform for lab instruments
+          {appHeadline}
         </h1>
         <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal min-[941px]:max-w-[820px] min-[941px]:text-2xl">
-          Data Hub uploads data from lab instrument PCs to your own cloud, so
-          anyone in your lab can get to it from their browser or their agent.
+          {appDescription}
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <ButtonLink arrow href="/docs/self-hosting" variant="primary">
