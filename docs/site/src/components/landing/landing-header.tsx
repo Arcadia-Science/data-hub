@@ -14,7 +14,7 @@ const sections = [
 ] as const;
 
 const GROUP_CLASS =
-  "pointer-events-auto flex h-12 items-center whitespace-nowrap rounded-xl bg-fd-background dark:bg-fd-card";
+  "flex h-12 items-center whitespace-nowrap rounded-xl bg-fd-background dark:bg-fd-card";
 
 export function LandingHeader() {
   const { setOpenSearch } = useSearchContext();
@@ -23,9 +23,9 @@ export function LandingHeader() {
     // The shadow is a 1px line above the header, in its own color. Firefox can
     // draw a sticky element 1px low, and the page would show through above it.
     //
-    // While a bright section fills the window below it, only its three groups
-    // have a background.
-    <header className="in-data-header-clear:pointer-events-none sticky top-0 z-40 flex items-center justify-between gap-2 bg-fd-background in-data-header-clear:bg-transparent px-3 py-2.5 in-data-header-clear:shadow-none shadow-[0_-1px_0_var(--color-fd-background)] min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
+    // In front of a bright section it has that section's color, which
+    // `landing-motion.ts` sets.
+    <header className="sticky top-0 z-40 flex items-center justify-between gap-2 bg-(--header-color,var(--color-fd-background)) px-3 py-2.5 shadow-[0_-1px_0_var(--header-color,var(--color-fd-background))] min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
       <Link
         className={`${GROUP_CLASS} gap-2.5 pr-4 pl-3 text-[17px] tracking-[-0.02em]`}
         href={docsRoute}

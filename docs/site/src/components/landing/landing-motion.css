@@ -10,23 +10,20 @@
   initial-value: 900px;
 }
 
+/* How far a scene has played, from 0 to 1. Registered as a number, so that it can
+   change over time. */
+@property --played {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 1;
+}
+
 /* While motion is on. It is "waiting" until React has started, and then "on". */
 @custom-variant moving (:is([data-motion="waiting"], [data-motion="on"]) &);
 
-/* Inside a section that is held in the window, and the same in a window that is
-   too narrow for two columns. */
-@custom-variant held (
-  :is([data-motion="waiting"], [data-motion="on"]) [data-held] &
-);
-@custom-variant held-wide {
-  @variant held {
-    @media (width >= 941px) {
-      @slot;
-    }
-  }
-}
-@custom-variant held-narrow {
-  @variant held {
+/* The same in a window that is too narrow for two columns. */
+@custom-variant narrow {
+  @variant moving {
     @media (width < 941px) {
       @slot;
     }
@@ -43,8 +40,18 @@
 );
 @custom-variant ready ([data-ready] &);
 
-/* A browser can scroll the page to make up for content that moves. Here the
-   scenes move because the page scrolls, so that would take the reader to the
+/* The room above and below the content of a bright section. The section is taller
+   than the window by both together, so it stays full for that much scroll. */
+:is([data-motion="waiting"], [data-motion="on"]) {
+  --fill-room: 15svh;
+
+  @media (width >= 701px) {
+    --fill-room: min(25svh, 225px);
+  }
+}
+
+/* A browser can scroll the page to make up for content that moves. Here some
+   sections move because the page scrolls, so that would take the reader to the
    wrong place. */
 :is([data-motion="waiting"], [data-motion="on"]) {
   overflow-anchor: none;
@@ -79,20 +86,33 @@
   }
 }
 
-/* The plate map of the opening scene and its slider. They are drawn at the last
-   reading, and only React can show another one. So until it has started they are
-   hidden from a reader who comes back to a place further down the scene. Up to
-   0.2 the plate has barely rewound, so an early scroll doesn't hide it. */
-@utility landing-plate-timeline {
-  [data-motion="waiting"] & {
-    opacity: clamp(0, (0.2 - var(--layers, 0)) * 1000, 1);
+/* A scene that plays by itself for the given time. It starts when
+   `landing-motion.ts` adds `data-played`, once the reader has scrolled to it. */
+@utility landing-play-* {
+  @variant moving {
+    --played: 0;
+
+    &[data-played] {
+      --played: 1;
+      transition: --played --value([*])
+        var(--play-ease, cubic-bezier(0.65, 0, 0.35, 1));
+    }
   }
 }
 
-/* The line above the current step. When it moves by itself it fills in
-   4.2 seconds, and the next step comes when it is full. `isPaused` in
-   `autoplay.ts` has the same pauses as here. In a held section the line follows
-   the scroll position instead. */
+/* The plate map of the opening scene and its slider. They are drawn at the last
+   reading, and only React can show another one. So if the scene has started
+   before React they are hidden. Up to 0.2 the plate has barely rewound, so a
+   scene that has only just started doesn't hide them. */
+@utility landing-plate-timeline {
+  [data-motion="waiting"] & {
+    opacity: clamp(0, (0.2 - var(--played)) * 1000, 1);
+  }
+}
+
+/* The line above the current step. While the steps play it fills in, and the next
+   step comes when it is full. It waits while the drawing is out of view or the
+   reader has the keyboard focus in the section. */
 @utility landing-line {
   transform-origin: left;
 
@@ -101,34 +121,18 @@
     --line-state: paused;
   }
 
-  @media (hover: hover) {
-    [data-autoplay]:hover & {
-      --line-state: paused;
-    }
-  }
-
-  [data-motion="on"] [data-autoplay]:not([data-held]) & {
-    animation: landing-line 4.2s linear var(--line-state, running);
-  }
-
-  @variant held {
-    transform: scaleX(var(--line, 1));
+  [data-motion="on"] [data-autoplay] & {
+    animation: landing-line 3.2s linear var(--line-state, running);
   }
 }
 
 /* The check mark of the last step, while that step is the current one. No step
-   comes after it, so its mark waits until the line above it is full. Where the
-   steps follow each other by themselves it stays hidden, because they start over
-   when the line is full. */
+   comes after it, so its mark waits until the steps have stopped. */
 @utility landing-last-check {
   opacity: 1;
 
-  [data-motion="on"] [data-autoplay]:not([data-held]) & {
+  [data-motion="on"] [data-autoplay] & {
     opacity: 0;
-  }
-
-  @variant held {
-    opacity: clamp(0, (var(--line, 1) - 0.998) * 1000, 1);
   }
 }
 
@@ -136,17 +140,18 @@
    the layers have come together. */
 @utility landing-lift-* {
   @variant moving {
-    transform: translateZ(calc((1 - var(--layers, 1)) * --value([length])));
+    transform: translateZ(calc((1 - var(--played)) * --value([length])));
   }
 }
 
 /* A comment that drops onto the run page. It starts once the plate has played as
-   far as the given number, from 0 to 1, and takes a quarter of the playback. */
+   far as the given number, from 0 to 1, and takes a quarter of the playback.
+   `plate-timeline.tsx` sets `--playback`. */
 @utility landing-drop-* {
   @variant moving {
     --left: clamp(
       0,
-      1 - (var(--playback, 1) - --value([number])) / 0.25,
+      1 - (var(--playback, 0) - --value([number])) / 0.25,
       1
     );
     opacity: calc((1 - var(--left)) * 2);
@@ -193,6 +198,11 @@
    out again and links to it stay right. */
 @utility landing-fill {
   @variant moving {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    min-height: calc(100svh + 2 * var(--fill-room));
+    padding-block: 60px;
     --unfilled: calc(1 - var(--fill, 1));
     margin-inline: 0;
     border-radius: 0;
@@ -212,26 +222,27 @@
 /* The run page. It starts tilted, with its layers apart. In a wide window it also
    gets small enough to fit below the header.
 
-   It is 720 px tall, 88 px down the card, and shrinks towards a point at 40% of
-   its height. So it ends 376 px plus 432 px times its scale down the card.
-   `--raise` moves it up where that is less than 16 px from the window's end. */
+   It is 720 px tall and shrinks towards a point at 40% of its height. So its
+   middle is 288 px plus 72 px times its scale below its top. `--top` puts that in
+   the middle of the scene. Until the blue card has grown the run page is higher
+   up, at `--start`, so that a reader at the top of the page can see it. */
 @utility landing-run-page {
   @variant moving {
     --fit: 0.56;
     --shift: 30px;
-    --raise: min(0px, var(--landing-height) - 392px - 432px * var(--fit));
-    transform: rotateX(calc((1 - var(--layers, 1)) * 50deg))
-      rotateZ(calc((1 - var(--layers, 1)) * -32deg));
+    --start: -22px;
+    --top: calc(50svh + var(--fill-room) - 288px - 72px * var(--fit));
+    top: var(--top);
+    transform: rotateX(calc((1 - var(--played)) * 50deg))
+      rotateZ(calc((1 - var(--played)) * -32deg));
     transform-style: preserve-3d;
-    scale: calc(var(--fit) * (0.84 + 0.16 * var(--layers, 1)));
+    scale: calc(var(--fit) * (0.84 + 0.16 * var(--played)));
     translate: var(--shift)
       calc(
-        (1 - var(--layers, 1)) *
-        70px +
-        var(--layers, 1) *
-        var(--raise) -
-        (1 - var(--cards, 1)) *
-        250px
+        (1 - var(--played)) *
+        (70px - (1 - var(--cards, 1)) * 310px) -
+        (1 - var(--approach, 1)) *
+        (var(--top) - var(--start))
       );
 
     @media (width >= 701px) {
@@ -241,6 +252,7 @@
         tan(atan2(calc(var(--landing-height) - 110px), 730px))
       );
       --shift: 0px;
+      --start: 88px;
     }
   }
 }
@@ -251,7 +263,7 @@
     opacity: calc(
       0.23 +
       0.77 *
-      clamp(0, (var(--statement, 1) - var(--start)) / var(--length), 1)
+      clamp(0, (var(--played) - var(--start)) / var(--length), 1)
     );
   }
 }
@@ -260,7 +272,7 @@
    it in `--order`. */
 @utility landing-file {
   @variant moving {
-    --sorted: clamp(0, var(--files, 1) * 1.6 - var(--order) * 0.06, 1);
+    --sorted: clamp(0, var(--played) * 1.6 - var(--order) * 0.06, 1);
     transform: translate(
         calc((1 - var(--sorted)) * var(--x)),
         calc((1 - var(--sorted)) * var(--y))
@@ -269,11 +281,10 @@
   }
 }
 
-/* A card or window that rises the given distance into place. `--rise` is the
-   progress of its scene. */
+/* A card that rises the given distance into place while its scene plays. */
 @utility landing-rise-* {
   @variant moving {
-    translate: 0 calc((1 - var(--rise)) * --value([length]));
+    translate: 0 calc((1 - var(--played)) * --value([length]));
   }
 }
 

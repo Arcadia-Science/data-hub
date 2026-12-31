@@ -27,8 +27,8 @@ import { kineticRun } from "./runs";
 
 // The run page of `kineticRun`, drawn at 1120 x 720 px. Each part below is its
 // own layer at a fixed place on the page. With motion, a layer starts lifted off
-// the page by the height in its `landing-lift` class, and lands as the reader
-// scrolls.
+// the page by the height in its `landing-lift` class, and lands when the opening
+// scene plays.
 
 const RUN_ID = kineticRun.id;
 
@@ -278,11 +278,7 @@ function PlateLayer() {
  */
 function CommentsLayer() {
   return (
-    <div
-      className="absolute top-[294px] left-[792px] flex w-[304px] moving:transform-3d flex-col gap-3"
-      data-scroll="playback"
-      suppressHydrationWarning
-    >
+    <div className="absolute top-[294px] left-[792px] flex w-[304px] moving:transform-3d flex-col gap-3">
       <CommentCard
         className="landing-lift-[150px]"
         person={zoe}

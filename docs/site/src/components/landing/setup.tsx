@@ -50,10 +50,7 @@ const steps: readonly SetupStep[] = [
 
 export function Setup() {
   return (
-    <section
-      className="scroll-mt-10 moving:has-data-held:scroll-mt-0"
-      id="setup"
-    >
+    <section className="scroll-mt-10" id="setup">
       <SetupSteps
         guide={
           <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>

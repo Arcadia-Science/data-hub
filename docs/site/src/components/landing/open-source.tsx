@@ -38,10 +38,9 @@ const layers = [
 
 export function OpenSource() {
   return (
-    // With motion it is at least as tall as the window, so that it can fill it.
     <section
-      className="landing-fill mx-4 moving:flex moving:min-h-svh flex-col justify-center overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]"
-      data-clears-header
+      className="landing-fill mx-4 overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]"
+      data-header-color="var(--color-landing-coral)"
       data-scroll="fill"
       suppressHydrationWarning
     >
@@ -81,8 +80,8 @@ export function OpenSource() {
 function LayerStack() {
   return (
     <div
-      className="relative @min-[440px]:h-[540px] @min-[620px]:h-[656px] h-[430px] @min-[440px]:[--center:158px] @min-[440px]:[--gap:104px] @min-[440px]:[--label:322px] @min-[440px]:[--scale:0.7] @min-[620px]:[--center:226px] @min-[620px]:[--gap:122px] @min-[620px]:[--label:462px] @min-[620px]:[--scale:1] [--center:98px] [--gap:92px] [--label:204px] [--open:1] [--scale:0.45] moving:[--open:var(--stack,1)]"
-      data-scroll="stack"
+      className="landing-play-[1500ms] relative @min-[440px]:h-[540px] @min-[620px]:h-[656px] h-[430px] @min-[440px]:[--center:158px] @min-[440px]:[--gap:104px] @min-[440px]:[--label:322px] @min-[440px]:[--scale:0.7] @min-[620px]:[--center:226px] @min-[620px]:[--gap:122px] @min-[620px]:[--label:462px] @min-[620px]:[--scale:1] [--center:98px] [--gap:92px] [--label:204px] [--open:1] [--scale:0.45] moving:[--open:var(--played)]"
+      data-plays="0.7"
       suppressHydrationWarning
     >
       {/* Bottom layer first, so that each one covers the one below it. */}

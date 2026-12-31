@@ -42,8 +42,8 @@ export function FileSorting() {
     <section className="relative z-2 -mt-10 moving:mt-0 rounded-t-[40px] bg-fd-background pt-[130px] pb-[110px]">
       <PageWidth className="flex flex-col gap-18">
         <h2
-          className="max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em]"
-          data-scroll="statement"
+          className="landing-play-[2200ms] max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em] [--play-ease:linear]"
+          data-plays="0.8"
           suppressHydrationWarning
         >
           {/* With motion, the text is drawn word by word instead. */}
@@ -53,14 +53,14 @@ export function FileSorting() {
           </span>
         </h2>
         <Scene
-          className="grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-5"
-          data-scroll="files"
+          className="landing-play-[1800ms] grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-5"
+          data-plays="0.8"
           description="Nine files sorted into the runs RUN001, RUN002, and RUN003. Each run has a quant.csv, a melt.csv, and a report.pdf file."
         >
           {RUNS.map(({ files, id }, run) => (
             <div className="relative flex flex-col gap-2.5 p-[22px]" key={id}>
-              <div className="absolute inset-0 rounded-[18px] bg-fd-muted moving:opacity-[var(--files,1)] dark:bg-fd-card" />
-              <div className="relative flex items-center justify-between pb-2 moving:opacity-[var(--files,1)]">
+              <div className="absolute inset-0 rounded-[18px] bg-fd-muted moving:opacity-(--played) dark:bg-fd-card" />
+              <div className="relative flex items-center justify-between pb-2 moving:opacity-(--played)">
                 <span className="font-medium font-mono text-xl leading-[1.3]">
                   {id}
                 </span>

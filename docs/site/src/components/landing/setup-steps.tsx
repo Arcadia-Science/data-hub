@@ -3,10 +3,10 @@
 import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { HeldSteps } from "./held-steps";
 import { PageWidth, TwoColumns } from "./layout-parts";
 import { Scene } from "./scene";
 import { StepButton } from "./step-button";
+import { StepPlayer } from "./step-player";
 
 export interface SetupStep {
   /** What the drawing shows, for screen readers. */
@@ -66,22 +66,18 @@ export function SetupSteps({
   const lastStep = steps.length - 1;
 
   return (
-    <HeldSteps
-      className="pt-[70px] pb-20 moving:data-held:py-0"
-      count={steps.length}
-      minTime={380}
-    >
+    <StepPlayer className="pt-[70px] pb-20" count={steps.length}>
       {({ showNext, showStep, step }) => (
-        <PageWidth className="held-wide:[zoom:var(--fit)]" data-held-content>
-          <TwoColumns className="items-center held-narrow:gap-3.5">
-            <div className="flex flex-col gap-9 held-narrow:gap-2.5">
+        <PageWidth>
+          <TwoColumns className="items-center narrow:gap-3.5">
+            <div className="flex flex-col gap-9 narrow:gap-2.5">
               {heading}
               <ol>
                 {steps.map(({ name }, index) => (
                   <li key={name}>
                     <StepButton
                       aria-current={index === step ? "step" : undefined}
-                      className="grid held-narrow:min-h-11 min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 held-narrow:py-1 py-3.5"
+                      className="grid narrow:min-h-11 min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 narrow:py-1 py-3.5"
                       current={step}
                       index={index}
                       onClick={() => showStep(index)}
@@ -105,13 +101,13 @@ export function SetupSteps({
               {guide}
             </div>
             <Scene
-              className="relative h-[600px] held-narrow:h-[464px] overflow-hidden held-narrow:rounded-[28px] rounded-[32px] bg-landing-amber held-narrow:[zoom:var(--fit)]"
-              data-held-scene
+              className="relative h-[600px] narrow:h-[464px] overflow-hidden narrow:rounded-[28px] rounded-[32px] bg-landing-amber"
+              data-steps-drawing
               description={steps[step].description}
             >
               {steps.map(({ name, window }, index) => (
                 <div
-                  className="unready:invisible absolute held-narrow:top-[42px] top-[108px] left-1/2 h-[332px] held-narrow:h-[340px] w-[min(560px,88%)] -translate-x-1/2 ready:[transition:transform_700ms_var(--ease-landing),opacity_160ms]"
+                  className="unready:invisible absolute narrow:top-[42px] top-[108px] left-1/2 h-[332px] narrow:h-[340px] w-[min(560px,88%)] -translate-x-1/2 ready:[transition:transform_700ms_var(--ease-landing),opacity_160ms]"
                   key={name}
                   style={windowStyle(index - step)}
                 >
@@ -119,7 +115,7 @@ export function SetupSteps({
                 </div>
               ))}
               <div
-                className="ready:landing-move unready:invisible absolute held-narrow:top-[240px] top-[312px] left-1/2 z-15 w-[min(440px,80%)] -translate-x-1/2"
+                className="ready:landing-move unready:invisible absolute narrow:top-[240px] top-[312px] left-1/2 z-15 w-[min(440px,80%)] -translate-x-1/2"
                 style={{
                   opacity: step === lastStep ? 1 : 0,
                   transform: step === lastStep ? undefined : "translateY(40px)",
@@ -129,8 +125,8 @@ export function SetupSteps({
               >
                 {newRun}
               </div>
-              <div className="landing-shadow absolute held-narrow:inset-x-3 inset-x-7 bottom-7 held-narrow:bottom-4 z-20 flex flex-wrap held-narrow:flex-nowrap items-center justify-between gap-3 held-narrow:gap-2 rounded-xl border bg-card held-narrow:p-3 px-5 py-[18px]">
-                <span className="held-narrow:truncate font-medium held-narrow:text-sm">
+              <div className="landing-shadow absolute narrow:inset-x-3 inset-x-7 bottom-7 narrow:bottom-4 z-20 flex flex-wrap narrow:flex-nowrap items-center justify-between gap-3 narrow:gap-2 rounded-xl border bg-card narrow:p-3 px-5 py-[18px]">
+                <span className="narrow:truncate font-medium narrow:text-sm">
                   {instrument}
                 </span>
                 <span className="unready:invisible flex">
@@ -141,6 +137,6 @@ export function SetupSteps({
           </TwoColumns>
         </PageWidth>
       )}
-    </HeldSteps>
+    </StepPlayer>
   );
 }

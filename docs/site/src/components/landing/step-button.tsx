@@ -3,8 +3,8 @@ import { cn } from "@/lib/cn";
 
 /**
  * A button with a line above it, which is drawn over in the text color while the
- * button's step is the current one. In a held section the lines of the steps
- * before it stay drawn too.
+ * button's step is the current one. With motion the lines of the steps before it
+ * stay drawn too.
  */
 export function StepButton({
   children,
@@ -40,7 +40,7 @@ export function StepButton({
       {index < current ? (
         <span
           aria-hidden="true"
-          className="unready:invisible absolute -top-px left-0 held:block hidden h-[1.5px] w-full bg-current"
+          className="unready:invisible absolute -top-px left-0 moving:block hidden h-[1.5px] w-full bg-current"
         />
       ) : null}
       {children}

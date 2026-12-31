@@ -21,9 +21,7 @@ export function ThreeWays() {
             From 861 px up, a card in the column has its drawing next to its
             text instead of below it. */}
         <div
-          className="grid grid-cols-[minmax(0,1fr)] justify-items-center gap-5 [--offset:0px] [--rise:var(--ways,1)] min-[601px]:[--offset:56px] min-[1064px]:grid-cols-3 min-[1064px]:items-start min-[1064px]:justify-items-stretch"
-          data-scroll="ways"
-          suppressHydrationWarning
+          className="grid grid-cols-[minmax(0,1fr)] justify-items-center gap-5 [--offset:0px] min-[601px]:[--offset:56px] min-[1064px]:grid-cols-3 min-[1064px]:items-start min-[1064px]:justify-items-stretch"
         >
           {/* Tab scrolls to the first card before it has risen, so it needs more
               room to end up below the header. */}
@@ -98,11 +96,14 @@ function WayCard({
   return (
     <a
       className={cn(
-        "relative flex min-h-[456px] w-[calc(100%_-_2*var(--offset))] flex-col overflow-hidden rounded-[28px] px-[30px] pt-[30px] min-[861px]:max-[1064px]:min-h-[330px] min-[861px]:max-[1064px]:flex-row min-[861px]:max-[1064px]:gap-6 min-[1064px]:w-auto",
+        "landing-play-[1000ms] relative flex min-h-[456px] w-[calc(100%_-_2*var(--offset))] flex-col overflow-hidden rounded-[28px] px-[30px] pt-[30px] min-[861px]:max-[1064px]:min-h-[330px] min-[861px]:max-[1064px]:flex-row min-[861px]:max-[1064px]:gap-6 min-[1064px]:w-auto [--play-ease:var(--ease-landing)]",
         className
       )}
       data-autoplay
+      data-plays="0.9"
       href={href}
+      // The inline script can start it before React does.
+      suppressHydrationWarning
     >
       {/* The minimum height starts every drawing at the same place. Larger text
           pushes the drawing down instead of running under it. */}

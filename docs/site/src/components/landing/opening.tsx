@@ -23,16 +23,16 @@ export function Opening() {
           </ButtonLink>
         </div>
       </section>
-      {/* With motion, the scene is held in the window for 1,800 px of scroll. */}
+      {/* With motion, the blue card grows to fill the window. */}
       <Scene
-        className="relative mt-10 h-[940px] moving:h-[calc(100svh+1800px)] overflow-clip moving:overflow-visible"
-        data-scroll="layers"
+        className="landing-play-[2000ms] relative mt-10 h-[940px] moving:h-[calc(100svh+2*var(--fill-room))] overflow-clip moving:overflow-visible [--play-ease:cubic-bezier(0.35,0,0.15,1)]"
+        data-header-color="var(--color-landing-indigo)"
+        data-plays="0.7"
+        data-scroll="approach"
         description="A run page in Data Hub: who ran the plate, how it was measured, its two files, a plate map colored by absorbance, and three comments from the team."
       >
-        {/* As tall as the window without a phone's address bar, so the cards
-            still reach the bottom when the bar hides. */}
         <div
-          className="absolute moving:sticky inset-0 moving:top-0 moving:h-lvh"
+          className="absolute inset-0"
           data-scroll="cards"
           suppressHydrationWarning
         >

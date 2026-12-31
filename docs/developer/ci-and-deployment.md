@@ -202,7 +202,7 @@ The project's settings:
 
 Production deploys when `staging` is promoted to `production`, at the same moment as the web app changes the docs describe. Every other branch and pull request gets a preview deployment. `docs/site/vercel.json` sets `ignoreCommand` to `docs/site/scripts/vercel-ignore-build.sh`, which skips the build when nothing under `docs/site/`, `web/components/display/` or `web/microfrontends.json` changed since the last successful deployment. Changes to `docs/developer/` never rebuild the site, because the site does not render them.
 
-The folder `web/components/display/` holds the parts of the web app that the docs site can draw too, such as the plate map. `docs/site/package.json` links to it as `@data-hub/display`, so both sites run the same code. It also holds `step-logic.ts`, which picks the step that the docs landing page shows while a reader scrolls. Its tests are in `web/tests/unit/`, because the docs site has no test runner.
+The folder `web/components/display/` holds the parts of the web app that the docs site can draw too, such as the plate map. `docs/site/package.json` links to it as `@data-hub/display`, so both sites run the same code.
 
 - Files there may import only React and each other, because `@/` points to a different folder in each app. `web/tests/unit/display-imports.test.ts` checks this.
 - The docs site can import every `.tsx` file in the folder. A plain `.ts` file also needs its own line under `exports` in the folder's `package.json`.

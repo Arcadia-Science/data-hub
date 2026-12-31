@@ -10,26 +10,29 @@ const highlights = [
 export function AiAssistant() {
   return (
     <section
-      className="landing-fill mx-4 scroll-mt-5 rounded-[40px] bg-landing-violet pb-18 text-white [--focus-ring:#fff] moving:has-data-held:scroll-mt-0"
+      className="landing-fill mx-4 rounded-[40px] bg-landing-violet text-white [--focus-ring:#fff]"
+      data-header-color="var(--color-landing-violet)"
       data-scroll="fill"
-      id="agents"
       suppressHydrationWarning
     >
-      <AssistantSteps
-        heading={
-          <SectionHeading className="held:max-w-none max-w-[800px]">
-            Let your agent fetch and analyze any run
-          </SectionHeading>
-        }
-      />
-      <PageWidth className="landing-fill-content flex flex-col gap-12 pt-12 moving:[[data-held]+&]:pt-4">
-        <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-8 leading-normal">
-          {highlights.map((highlight) => (
-            <li key={highlight}>{highlight}</li>
-          ))}
-        </ul>
-        <GuideLink href="/docs/mcp">Connect your agent</GuideLink>
-      </PageWidth>
+      {/* A link to the section goes to its content, past the room above it. */}
+      <div className="scroll-mt-5 moving:scroll-mt-0 pb-18" id="agents">
+        <AssistantSteps
+          heading={
+            <SectionHeading>
+              Let your agent fetch and analyze any run
+            </SectionHeading>
+          }
+        />
+        <PageWidth className="landing-fill-content flex flex-col gap-12 pt-12">
+          <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-8 leading-normal">
+            {highlights.map((highlight) => (
+              <li key={highlight}>{highlight}</li>
+            ))}
+          </ul>
+          <GuideLink href="/docs/mcp">Connect your agent</GuideLink>
+        </PageWidth>
+      </div>
     </section>
   );
 }

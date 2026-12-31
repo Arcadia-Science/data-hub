@@ -1,6 +1,8 @@
 "use client";
 
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { watchInMiddle } from "./autoplay";
+import { whileMotionAllowed } from "./motion-setting";
 import {
   elapsedSeconds,
   findWells,
@@ -9,79 +11,102 @@ import {
   readings,
   showReading,
 } from "./plate-readings";
-import { useScrollFrame } from "./use-scroll-frame";
 
 const RUN_TIME = readings[LAST_READING].seconds;
 
-/** Limits `value` to 0 to 1. */
-function limit(value: number) {
-  return Math.min(1, Math.max(0, value));
-}
-
-/**
- * The reading to show for two parts of the scroll, each from 0 to 1. `layers` is
- * the part where the layers of the opening scene come together, and `held` is
- * the part where the scene is held in the window. The plate rewinds to its first
- * reading during `layers`, and plays to the last one in the second half of
- * `held`.
- */
-function readingAt(layers: number, held: number) {
-  if (held >= 0.5) {
-    return limit((held - 0.54) / 0.4) * LAST_READING;
-  }
-  const progress = limit(layers / 0.88);
-  const eased =
-    progress < 0.5 ? 4 * progress ** 3 : 1 - (2 - 2 * progress) ** 3 / 2;
-  return (1 - eased) * LAST_READING;
-}
+/** Milliseconds that the plate plays for. */
+const PLAY_TIME = 5000;
 
 /**
  * A plate map with the time slider of `PlateMapWithIndexSlider` in
- * `web/components/runs/plate-map-grid.tsx`. It shows the last reading, and with
- * motion the reading that belongs to the scroll position.
+ * `web/components/runs/plate-map-grid.tsx`. It shows the last reading. With
+ * motion it rewinds to the first one while the layers of the opening scene come
+ * together. Then it plays to the last one, once the reader has scrolled to it.
  */
 export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
   const plate = useRef<HTMLDivElement>(null);
   const fill = useRef<HTMLDivElement>(null);
   const handle = useRef<HTMLDivElement>(null);
   const time = useRef<HTMLSpanElement>(null);
-  const shown = useRef(LAST_READING);
 
-  function show(reading: number) {
-    if (!(plate.current && fill.current && handle.current && time.current)) {
+  useLayoutEffect(() => {
+    const plateBox = plate.current;
+    const scene = plateBox?.closest<HTMLElement>("[data-plays]");
+    if (!(plateBox && scene)) {
       return;
     }
-    shown.current = reading;
-    showReading(findWells(plate.current), reading);
-    const seconds = elapsedSeconds(reading);
-    // Both are as wide as the track, so this moves them along it.
-    const left = `translateX(${(seconds / RUN_TIME - 1) * 100}%)`;
-    fill.current.style.transform = left;
-    handle.current.style.transform = left;
-    time.current.textContent = formatElapsed(seconds);
-  }
+    const wells = findWells(plateBox);
 
-  useScrollFrame(
-    () => {
-      const scene = plate.current?.closest<HTMLElement>("[data-scroll=layers]");
-      const box = scene?.firstElementChild as HTMLElement | undefined;
-      if (!(scene && box)) {
+    const show = (reading: number) => {
+      if (!(fill.current && handle.current && time.current)) {
         return;
       }
-      const held = scene.offsetHeight - box.offsetHeight;
-      const { top } = scene.getBoundingClientRect();
-      // The same distance as `layers` in `landing-motion.ts`.
-      const layers = window.scrollY / (window.scrollY + top + held / 2);
-      const reading = readingAt(layers, -top / held);
-      return reading === shown.current ? undefined : () => show(reading);
-    },
-    () => show(LAST_READING)
-  );
+      showReading(wells, reading);
+      const seconds = elapsedSeconds(reading);
+      // Both are as wide as the track, so this moves them along it.
+      const left = `translateX(${(seconds / RUN_TIME - 1) * 100}%)`;
+      fill.current.style.transform = left;
+      handle.current.style.transform = left;
+      time.current.textContent = formatElapsed(seconds);
+    };
+
+    return whileMotionAllowed(
+      () => {
+        let frame = 0;
+        let stopWatching: (() => void) | undefined;
+
+        const play = (start: number, now: number) => {
+          const progress = Math.min(1, Math.max(0, (now - start) / PLAY_TIME));
+          show(progress * LAST_READING);
+          // The comments drop in along with it.
+          scene.style.setProperty("--playback", progress.toFixed(4));
+          if (progress < 1) {
+            frame = requestAnimationFrame((next) => play(start, next));
+          }
+        };
+
+        const rewind = () => {
+          const played = Number(
+            getComputedStyle(scene).getPropertyValue("--played")
+          );
+          show((1 - played) * LAST_READING);
+          if (played < 1) {
+            frame = requestAnimationFrame(rewind);
+            return;
+          }
+          stopWatching = watchInMiddle(plateBox, (isInMiddle) => {
+            if (isInMiddle) {
+              stopWatching?.();
+              frame = requestAnimationFrame((now) => play(now, now));
+            }
+          });
+        };
+
+        // The scene can have started before React did.
+        const start = () => {
+          if (scene.hasAttribute("data-played")) {
+            starting.disconnect();
+            frame = requestAnimationFrame(rewind);
+          }
+        };
+        const starting = new MutationObserver(start);
+        starting.observe(scene, { attributeFilter: ["data-played"] });
+        start();
+
+        return () => {
+          starting.disconnect();
+          stopWatching?.();
+          cancelAnimationFrame(frame);
+        };
+      },
+      () => show(LAST_READING)
+    );
+  }, []);
 
   return (
     <>
-      {/* The wells fade between colors, which would leave them behind the scroll
-          position. */}
+      {/* The wells fade between colors, which would leave them behind the
+          slider. */}
       <div
         className="landing-plate-timeline **:data-cell:transition-none"
         ref={plate}
