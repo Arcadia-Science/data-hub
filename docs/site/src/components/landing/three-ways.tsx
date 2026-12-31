@@ -11,7 +11,7 @@ export function ThreeWays() {
     <PageSection className="min-[941px]:pb-[100px]">
       <PageWidth className="flex flex-col gap-10 min-[601px]:gap-12 min-[941px]:gap-16">
         <SectionHeading className="text-center">
-          Open your runs three ways
+          Three ways to get to your data
         </SectionHeading>
         {/* From 1064 px up the cards are in a row and start at different
             heights: the second is 56 px above the first, and the third 56 px
@@ -26,8 +26,8 @@ export function ThreeWays() {
           <WayCard
             className="landing-rise-[140px] scroll-mt-40! bg-landing-indigo text-white min-[1064px]:mt-14"
             href="#web"
-            text="Check a run’s plate maps and images, then download the files you need."
-            title="In the browser"
+            text="Preview a run’s results, then download the files you need."
+            title="In your browser"
           >
             <div className="absolute top-0 left-[54px] w-[max(460px,100%)] rotate-[-7deg] rounded-2xl bg-card py-4 pr-4 pl-2">
               <PlateReplay>
@@ -38,16 +38,16 @@ export function ThreeWays() {
           <WayCard
             className="landing-rise-[220px] -left-(--offset) bg-landing-amber text-landing-ink min-[1064px]:left-0"
             href="#agents"
-            text="Ask how yesterday’s runs went, or have the agent download one for you."
-            title="Through an AI agent"
+            text="Have your agent find and download your data for you."
+            title="Through your agent"
           >
             <ChatReplay />
           </WayCard>
           <WayCard
             className="landing-rise-[300px] left-(--offset) bg-landing-magenta text-white min-[1064px]:left-0 min-[1064px]:mt-28"
             href="#api"
-            text="Ask the API for an instrument’s newest run and download it as a zip."
-            title="From a script"
+            text="Pull each new run into your analysis pipeline through the API."
+            title="From your pipeline"
           >
             <div className="absolute top-5 left-2.5 w-[max(520px,100%_+_40px)] rotate-[5deg] whitespace-nowrap rounded-2xl bg-landing-terminal px-6 py-[22px] font-mono text-[#f5f5f5] text-[14.5px] leading-[2] min-[861px]:max-[1064px]:top-1/2 min-[861px]:max-[1064px]:-translate-y-1/2">
               {/* The main steps of the script in `script-replay.tsx`, for one

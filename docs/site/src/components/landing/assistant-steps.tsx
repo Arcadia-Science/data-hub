@@ -11,17 +11,17 @@ import { StepPlayer } from "./step-player";
 
 const steps = [
   {
-    name: "Ask",
+    name: "Check Data Hub",
     description:
       "A chat asks for today’s runs on the Hina microscope, beside a list of instrument runs.",
   },
   {
-    name: "Find the run",
+    name: "Find the right run",
     description:
       "The agent finds run 20260315_091522_101, which stands out in the list of runs.",
   },
   {
-    name: "Download the files",
+    name: "Download its files",
     description:
       "The agent downloads the run. Its Brightfield, FITC, and TRITC images sit one above the other.",
   },
@@ -41,7 +41,7 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
   return (
     <StepPlayer className="pt-24" count={steps.length}>
       {({ showNext, showStep, step }) => (
-        <PageWidth className="landing-fill-content flex flex-col gap-8 narrow:gap-3.5">
+        <PageWidth className="flex flex-col gap-8 narrow:gap-3.5">
           {heading}
           <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] narrow:grid-cols-2 gap-5 narrow:gap-x-4 narrow:gap-y-0">
             {steps.map(({ name }, index) => (
