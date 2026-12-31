@@ -1,9 +1,17 @@
 "use client";
 
-import { useOpenFeedback } from "@arcadiascience/app-feedback-toolkit/react";
+import { useFeedback } from "@/components/feedback/feedback-provider";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 
 export function FeedbackMenuItem() {
-  const openFeedback = useOpenFeedback();
-  return <DropdownMenuItem onSelect={openFeedback}>Feedback</DropdownMenuItem>;
+  const feedback = useFeedback();
+  return (
+    <DropdownMenuItem
+      onFocus={feedback.preload}
+      onPointerEnter={feedback.preload}
+      onSelect={feedback.open}
+    >
+      Feedback
+    </DropdownMenuItem>
+  );
 }

@@ -1,26 +1,44 @@
 // An area with the attribute `data-autoplay` moves by itself while it is on
 // screen, for readers who allow motion.
 
-/**
- * Tells `onChange` when at least 15% of an element comes on screen, and when it
- * leaves again. Returns a function that stops watching.
- */
-export function watchOnScreen(
+function watch(
   element: Element,
-  onChange: (isOnScreen: boolean) => void
+  onChange: (isInView: boolean) => void,
+  options: IntersectionObserverInit
 ): () => void {
   const observer = new IntersectionObserver(
     (entries) => onChange(entries.at(-1)?.isIntersecting ?? false),
-    { threshold: 0.15 }
+    options
   );
   observer.observe(element);
   return () => observer.disconnect();
 }
 
 /**
- * Whether the reader is pointing at an area or has the keyboard focus in it. The
- * `landing-line` class pauses for the same reasons.
+ * Tells `onChange` when enough of an element comes on screen, and when it leaves
+ * again. That is 15% of it, unless `threshold` is another part. Returns a
+ * function that stops watching.
  */
+export function watchOnScreen(
+  element: Element,
+  onChange: (isOnScreen: boolean) => void,
+  threshold = 0.15
+): () => void {
+  return watch(element, onChange, { threshold });
+}
+
+/**
+ * The same for when an element reaches the middle fifth of the window. Unlike a
+ * part of the element, that also works for one that is taller than the window.
+ */
+export function watchInMiddle(
+  element: Element,
+  onChange: (isInMiddle: boolean) => void
+): () => void {
+  return watch(element, onChange, { rootMargin: "-40% 0px" });
+}
+
+/** Whether the reader is pointing at an area or has the keyboard focus in it. */
 export function isPaused(area: Element): boolean {
   const isHovered =
     window.matchMedia("(hover: hover)").matches && area.matches(":hover");

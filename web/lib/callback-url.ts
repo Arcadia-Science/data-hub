@@ -143,3 +143,12 @@ export function signInErrorPath(
   const safe = safeCallbackPath(callbackUrl);
   return fromLoginPage ? loginHref(safe) : safe;
 }
+
+/**
+ * Where a failed MCP OAuth sign-in goes. `search` is the login page's query,
+ * which holds the AI client's signed request. Without it, a second attempt
+ * signs the person in to the web app and never returns to the AI client.
+ */
+export function mcpSignInErrorPath(search: string): string {
+  return `${LOGIN_PATH}${returnAddressQuery(search)}`;
+}

@@ -1,0 +1,9 @@
+-- This migration changes nothing in the database, on purpose.
+--
+-- This version of the app stopped using three columns of
+-- "linear_integration_config": "start_factory", "factory_label_id", and
+-- "factory_origin". The previous version still reads them, so they stay for now
+-- and rolling back to it still works. A later migration drops them.
+--
+-- The snapshot for this migration already leaves the three columns out.
+-- Otherwise the next generated migration would drop them by surprise.

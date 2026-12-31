@@ -34,21 +34,24 @@
   --animate-accordion-up: accordion-up 200ms ease-out;
 }
 
-/* The landing page's bright colors and dark panels, the same in both themes. All
-   but `violet-deep`, `ink` and `terminal` are on the app's plate map scale,
-   `PLASMA_STOPS` in `web/components/display/plate-map-values.ts`. `purple` and
-   `yellow` are for small details only. */
+/* The landing page's bright colors and dark panels, the same in both themes. Text
+   is white on `indigo` and both violets, and `ink` on `amber`, `coral` and
+   `magenta`, where white is too faint. `purple` and `yellow` are for small details
+   only.
+
+   The plate maps don't use these. They have the app's own scale, `PLASMA_STOPS`
+   in `web/components/display/plate-map-values.ts`. */
 @theme {
-  --color-landing-amber: #fdca26;
-  --color-landing-coral: #ed7953;
-  --color-landing-indigo: #0d0887;
+  --color-landing-amber: #ffd467;
+  --color-landing-coral: #f69674;
+  --color-landing-indigo: #484caf;
   --color-landing-ink: #171717;
-  --color-landing-magenta: #bd3786;
-  --color-landing-purple: #7201a8;
+  --color-landing-magenta: #db6ea5;
+  --color-landing-purple: #9055ba;
   --color-landing-terminal: #161616;
-  --color-landing-violet: #46039f;
-  --color-landing-violet-deep: #2f0270;
-  --color-landing-yellow: #f0f921;
+  --color-landing-violet: #482d89;
+  --color-landing-violet-deep: #301b60;
+  --color-landing-yellow: #f1f474;
 }
 
 /* The web app's color names, for the landing page's drawings of the app and for

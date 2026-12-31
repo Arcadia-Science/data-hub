@@ -1,3 +1,4 @@
+import { appDescription, appHeadline } from "@/lib/shared";
 import { ButtonLink } from "./layout-parts";
 import { RunPage } from "./run-page";
 import { Scene } from "./scene";
@@ -5,34 +6,32 @@ import { Scene } from "./scene";
 export function Opening() {
   return (
     <>
-      <section className="flex flex-col items-center gap-6 px-6 pt-16 text-center">
-        <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,92px)] leading-[0.98] tracking-[-0.055em]">
-          Get your data off the instrument PC
+      <section className="flex flex-col items-center gap-6 px-5 pt-16 text-center min-[601px]:px-8">
+        <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,76px)] leading-[0.98] tracking-[-0.055em]">
+          {appHeadline}
         </h1>
-        <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal">
-          Data Hub uploads each file your lab instruments save and groups them
-          into runs. Find any run in the browser, from a script, or through an
-          AI assistant.
+        <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal min-[941px]:max-w-[820px] min-[941px]:text-2xl">
+          {appDescription}
         </p>
         <div className="flex flex-wrap justify-center gap-3">
-          <ButtonLink arrow href="/docs/set-up-an-instrument" variant="primary">
-            Set up an instrument
+          <ButtonLink arrow href="/docs/self-hosting" variant="primary">
+            Deploy Data Hub
           </ButtonLink>
           <ButtonLink href="/docs/overview" variant="outline">
             Browse the docs
           </ButtonLink>
         </div>
       </section>
-      {/* With motion, the scene is held in the window for 1,800 px of scroll. */}
+      {/* With motion, the blue card grows to fill the window. */}
       <Scene
-        className="relative mt-10 h-[940px] moving:h-[calc(100svh+1800px)] overflow-clip moving:overflow-visible"
-        data-scroll="layers"
-        description="A run page in Data Hub: who ran the plate, how it was measured, its two files, a plate map colored by absorbance, and a comment from a teammate."
+        className="landing-play-[2000ms] relative mt-10 h-[940px] moving:h-[calc(100svh+2*var(--fill-room))] overflow-clip moving:overflow-visible [--play-ease:cubic-bezier(0.35,0,0.15,1)]"
+        data-plays="0.7"
+        data-replays
+        data-scroll="approach"
+        description="A run page in Data Hub: who ran the plate, how it was measured, its two files, a plate map colored by absorbance, and three comments from the team."
       >
-        {/* As tall as the window without a phone's address bar, so the cards
-            still reach the bottom when the bar hides. */}
         <div
-          className="absolute moving:sticky inset-0 moving:top-0 moving:h-lvh"
+          className="absolute inset-0"
           data-scroll="cards"
           suppressHydrationWarning
         >

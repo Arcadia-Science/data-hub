@@ -1,6 +1,9 @@
 export const appName = "Data Hub";
+// The landing page's headline and the text under it. Search results and link
+// previews show them too.
+export const appHeadline = "An open-source data platform for lab instruments";
 export const appDescription =
-  "Data Hub automatically ingests, processes, and visualizes data from laboratory instruments. Learn how to install the watcher, manage API tokens, and onboard new instruments.";
+  "Data Hub uploads data from lab instrument PCs to your own cloud, so anyone in your lab can get to it from their browser or their agent.";
 export const docsRoute = "/docs";
 export const docsImageRoute = "/docs/og/docs";
 export const docsContentRoute = "/docs/llms.mdx/docs";

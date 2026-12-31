@@ -21,14 +21,14 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { AppBadge, PersonAvatar } from "./app-parts";
 import { KineticPlate } from "./kinetic-plate";
-import { alice, zoe } from "./people";
+import { alice, grace, type Person, zoe } from "./people";
 import { PlateTimeline } from "./plate-timeline";
 import { kineticRun } from "./runs";
 
 // The run page of `kineticRun`, drawn at 1120 x 720 px. Each part below is its
 // own layer at a fixed place on the page. With motion, a layer starts lifted off
-// the page by the height in its `landing-lift` class, and lands as the reader
-// scrolls.
+// the page by the height in its `landing-lift` class, and lands when the opening
+// scene plays.
 
 const RUN_ID = kineticRun.id;
 
@@ -264,22 +264,72 @@ function FileRow({
 
 function PlateLayer() {
   return (
-    <div className="landing-lift-[70px] absolute top-[288px] left-[236px] flex h-[416px] w-[540px] flex-col justify-between rounded-[14px] border bg-card pt-3 pr-4 pb-4 pl-2 dark:bg-muted">
+    <div className="landing-lift-[70px] absolute top-[294px] left-[236px] flex h-[410px] w-[540px] flex-col justify-between rounded-[14px] border bg-card pt-3 pr-4 pb-4 pl-2 dark:bg-muted">
       <PlateTimeline plateMap={<KineticPlate colorBar />} />
     </div>
   );
 }
 
-/** Rebuilds `web/components/runs/run-comment-item.tsx`. */
-function CommentLayer() {
+/**
+ * The comments, oldest first. The first is on the page from the start, and with
+ * motion the others drop in while the plate plays. What they say is true of the
+ * readings in `kinetic-plate.json`: H3 is the first well to change, and row C
+ * changes the least.
+ */
+function CommentsLayer() {
   return (
-    <div className="landing-lift-[150px] landing-shadow absolute top-[288px] left-[792px] flex w-[356px] flex-col gap-2 rounded-[14px] border bg-card p-4 text-sm leading-normal dark:bg-muted">
+    <div className="moving:transform-3d absolute top-[294px] left-[792px] flex w-[304px] flex-col gap-3">
+      <CommentCard
+        className="landing-lift-[150px]"
+        person={zoe}
+        time="4 minutes"
+      >
+        Logged {RUN_ID}. Samples stored in box E-5.
+      </CommentCard>
+      <CommentCard
+        className="landing-drop-[0.15]"
+        person={alice}
+        time="3 minutes"
+      >
+        H3 took off first, around hour 15.
+      </CommentCard>
+      <CommentCard
+        className="landing-drop-[0.5]"
+        person={grace}
+        time="2 minutes"
+      >
+        Row C barely grew. Let’s repeat it.
+      </CommentCard>
+    </div>
+  );
+}
+
+/** Rebuilds `web/components/runs/run-comment-item.tsx`. */
+function CommentCard({
+  children,
+  className,
+  person,
+  time,
+}: {
+  children: ReactNode;
+  className: string;
+  person: Person;
+  /** How long ago it was written. */
+  time: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "landing-shadow flex flex-col gap-2 rounded-[14px] border bg-card p-4 text-sm leading-normal dark:bg-muted",
+        className
+      )}
+    >
       <div className="flex items-center gap-2 text-muted-foreground">
-        <PersonAvatar person={zoe} />
-        <span className="font-medium text-foreground">{zoe.name}</span>4 minutes
-        ago
+        <PersonAvatar person={person} />
+        <span className="font-medium text-foreground">{person.name}</span>
+        {time} ago
       </div>
-      <p>Logged {RUN_ID}. Samples stored in box E-5.</p>
+      <p>{children}</p>
     </div>
   );
 }
@@ -293,7 +343,7 @@ export function RunPage() {
       <RunDetailsLayer />
       <FilesLayer />
       <PlateLayer />
-      <CommentLayer />
+      <CommentsLayer />
     </>
   );
 }

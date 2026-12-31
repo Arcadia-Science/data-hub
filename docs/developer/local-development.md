@@ -68,7 +68,7 @@ Explicitly **do not** set the following — leaving them unset is what makes the
 
 - `LAMBDA_FUNCTION_URL` — file reprocessing and "Download all" buttons surface a 503 / "Lambda not configured" message instead of trying to invoke a Function URL. With a URL set, reprocessing queues files and starts at most `PROCESSING_CONCURRENCY_LIMIT` (10 by default) at a time; see [The reprocess queue](lambda.md#the-reprocess-queue). `make dev` does not run the reprocess-queue cron, so queued files start when a file completes or fails, or when a later reprocess request finds a free slot.
 - `SLACK_BOT_TOKEN`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET` — Slack DM/OAuth features are disabled when unset and no admin has saved them under Settings > Integrations. The Settings > Notifications page renders a "Connect to Slack" button that is inert without a client ID and secret.
-- `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` — Google sign-in is unused locally; the non-production email/password path handles auth. Deployed environments need a real client, from [Create a Google OAuth client](first-time-deployment.md#create-a-google-oauth-client).
+- `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` / `ALLOWED_EMAIL_DOMAINS` — Google sign-in is unused locally; the non-production email/password path handles auth and checks none of these. Deployed environments need all three, from [Create a Google OAuth client](first-time-deployment.md#create-a-google-oauth-client) and [Choose who can sign in](first-time-deployment.md#choose-who-can-sign-in).
 - `AWS_ROLE_ARN` — Vercel OIDC federation is for production. The local AWS SDK falls back to the static credentials above.
 - `INTEGRATION_SECRETS_KEY` — only needed if you save a Slack or Linear secret from Settings. Generate 64 hex characters with `openssl rand -hex 32`. Without it, saving those secrets fails; reading a webhook URL that was stored as plaintext still works.
 
@@ -162,7 +162,7 @@ Some features depend on services that aren't running in this workflow. Each one 
 | Slack DM notifications / Connect to Slack | `console.warn` only; the "Connect to Slack" button redirects to Slack but the callback will error without credentials | Set `SLACK_BOT_TOKEN`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, or save them under Settings > Integrations |
 | Feedback | The account menu hides Feedback, and sending a report returns an error | An admin saves a Linear OAuth app under Settings > Integrations. See [Set up Linear](first-time-deployment.md#set-up-linear) |
 | Watcher uploads → Lambda → API loop | Not exercised end-to-end; the seed inserts the resulting rows directly. For Lambda-only smoke testing, see [Testing the Lambda end-to-end](#testing-the-lambda-end-to-end) below | [Test watchers](#test-watchers) cover the watcher and the API. Run the Lambda (`lambda.md`) for the rest |
-| Sign in with Google | The button still renders but OAuth callback will 4xx without `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` | `vercel env pull` per `getting-started.md` |
+| Sign in with Google | The button still renders but OAuth callback will 4xx without `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET`, and Data Hub refuses the sign-in without `ALLOWED_EMAIL_DOMAINS` | `vercel env pull` per `getting-started.md` |
 
 ## Testing the Lambda end-to-end
 

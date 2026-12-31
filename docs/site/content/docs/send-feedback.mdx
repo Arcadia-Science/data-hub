@@ -1,6 +1,6 @@
 ---
 title: Send feedback and see what’s new
-description: Report a bug or request a feature about Data Hub from the app or an AI assistant, follow the report’s status, and read the in-app changelog.
+description: Report a bug or request a feature about Data Hub from the app or an AI agent, follow the report’s status, and read the in-app changelog.
 contentType: How-to
 ---
 
@@ -62,23 +62,23 @@ The notification names the Linear status too, such as **Resolved (Done)** or **D
 
 You hear about a report once each time it closes. Moving the issue from one closed status to another doesn’t notify you again, but reopening and closing it does.
 
-## Send feedback from an AI assistant [#from-an-ai-assistant]
+## Send feedback from an AI agent [#from-an-ai-assistant]
 
-An AI assistant connected to Data Hub can send feedback for you, for example when a tool call fails. Assistants connect through [MCP](/docs/mcp), a standard way for AI assistants to use outside tools. The assistant shows you the draft first and sends it only after you agree.
+An AI agent connected to Data Hub can send feedback for you, for example when a tool call fails. Agents connect through [MCP](/docs/mcp), a standard way for AI agents to use outside tools. The agent shows you the draft first and sends it only after you agree.
 
-The assistant can also list the reports you sent and read one in full, by report ID or by Linear issue ID such as `ENG-1476`. The tools are listed under [MCP tools](/docs/mcp/tools).
+The agent can also list the reports you sent and read one in full, by report ID or by Linear issue ID such as `ENG-1476`. The tools are listed under [MCP tools](/docs/mcp/tools).
 
 Every report needs a person behind it, so only signed-in users can send feedback. API tokens can’t, and scripts that call `POST /api/v1/feedback` have to use a signed-in session.
 
 ## Who sees which reports [#who-sees-which-reports]
 
-Members see only the reports they sent. They can list them through the API or an AI assistant, without the Linear assignee, priority, or activity.
+Members see only the reports they sent. They can list them through the API or an AI agent, without the Linear assignee, priority, or activity.
 
 Admins review every report under **Settings → Feedback**:
 
 - **Open** and **Closed** are separate tabs.
-- Each row shows the Linear issue ID, status, label, priority, and assignee.
-- A report’s detail includes the Linear status changes and comments, and an **Open in Linear** link.
+- Reports are grouped by their Linear status. Each row shows the Linear issue ID, title, label, priority, reporter, assignee, and the date it was sent.
+- Choose a report to read it. Its window includes the Linear status changes and comments, an **Open in Linear** link, and buttons that copy the report as Markdown or copy a link to it.
 
 ![Settings Feedback page with Open and Closed tabs and a table of reports showing issue ID, title, reporter, and date](/images/feedback-review.webp)
 
@@ -94,4 +94,4 @@ A dot on your account button means there’s an entry you haven’t seen yet. Op
 
 ![Changelog window listing recent changes to Data Hub, newest first](/images/changelog-dialog.webp)
 
-To share an entry, open it and choose **Copy link**. Anyone signed in to your Data Hub who opens the link sees the Changelog with that entry open. Someone who isn’t signed in has to sign in first and then open the link again. An AI assistant connected to Data Hub [gives the same links](/docs/mcp#questions-about-data-hub) when it tells you what changed.
+To share an entry, open it and choose **Copy link**. Anyone signed in to your Data Hub who opens the link sees the Changelog with that entry open. Someone who isn’t signed in has to sign in first and then open the link again. An AI agent connected to Data Hub [gives the same links](/docs/mcp#questions-about-data-hub) when it tells you what changed.

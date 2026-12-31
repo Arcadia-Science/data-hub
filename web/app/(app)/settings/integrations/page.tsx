@@ -11,8 +11,11 @@ import {
 } from "@/components/settings/settings-section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { auth } from "@/lib/auth";
-import { feedback } from "@/lib/feedback";
-import { slackIntegrationStatus } from "@/lib/integrations/status";
+import { feedback, viewerById } from "@/lib/feedback";
+import {
+  linearIntegrationStatus,
+  slackIntegrationStatus,
+} from "@/lib/integrations/status";
 import { getSlackAppConfigForAdmin } from "@/lib/slack/app-config";
 import { getSlackChannelConfigForAdmin } from "@/lib/slack/channel-config";
 
@@ -42,7 +45,7 @@ export default async function IntegrationsSettingsPage() {
       <SettingsSection title="Services">
         <SettingsCard className="divide-y">
           <Suspense fallback={<IntegrationRowsSkeleton />}>
-            <IntegrationRows />
+            <IntegrationRows userId={session.user.id} />
           </Suspense>
         </SettingsCard>
       </SettingsSection>
@@ -50,9 +53,10 @@ export default async function IntegrationsSettingsPage() {
   );
 }
 
-async function IntegrationRows() {
-  const [linearConfigured, slackApp, slackChannel] = await Promise.all([
-    feedback.isConfigured(),
+async function IntegrationRows({ userId }: { userId: string }) {
+  const viewer = await viewerById(userId);
+  const [linear, slackApp, slackChannel] = await Promise.all([
+    feedback.linear.getSetup(viewer),
     getSlackAppConfigForAdmin(),
     getSlackChannelConfigForAdmin(),
   ]);
@@ -63,7 +67,9 @@ async function IntegrationRows() {
         description="Feedback sent from Data Hub becomes Linear issues."
         href="/settings/integrations/linear"
         name="Linear"
-        status={linearConfigured ? "connected" : "not-set-up"}
+        status={
+          linear.ok ? linearIntegrationStatus(linear.setup) : "not-set-up"
+        }
       />
       <IntegrationRow
         description="Direct messages to people, and posts about new runs to a team channel."

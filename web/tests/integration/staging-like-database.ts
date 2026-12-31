@@ -111,7 +111,7 @@ export async function seedStagingLikeDatabase(db: Db, origin: string) {
   return { admin, bob, person, secondAdmin };
 }
 
-// A session, and the tokens of an AI assistant that was connected in it.
+// A session, and the tokens of an AI agent that was connected in it.
 async function connectAssistant(db: Db, userId: string): Promise<void> {
   const createdAt = new Date();
   const expiresAt = new Date(createdAt.getTime() + 24 * 60 * 60_000);

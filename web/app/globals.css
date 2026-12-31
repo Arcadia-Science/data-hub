@@ -1,7 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@arcadiascience/app-feedback-toolkit/styles.css";
 
 @custom-variant dark (&:is(.dark *));
 

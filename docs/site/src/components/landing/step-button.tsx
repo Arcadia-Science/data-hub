@@ -3,11 +3,8 @@ import { cn } from "@/lib/cn";
 
 /**
  * A button with a line above it, which is drawn over in the text color while the
- * button's step or tab is the current one. In a held section the lines of the
- * steps before it stay drawn too.
- *
- * The caller says what kind of button it is to screen readers, with
- * `aria-current` for a step or `aria-pressed` for a tab.
+ * button's step is the current one. With motion the lines of the steps before it
+ * stay drawn too.
  */
 export function StepButton({
   children,
@@ -17,11 +14,11 @@ export function StepButton({
   onLineEnd,
   ...props
 }: Omit<ComponentProps<"button">, "type"> & {
-  /** The current step or tab, counted from 0. */
+  /** The current step, counted from 0. */
   current: number;
-  /** This button's own step or tab. */
+  /** This button's own step. */
   index: number;
-  /** Runs when the line has filled by itself, to show the next step or tab. */
+  /** Runs when the line has filled by itself, to show the next step. */
   onLineEnd: () => void;
 }) {
   return (
@@ -36,14 +33,14 @@ export function StepButton({
       {index === current ? (
         <span
           aria-hidden="true"
-          className="landing-line unready:invisible absolute -top-px left-0 h-0.5 w-full bg-current"
+          className="landing-line unready:invisible absolute -top-px left-0 h-[1.5px] w-full bg-current"
           onAnimationEnd={onLineEnd}
         />
       ) : null}
       {index < current ? (
         <span
           aria-hidden="true"
-          className="unready:invisible absolute -top-px left-0 held:block hidden h-0.5 w-full bg-current"
+          className="unready:invisible absolute -top-px left-0 moving:block hidden h-[1.5px] w-full bg-current"
         />
       ) : null}
       {children}

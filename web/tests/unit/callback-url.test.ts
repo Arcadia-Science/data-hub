@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   loginHref,
   loginPageCallbackPath,
+  mcpSignInErrorPath,
   safeCallbackPath,
   signInErrorPath,
 } from "@/lib/callback-url";
@@ -146,5 +147,17 @@ describe("signInErrorPath", () => {
       "/runs/a?tab=files"
     );
     expect(signInErrorPath("/", false)).toBe("/");
+  });
+});
+
+describe("mcpSignInErrorPath", () => {
+  it("keeps the signed request and drops the last error", () => {
+    const signed =
+      "client_id=x&redirect_uri=http%3A%2F%2F127.0.0.1%2Fcb&ba_param=client_id&ba_param=redirect_uri&sig=a%2Fb%3D";
+    expect(
+      mcpSignInErrorPath(
+        `?${signed}&error=account_not_allowed&error_description=account_not_allowed`
+      )
+    ).toBe(`/login?${signed}`);
   });
 });

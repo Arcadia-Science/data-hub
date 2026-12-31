@@ -1,19 +1,18 @@
 /**
- * Places everything on the landing page that follows the scroll position. It
- * writes how far each scene has come onto the scene as a CSS variable, which
- * the scene's classes turn into movement. It also decides which sections can
- * be held in the window, and when the header is see-through.
+ * Moves the landing page as the reader scrolls. The page itself always scrolls
+ * freely. Most scenes play by themselves, over a fixed time: this adds
+ * `data-played` to a scene once the reader has scrolled to it, and the scene's
+ * classes do the rest. Only the opening scene follows the scroll position,
+ * while it grows to fill the window. A scene with `data-replays` goes back to its
+ * start once the reader has scrolled back up past it, and plays again on the way
+ * down.
  *
  * An inline script runs a copy of this function until React has started, so the
  * page is right the first time it is drawn. The copy is the function's own
  * source, so nothing in here can come from outside it, not even an import.
  */
 export function landingMotion(root: HTMLElement) {
-  // The header, and a small gap below the content of a held section.
-  const HEADER_AND_GAP = 92;
-
   const limit = (value: number) => Math.min(1, Math.max(0, value));
-  const easeOut = (progress: number) => 1 - (1 - progress) ** 3;
   const easeInOut = (progress: number) =>
     progress < 0.5 ? 4 * progress ** 3 : 1 - (2 - 2 * progress) ** 3 / 2;
 
@@ -24,79 +23,39 @@ export function landingMotion(root: HTMLElement) {
       getComputedStyle(root).getPropertyValue("--landing-height")
     );
 
-  // The progress of an element whose top is `top` away from the top of the
-  // window. It starts at `from` window heights and takes `distance` of them.
-  const enter = (top: number, height: number, from: number, distance: number) =>
-    limit((from * height - top) / (distance * height));
+  // How far a scene has grown, from 0 to 1. It starts when its top is 80% down
+  // the window, and is done when its top is at the top of the window.
+  const grow = (top: number, height: number) =>
+    limit((0.8 * height - top) / (0.8 * height));
 
-  // The height of the box that stays in place while an element is held, which is
-  // its first child. The browser can draw a frame before it has read that far.
-  const boxHeight = (element: HTMLElement) =>
-    (element.firstElementChild as HTMLElement | null)?.offsetHeight ?? 0;
-
-  // Each scene's name in `data-scroll` is also the name of its CSS variable.
-  const scenes: Record<
-    string,
-    (top: number, height: number, element: HTMLElement) => number
-  > = {
-    cards: (top, height) => easeInOut(enter(top, height, 0.8, 0.8)),
-    // The first half of the scroll that the opening scene is held for.
-    layers: (top, _height, element) => {
-      const held = element.offsetHeight - boxHeight(element);
-      return easeInOut(limit(-top / (held / 2)));
-    },
-    statement: (top, height) => enter(top, height, 0.85, 0.6),
-    files: (top, height) => easeInOut(enter(top, height, 0.85, 0.6)),
-    ways: (top, height) => easeOut(enter(top, height, 1, 0.75)),
-    windows: (top, height) => easeOut(enter(top, height, 0.8, 0.7)),
-    stack: (top, height) => easeInOut(enter(top, height, 0.8, 0.6)),
+  // Each name in `data-scroll` is also the name of a CSS variable.
+  const followers: Record<string, (top: number, height: number) => number> = {
+    // While the cards grow, the run page moves to its place at a steady pace.
+    approach: grow,
+    cards: (top, height) => easeInOut(grow(top, height)),
   };
 
   const findAll = (selector: string) =>
     Array.from(root.querySelectorAll<HTMLElement>(selector));
 
-  /**
-   * Finds out which sections fit the window. Content that is too tall is scaled
-   * down: all of it in a wide window, and only its scene in a narrow one. If it
-   * has to get too small for that, the section isn't held.
-   */
-  const fitHeldSections = (height: number) => {
-    const isWide = window.matchMedia("(min-width: 941px)").matches;
-    for (const section of findAll("[data-steps]")) {
-      const content = section.querySelector<HTMLElement>("[data-held-content]");
-      const scene = section.querySelector<HTMLElement>("[data-held-scene]");
-      if (!(content && scene)) {
-        continue;
-      }
-      // The content is measured with its held layout, at full size.
-      section.style.removeProperty("--fit");
-      section.dataset.held = "true";
-      const scaled = isWide ? content : scene;
-      const fixed = content.offsetHeight - scaled.offsetHeight;
-      const fit = (height - HEADER_AND_GAP - fixed) / scaled.offsetHeight;
-      if (fit >= (isWide ? 0.7 : 0.5)) {
-        section.style.setProperty("--fit", String(Math.min(1, fit)));
-      } else {
-        delete section.dataset.held;
-      }
+  // How far an element is below the top of the window, before any movement. A
+  // card that has yet to rise is drawn lower than that.
+  const layoutTop = (element: HTMLElement) => {
+    let top = -window.scrollY;
+    let box: HTMLElement | null = element;
+    while (box) {
+      top += box.offsetTop;
+      box = box.offsetParent as HTMLElement | null;
     }
+    return top;
   };
 
-  // The window that the sections were last fitted to.
-  let fittedFor = "";
-
   /**
-   * Reads the layout and returns a function that writes the changes. Reading
-   * comes first for the whole page, so the browser lays it out once per frame.
+   * Places everything for the current scroll position. All reads come before all
+   * writes, so the browser lays out the page once.
    */
-  const measure = () => {
+  const place = () => {
     const height = windowHeight();
-    const isLoading = document.readyState === "loading";
-    const size = [window.innerWidth, height, document.fonts.status].join(" ");
-    if (isLoading || size !== fittedFor) {
-      fittedFor = isLoading ? "" : size;
-      fitHeldSections(height);
-    }
 
     const progress = findAll("[data-scroll]").map((element) => {
       const name = element.dataset.scroll as string;
@@ -104,27 +63,39 @@ export function landingMotion(root: HTMLElement) {
       return {
         element,
         name: `--${name}`,
-        value: scenes[name](top, height, element).toFixed(4),
+        value: followers[name](top, height).toFixed(4),
       };
     });
 
-    // The header is see-through while the opening scene or the AI assistant
-    // section is held, until its box starts to move.
-    const isHeaderClear = findAll(
-      "[data-scroll=layers], [data-clears-header][data-held]"
-    ).some((element) => {
-      const { bottom, top } = element.getBoundingClientRect();
-      return top <= 1 && bottom >= boxHeight(element) - 1;
-    });
+    // `data-plays` is how far down the window a scene's top is when it starts,
+    // as a part of the window's height. Nothing starts before the first scroll.
+    const reached =
+      window.scrollY > 0
+        ? findAll("[data-plays]:not([data-played])").filter(
+            (element) =>
+              layoutTop(element) < Number(element.dataset.plays) * height
+          )
+        : [];
 
-    return () => {
-      for (const { element, name, value } of progress) {
-        if (element.style.getPropertyValue(name) !== value) {
-          element.style.setProperty(name, value);
-        }
+    // A scene with `data-replays` returns to its start when it is below the
+    // window again. At the top of the page it does so in view, because the opening
+    // scene never gets below the window.
+    const returned = findAll("[data-replays][data-played]").filter(
+      (element) => window.scrollY <= 0 || layoutTop(element) >= height
+    );
+
+    for (const { element, name, value } of progress) {
+      if (element.style.getPropertyValue(name) !== value) {
+        element.style.setProperty(name, value);
       }
-      root.toggleAttribute("data-header-clear", isHeaderClear);
-    };
+    }
+    for (const element of reached) {
+      element.toggleAttribute("data-played", true);
+    }
+    for (const element of returned) {
+      element.toggleAttribute("data-returning", true);
+      element.removeAttribute("data-played");
+    }
   };
 
   /**
@@ -151,27 +122,21 @@ export function landingMotion(root: HTMLElement) {
   const turnOn = (state: "on" | "waiting") => {
     keepPlace(() => {
       root.dataset.motion = state;
-      measure()();
+      place();
     });
   };
 
   /** Puts back the finished page. */
   const turnOff = () => {
-    fittedFor = "";
     keepPlace(() => {
       root.dataset.motion = "off";
-      root.removeAttribute("data-header-clear");
       for (const element of findAll("[data-scroll]")) {
         element.style.removeProperty(`--${element.dataset.scroll}`);
-      }
-      for (const section of findAll("[data-steps]")) {
-        section.style.removeProperty("--fit");
-        section.dataset.held = "true";
       }
     });
   };
 
-  return { measure, turnOff, turnOn };
+  return { place, turnOff, turnOn };
 }
 
 /**
@@ -190,7 +155,7 @@ export function startLandingMotion(
   const isWaiting = () => root.dataset.motion === "waiting";
   const placeEveryFrame = () => {
     if (isWaiting()) {
-      motion.measure()();
+      motion.place();
       requestAnimationFrame(placeEveryFrame);
     }
   };

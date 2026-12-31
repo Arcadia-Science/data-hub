@@ -1,5 +1,6 @@
 // The one-word status that Settings → Integrations shows for each service.
 
+import type { LinearSetup } from "@arcadiascience/app-feedback-toolkit/server";
 import type {
   PlainFieldStatus,
   SecretFieldStatus,
@@ -38,4 +39,31 @@ export function slackIntegrationStatus({
   }
   const appReady = botToken.set && clientId.set && clientSecret.set;
   return appReady || channelConfigured ? "connected" : "not-set-up";
+}
+
+/**
+ * Linear counts as set up once a team is saved, because feedback is off until
+ * then. The package's own `connection` says "connected" as soon as the
+ * credentials are saved. It needs attention when Data Hub is refusing Linear's
+ * updates, or can't read a saved secret anymore.
+ */
+export function linearIntegrationStatus({
+  clientSecret,
+  connection,
+  team,
+  webhookSecret,
+}: Pick<
+  LinearSetup,
+  "clientSecret" | "connection" | "team" | "webhookSecret"
+>): IntegrationStatus {
+  if (!team) {
+    return "not-set-up";
+  }
+  const unreadable = [clientSecret, webhookSecret].some(
+    (secret) => secret.source === "unreadable"
+  );
+  if (unreadable || connection === "needs_attention") {
+    return "needs-attention";
+  }
+  return connection === "connected" ? "connected" : "not-set-up";
 }

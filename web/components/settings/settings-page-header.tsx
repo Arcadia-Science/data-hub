@@ -62,12 +62,8 @@ export function SettingsPageHeader({
   );
 }
 
-/**
- * "Integrations / Slack" above a page one level down. `SettingsPageHeader`
- * shows it for a `parent`. A page whose package draws its own title uses it
- * on its own.
- */
-export function SettingsBreadcrumb({
+/** "Integrations / Slack" above the title of a page one level down. */
+function SettingsBreadcrumb({
   parent,
   title,
 }: {

@@ -107,10 +107,17 @@ function MarkdownBody({
   );
 }
 
-export function CommentMarkdown({ body }: { body: string }) {
+export function CommentMarkdown({
+  body,
+  className,
+}: {
+  body: string;
+  className?: string;
+}) {
   return (
     <MarkdownBody
       body={body}
+      className={className}
       components={{
         ...blockComponents,
         a: ({ node: _node, ...props }) => (

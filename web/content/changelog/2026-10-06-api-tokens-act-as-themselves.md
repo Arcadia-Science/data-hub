@@ -7,7 +7,7 @@ Anything an API token does is now recorded under the token's name, not under a p
 
 Tokens can still post comments. A token can edit and delete only the comments it posted.
 
-Tokens can no longer claim runs, send feedback, or review feedback. These need a signed-in person, so the `runs:attribute` and `feedback:admin` scopes are gone and have been removed from existing tokens. Signed-in AI assistants are not affected.
+Tokens can no longer claim runs, send feedback, or review feedback. These need a signed-in person, so the `runs:attribute` and `feedback:admin` scopes are gone and have been removed from existing tokens. Signed-in AI agents are not affected.
 
 Creating a token no longer asks which person it belongs to, and `POST /api/v1/tokens` rejects `user_id`. The **Created by** column on the Tokens page shows who made each token. Tokens created before this change show the person they belonged to.
 

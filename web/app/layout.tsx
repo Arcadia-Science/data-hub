@@ -1,4 +1,4 @@
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Inter } from "next/font/google";
 
 import "@/app/globals.css";
 import { Analytics } from "@vercel/analytics/next";
@@ -13,7 +13,7 @@ import { ViewerTimeZoneProvider } from "@/components/viewer-time-zone-provider";
 import { cn } from "@/lib/utils";
 import { getViewerTimeZone } from "@/lib/viewer-timezone";
 
-const fontSans = Geist({ subsets: ["latin"], variable: "--font-sans" });
+const fontSans = Inter({ subsets: ["latin"], variable: "--font-sans" });
 
 const fontMono = Geist_Mono({
   subsets: ["latin"],

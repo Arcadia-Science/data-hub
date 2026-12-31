@@ -12,8 +12,8 @@ const READING_TIME = 260;
 const REST = 9;
 
 /**
- * Plays the readings of a plate map over and over, until the area around it
- * loses its `data-autoplay`.
+ * Plays the readings of a plate map over and over, while it is on screen. It
+ * pauses with the `data-autoplay` area around it.
  */
 export function PlateReplay({ children }: { children: ReactNode }) {
   const plate = useRef<HTMLDivElement>(null);
@@ -34,14 +34,7 @@ export function PlateReplay({ children }: { children: ReactNode }) {
     };
 
     const playNext = () => {
-      if (!area.hasAttribute("data-autoplay")) {
-        clearInterval(timer);
-        finish();
-        return;
-      }
-      // The plate is transparent while another tab is selected.
-      const isVisible = element.checkVisibility({ opacityProperty: true });
-      if (isVisible && !isPaused(area)) {
+      if (!isPaused(area)) {
         turn = (turn + 1) % (LAST_READING + 1 + REST);
         if (turn <= LAST_READING) {
           showReading(wells, turn);
