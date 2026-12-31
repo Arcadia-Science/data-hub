@@ -19,15 +19,17 @@ function limit(value: number) {
 }
 
 /**
- * The reading to show at a point in the scroll that holds the opening scene,
- * from 0 to 1. The plate rewinds to its first reading while the layers come
- * together, and then plays to the last one.
+ * The reading to show for two parts of the scroll, each from 0 to 1. `layers` is
+ * the part where the layers of the opening scene come together, and `held` is
+ * the part where the scene is held in the window. The plate rewinds to its first
+ * reading during `layers`, and plays to the last one in the second half of
+ * `held`.
  */
-function readingAt(held: number) {
+function readingAt(layers: number, held: number) {
   if (held >= 0.5) {
     return limit((held - 0.54) / 0.4) * LAST_READING;
   }
-  const progress = limit((held - 0.08) / 0.36);
+  const progress = limit(layers / 0.88);
   const eased =
     progress < 0.5 ? 4 * progress ** 3 : 1 - (2 - 2 * progress) ** 3 / 2;
   return (1 - eased) * LAST_READING;
@@ -67,7 +69,10 @@ export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
         return;
       }
       const held = scene.offsetHeight - box.offsetHeight;
-      const reading = readingAt(-scene.getBoundingClientRect().top / held);
+      const { top } = scene.getBoundingClientRect();
+      // The same distance as `layers` in `landing-motion.ts`.
+      const layers = window.scrollY / (window.scrollY + top + held / 2);
+      const reading = readingAt(layers, -top / held);
       return reading === shown.current ? undefined : () => show(reading);
     },
     () => show(LAST_READING)

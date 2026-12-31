@@ -47,7 +47,7 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
     >
       {({ showNext, showStep, step }) => (
         <PageWidth
-          className="flex flex-col gap-12 held-narrow:gap-2.5 held:gap-8 held-wide:[zoom:var(--fit)]"
+          className="landing-fill-content flex flex-col gap-12 held-narrow:gap-2.5 held:gap-8 held-wide:[zoom:var(--fit)]"
           data-held-content
         >
           {heading}

@@ -2,16 +2,18 @@
 // screen, for readers who allow motion.
 
 /**
- * Tells `onChange` when at least 15% of an element comes on screen, and when it
- * leaves again. Returns a function that stops watching.
+ * Tells `onChange` when enough of an element comes on screen, and when it leaves
+ * again. That is 15% of it, unless `threshold` is another part. Returns a
+ * function that stops watching.
  */
 export function watchOnScreen(
   element: Element,
-  onChange: (isOnScreen: boolean) => void
+  onChange: (isOnScreen: boolean) => void,
+  threshold = 0.15
 ): () => void {
   const observer = new IntersectionObserver(
     (entries) => onChange(entries.at(-1)?.isIntersecting ?? false),
-    { threshold: 0.15 }
+    { threshold }
   );
   observer.observe(element);
   return () => observer.disconnect();

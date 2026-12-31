@@ -1,3 +1,4 @@
+import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { githubUrl } from "@/lib/shared";
@@ -37,8 +38,14 @@ const layers = [
 
 export function OpenSource() {
   return (
-    <section className="mx-4 mb-4 overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]">
-      <PageWidth className="py-18">
+    // With motion it is at least as tall as the window, so that it can fill it.
+    <section
+      className="landing-fill mx-4 moving:flex moving:min-h-svh flex-col justify-center overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]"
+      data-clears-header
+      data-scroll="fill"
+      suppressHydrationWarning
+    >
+      <PageWidth className="landing-fill-content py-18">
         <TwoColumns className="items-center">
           <div className="flex flex-col gap-7">
             <h2 className="text-balance font-medium text-[clamp(40px,5.2vw,76px)] leading-none tracking-[-0.05em]">
@@ -174,7 +181,6 @@ const MAGENTA = "var(--color-landing-magenta)";
 const CORAL = "var(--color-landing-coral)";
 const AMBER = "var(--color-landing-amber)";
 const YELLOW = "var(--color-landing-yellow)";
-const DARK_GRAY = "#3a3a3a";
 
 const WEB_APP_WELLS = [
   [INDIGO, INDIGO, PURPLE, MAGENTA, CORAL, AMBER],
@@ -190,68 +196,130 @@ function WebAppLayer() {
       <div className="grid grid-rows-[18px_34px_minmax(0,1fr)] gap-3.5">
         <span className="w-[70%] rounded-[5px] bg-landing-ink" />
         <span className="rounded-lg bg-[#e6e6e6]" />
-        <Tiles className="gap-1 rounded-sm" rows={WEB_APP_WELLS} />
+        <div className="grid h-full grid-cols-6 gap-1 *:rounded-sm">
+          {WEB_APP_WELLS.flatMap((row, rowIndex) =>
+            row.map((color, columnIndex) => (
+              <span
+                // biome-ignore lint/suspicious/noArrayIndexKey: the wells never move, and colors repeat.
+                key={`${rowIndex}-${columnIndex}`}
+                style={{ backgroundColor: color }}
+              />
+            ))
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-// The width of the second column in each row of the drawn database table.
-const DATABASE_ROWS = [90, 120, 70, 110, 84, 100];
+// The first three are the runs that the files are sorted into further up the
+// page.
+const DATABASE_ROWS = [
+  { id: "RUN001", files: 3, status: "bg-white/85" },
+  { id: "RUN002", files: 3, status: "bg-white/85" },
+  { id: "RUN003", files: 3, status: "bg-white/85" },
+  { id: "RUN004", files: 96, status: "bg-landing-coral" },
+  { id: "RUN005", files: 1, status: "bg-white/85" },
+];
 
+/** A table of runs. */
 function DatabaseLayer() {
+  const row =
+    "grid grid-cols-[88px_68px_minmax(0,1fr)] *:flex *:items-center *:pl-2.5";
   return (
-    <div className="flex h-full flex-col justify-between">
-      {DATABASE_ROWS.map((width) => (
+    <div className="grid h-full grid-rows-6 overflow-hidden rounded-[10px] border-[1.5px] border-white/35 font-mono text-base text-white">
+      <div
+        className={cn(
+          row,
+          "divide-x-[1.5px] divide-landing-ink/25 bg-landing-amber font-semibold text-landing-ink"
+        )}
+      >
+        <span>run_id</span>
+        <span>files</span>
+        <span>status</span>
+      </div>
+      {DATABASE_ROWS.map(({ files, id, status }) => (
         <div
-          className="grid h-3.5 gap-3 *:rounded-sm"
-          key={width}
-          style={{ gridTemplateColumns: `26px ${width}px 1fr` }}
+          className={cn(
+            row,
+            "divide-x-[1.5px] divide-white/35 border-white/35 border-t-[1.5px]"
+          )}
+          key={id}
         >
-          <span className="bg-landing-amber" />
-          <span className="bg-white/85" />
-          <span className="bg-white/35" />
+          <span>{id}</span>
+          <span>{files}</span>
+          <span>
+            <span className={cn("h-2.5 w-[46px] rounded-full", status)} />
+          </span>
         </div>
       ))}
     </div>
   );
 }
 
-const STORAGE_TILES = [
-  [DARK_GRAY, AMBER, DARK_GRAY, DARK_GRAY],
-  [MAGENTA, DARK_GRAY, DARK_GRAY, AMBER],
-  [DARK_GRAY, YELLOW, DARK_GRAY, DARK_GRAY],
-  [PURPLE, DARK_GRAY, DARK_GRAY, MAGENTA],
-];
-
+/**
+ * Raw files, which a Lambda turns into results. The layer above covers the
+ * corner at the top right, so the Lambda is below the middle.
+ */
 function StorageLayer() {
-  return <Tiles className="gap-3 rounded-lg" rows={STORAGE_TILES} />;
+  return (
+    <div className="flex h-full justify-between">
+      <div className="flex flex-col justify-between">
+        <StoredFile color="#fff">CSV</StoredFile>
+        <StoredFile color="#fff">TIF</StoredFile>
+        <StoredFile color="#fff">CSV</StoredFile>
+      </div>
+      <div className="flex items-center gap-0.5 pt-24 text-white">
+        <ArrowRight className="size-6" strokeWidth={3} />
+        <svg className="size-16 text-landing-ink" viewBox="0 0 64 64">
+          <title>Lambda</title>
+          <rect fill={AMBER} height="64" rx="16" width="64" />
+          <path
+            d="M22 16h3.5c2.4 0 3.8 1 4.7 3.4L38 43.6c.8 2.4 2.2 3.4 4.6 3.4H44M32.6 27.5 21 47"
+            fill="none"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="5.5"
+          />
+        </svg>
+        <ArrowRight className="size-6" strokeWidth={3} />
+      </div>
+      <div className="flex flex-col justify-between">
+        <StoredFile color={MAGENTA} />
+        <StoredFile color={CORAL} />
+        <StoredFile color={PURPLE} />
+      </div>
+    </div>
+  );
 }
 
-/** A grid of colored tiles. Its corner radius is the tiles' radius. */
-function Tiles({
-  className,
-  rows,
-}: {
-  className: string;
-  rows: readonly (readonly string[])[];
-}) {
+/** A page with a folded corner. It has its file type on it, or else a chart. */
+function StoredFile({ children, color }: { children?: string; color: string }) {
   return (
-    <div
-      className={cn("grid h-full *:rounded-[inherit]", className)}
-      style={{
-        gridTemplateColumns: `repeat(${rows[0].length}, minmax(0, 1fr))`,
-      }}
-    >
-      {rows.flatMap((row, rowIndex) =>
-        row.map((color, columnIndex) => (
-          <span
-            // biome-ignore lint/suspicious/noArrayIndexKey: the tiles never move, and colors repeat.
-            key={`${rowIndex}-${columnIndex}`}
-            style={{ backgroundColor: color }}
-          />
-        ))
+    <svg className="h-[70px] w-[60px]" viewBox="0 0 60 70">
+      <title>{children ?? "Result"}</title>
+      <path
+        d="M7 0H42L60 18V63a7 7 0 0 1-7 7H7a7 7 0 0 1-7-7V7a7 7 0 0 1 7-7Z"
+        fill={color}
+      />
+      <path d="M42 0V13a5 5 0 0 0 5 5H60Z" fill="#000" fillOpacity="0.28" />
+      {children ? (
+        <text
+          className="fill-landing-ink font-mono font-semibold text-[17px]"
+          textAnchor="middle"
+          x="30"
+          y="54"
+        >
+          {children}
+        </text>
+      ) : (
+        <path
+          d="M15.5 56V46M25.5 56V34M35.5 56V41M45.5 56V28"
+          stroke="#fff"
+          strokeWidth="7"
+        />
       )}
-    </div>
+    </svg>
   );
 }

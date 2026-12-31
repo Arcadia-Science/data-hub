@@ -16,10 +16,10 @@ export default function HomePage() {
       <Setup />
       <ThreeWays />
       <WebApp />
-      <ApiScripts />
       <AiAssistant />
-      <Guides />
+      <ApiScripts />
       <OpenSource />
+      <Guides />
     </main>
   );
 }

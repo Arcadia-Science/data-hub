@@ -40,16 +40,35 @@ export function landingMotion(root: HTMLElement) {
     (top: number, height: number, element: HTMLElement) => number
   > = {
     cards: (top, height) => easeInOut(enter(top, height, 0.8, 0.8)),
-    // The first half of the scroll that the opening scene is held for.
+    // From the top of the page to halfway through the scroll that the opening
+    // scene is held for. It has no slow start, so the first scroll shows.
     layers: (top, _height, element) => {
       const held = element.offsetHeight - boxHeight(element);
-      return easeInOut(limit(-top / (held / 2)));
+      const end = window.scrollY + top + held / 2;
+      return Math.sin((limit(window.scrollY / end) * Math.PI) / 2);
+    },
+    // The part of that scroll in which the plate plays forward. The same part as
+    // in `plate-timeline.tsx`.
+    playback: (_top, _height, element) => {
+      const scene = element.closest<HTMLElement>("[data-scroll=layers]");
+      if (!scene) {
+        return 1;
+      }
+      const held = scene.offsetHeight - boxHeight(scene);
+      const position = -scene.getBoundingClientRect().top / held;
+      return limit((position - 0.54) / 0.4);
     },
     statement: (top, height) => enter(top, height, 0.85, 0.6),
     files: (top, height) => easeInOut(enter(top, height, 0.85, 0.6)),
     ways: (top, height) => easeOut(enter(top, height, 1, 0.75)),
-    windows: (top, height) => easeOut(enter(top, height, 0.8, 0.7)),
     stack: (top, height) => easeInOut(enter(top, height, 0.8, 0.6)),
+    // It grows until its top is at the top of the window, like `cards`. It
+    // shrinks over the same distance, once its end has come into the window.
+    fill: (top, height, element) => {
+      const end = top + element.offsetHeight;
+      const left = limit((height - end) / (0.8 * height));
+      return easeInOut(Math.min(enter(top, height, 0.8, 0.8), 1 - left));
+    },
   };
 
   const findAll = (selector: string) =>
@@ -110,12 +129,25 @@ export function landingMotion(root: HTMLElement) {
 
     // The header is see-through while the opening scene or the AI assistant
     // section is held, until its box starts to move.
-    const isHeaderClear = findAll(
+    const isHeldBelow = findAll(
       "[data-scroll=layers], [data-clears-header][data-held]"
     ).some((element) => {
       const { bottom, top } = element.getBoundingClientRect();
       return top <= 1 && bottom >= boxHeight(element) - 1;
     });
+
+    // The open source section isn't held. The header is see-through from when it
+    // fills the window until its end is behind the header, unless the section is
+    // taller than the window.
+    const headerHeight = root.querySelector("header")?.offsetHeight ?? 0;
+    const isFilledBelow = findAll(
+      "[data-clears-header]:not([data-steps])"
+    ).some((element) => {
+      const { bottom, top } = element.getBoundingClientRect();
+      const fits = element.offsetHeight <= window.innerHeight + 1;
+      return fits && top <= 1 && bottom > headerHeight;
+    });
+    const isHeaderClear = isHeldBelow || isFilledBelow;
 
     return () => {
       for (const { element, name, value } of progress) {

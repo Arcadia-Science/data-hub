@@ -53,12 +53,23 @@
 @theme {
   --ease-landing: cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-landing-rise: landing-rise 400ms both;
+  --animate-landing-toolbar: landing-toolbar 200ms ease-out both;
 }
 
 @keyframes landing-rise {
   from {
     opacity: 0;
     transform: translateY(10px);
+  }
+}
+
+/* The toolbar below the runs table. It takes up its room bit by bit, so that what
+   is below it doesn't jump down. */
+@keyframes landing-toolbar {
+  from {
+    margin-bottom: -5rem;
+    opacity: 0;
+    transform: translateY(16px);
   }
 }
 
@@ -70,14 +81,15 @@
 
 /* The plate map of the opening scene and its slider. They are drawn at the last
    reading, and only React can show another one. So until it has started they are
-   hidden from a reader who comes back to a place further down the scene. */
+   hidden from a reader who comes back to a place further down the scene. Up to
+   0.2 the plate has barely rewound, so an early scroll doesn't hide it. */
 @utility landing-plate-timeline {
   [data-motion="waiting"] & {
-    opacity: clamp(0, 1 - var(--layers, 0) * 1000, 1);
+    opacity: clamp(0, (0.2 - var(--layers, 0)) * 1000, 1);
   }
 }
 
-/* The line above the current step or tab. When it moves by itself it fills in
+/* The line above the current step. When it moves by itself it fills in
    4.2 seconds, and the next step comes when it is full. `isPaused` in
    `autoplay.ts` has the same pauses as here. In a held section the line follows
    the scroll position instead. */
@@ -104,11 +116,42 @@
   }
 }
 
+/* The check mark of the last step, while that step is the current one. No step
+   comes after it, so its mark waits until the line above it is full. Where the
+   steps follow each other by themselves it stays hidden, because they start over
+   when the line is full. */
+@utility landing-last-check {
+  opacity: 1;
+
+  [data-motion="on"] [data-autoplay]:not([data-held]) & {
+    opacity: 0;
+  }
+
+  @variant held {
+    opacity: clamp(0, (var(--line, 1) - 0.998) * 1000, 1);
+  }
+}
+
 /* A layer of the opening scene, lifted off the page by the given height until
    the layers have come together. */
 @utility landing-lift-* {
   @variant moving {
     transform: translateZ(calc((1 - var(--layers, 1)) * --value([length])));
+  }
+}
+
+/* A comment that drops onto the run page. It starts once the plate has played as
+   far as the given number, from 0 to 1, and takes a quarter of the playback. */
+@utility landing-drop-* {
+  @variant moving {
+    --left: clamp(
+      0,
+      1 - (var(--playback, 1) - --value([number])) / 0.25,
+      1
+    );
+    opacity: calc((1 - var(--left)) * 2);
+    transform: translateY(calc(var(--left) * var(--left) * -32px))
+      translateZ(calc(var(--left) * var(--left) * 120px));
   }
 }
 
@@ -141,6 +184,28 @@
   @variant moving {
     transform: scaleX(calc(1 / var(--card-width)));
     perspective: 2200px;
+  }
+}
+
+/* A bright section that fills the window while the reader is in it. It comes in
+   as a card with 5% margins and round corners, and goes out as one. It always
+   has its full width and is only clipped to the card, so nothing in it is laid
+   out again and links to it stay right. */
+@utility landing-fill {
+  @variant moving {
+    --unfilled: calc(1 - var(--fill, 1));
+    margin-inline: 0;
+    border-radius: 0;
+    clip-path: inset(
+      0 calc(var(--unfilled) * 5%) round calc(var(--unfilled) * 40px)
+    );
+  }
+}
+
+/* What is in such a section. It is as much smaller as the card is narrower. */
+@utility landing-fill-content {
+  @variant moving {
+    scale: calc(0.9 + 0.1 * var(--fill, 1));
   }
 }
 
@@ -212,7 +277,7 @@
   }
 }
 
-/* How a drawing changes from one step or tab to the next. */
+/* How a drawing changes from one step to the next. */
 @utility landing-move {
   transition:
     transform 800ms var(--ease-landing),

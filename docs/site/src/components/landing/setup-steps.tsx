@@ -1,6 +1,8 @@
 "use client";
 
+import { Check } from "lucide-react";
 import type { ReactNode } from "react";
+import { cn } from "@/lib/cn";
 import { HeldSteps } from "./held-steps";
 import { PageWidth, TwoColumns } from "./layout-parts";
 import { Scene } from "./scene";
@@ -12,8 +14,6 @@ export interface SetupStep {
   name: string;
   /** The instrument's status badge, under the window. */
   status: ReactNode;
-  /** Where the step happens. */
-  where: string;
   window: ReactNode;
 }
 
@@ -34,6 +34,19 @@ function windowStyle(offset: number) {
     transform: `translateY(${offset * 26}px) scale(${1 + offset * 0.06})`,
     zIndex: 10 + offset,
   };
+}
+
+/**
+ * How the check mark of a step looks. It takes up room before the step is done
+ * too, so the name next to it never moves.
+ */
+function checkClass(index: number, step: number, lastStep: number) {
+  if (index < step) {
+    return "opacity-100";
+  }
+  return index === step && step === lastStep
+    ? "landing-last-check"
+    : "opacity-0";
 }
 
 export function SetupSteps({
@@ -64,7 +77,7 @@ export function SetupSteps({
             <div className="flex flex-col gap-9 held-narrow:gap-2.5">
               {heading}
               <ol>
-                {steps.map(({ name, where }, index) => (
+                {steps.map(({ name }, index) => (
                   <li key={name}>
                     <StepButton
                       aria-current={index === step ? "step" : undefined}
@@ -75,13 +88,16 @@ export function SetupSteps({
                       onLineEnd={showNext}
                     >
                       <span
-                        className={`text-[19px] unready:text-fd-muted-foreground tracking-[-0.02em] ${index === step ? "" : "text-fd-muted-foreground"}`}
+                        className={cn(
+                          "text-[19px] unready:text-fd-muted-foreground tracking-[-0.02em] ready:transition-colors",
+                          index > step && "text-fd-muted-foreground"
+                        )}
                       >
                         {name}
                       </span>
-                      <span className="font-normal text-fd-muted-foreground text-sm">
-                        {where}
-                      </span>
+                      <Check
+                        className={`unready:invisible size-5 ready:transition-opacity ${checkClass(index, step, lastStep)}`}
+                      />
                     </StepButton>
                   </li>
                 ))}
