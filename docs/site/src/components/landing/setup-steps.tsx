@@ -77,7 +77,7 @@ export function SetupSteps({
                   <li key={name}>
                     <StepButton
                       aria-current={index === step ? "step" : undefined}
-                      className="grid narrow:min-h-11 min-h-16 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 narrow:py-1 py-3.5"
+                      className="grid min-h-16 narrow:min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-4 narrow:py-1 py-3.5"
                       current={step}
                       index={index}
                       onClick={() => showStep(index)}
@@ -125,7 +125,7 @@ export function SetupSteps({
               >
                 {newRun}
               </div>
-              <div className="landing-shadow absolute narrow:inset-x-3 inset-x-7 bottom-7 narrow:bottom-4 z-20 flex flex-wrap narrow:flex-nowrap items-center justify-between gap-3 narrow:gap-2 rounded-xl border bg-card narrow:p-3 px-5 py-[18px]">
+              <div className="landing-shadow absolute inset-x-7 narrow:inset-x-3 bottom-7 narrow:bottom-4 z-20 flex flex-wrap narrow:flex-nowrap items-center justify-between gap-3 narrow:gap-2 rounded-xl border bg-card narrow:p-3 px-5 py-[18px]">
                 <span className="narrow:truncate font-medium narrow:text-sm">
                   {instrument}
                 </span>

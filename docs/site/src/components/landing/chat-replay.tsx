@@ -97,7 +97,7 @@ export function ChatReplay() {
   }, []);
 
   return (
-    <div className="min-[861px]:max-[1064px]:absolute min-[861px]:max-[1064px]:inset-0 flex flex-col min-[861px]:max-[1064px]:justify-center gap-3 pb-5.5 min-[861px]:max-[1064px]:pb-[30px] text-[15.5px] text-landing-ink leading-[1.45]">
+    <div className="flex flex-col gap-3 pb-5.5 text-[15.5px] text-landing-ink leading-[1.45] min-[861px]:max-[1064px]:absolute min-[861px]:max-[1064px]:inset-0 min-[861px]:max-[1064px]:justify-center min-[861px]:max-[1064px]:pb-[30px]">
       <p className="max-w-[280px] self-end rounded-[18px] rounded-br-[4px] bg-landing-ink px-[17px] py-3.5 text-white">
         Check on my runs from yesterday.
       </p>
@@ -106,7 +106,7 @@ export function ChatReplay() {
           is cut off below the tool call until the runs are found. */}
       <div
         className={cn(
-          "w-full max-w-[340px] bg-white in-data-[motion=waiting]:opacity-0 px-3.5 font-mono text-[13px] transition-[opacity,clip-path] duration-400 ease-landing",
+          "w-full max-w-[340px] bg-white px-3.5 font-mono text-[13px] in-data-[motion=waiting]:opacity-0 transition-[opacity,clip-path] duration-400 ease-landing",
           written < TOOL_CALL && "opacity-0",
           written < RESULT
             ? "[clip-path:inset(0_0_calc(100%_-_38px)_0_round_12px)]"

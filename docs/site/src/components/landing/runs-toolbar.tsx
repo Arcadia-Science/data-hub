@@ -43,9 +43,8 @@ export function filterRuns(
   runs: readonly DashboardRun[],
   { dateRange, statuses }: RunFilters
 ) {
-  const range: { from?: Date; to?: Date } | undefined = DATE_RANGES.find(
-    ({ id }) => id === dateRange
-  );
+  const range: { from?: Date; id: string; to?: Date } | undefined =
+    DATE_RANGES.find(({ id }) => id === dateRange);
   const from = range?.from?.getTime() ?? Number.NEGATIVE_INFINITY;
   const to = range?.to?.getTime() ?? Number.POSITIVE_INFINITY;
   return runs.filter(({ startedAt, status }) => {

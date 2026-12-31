@@ -278,7 +278,7 @@ function PlateLayer() {
  */
 function CommentsLayer() {
   return (
-    <div className="absolute top-[294px] left-[792px] flex w-[304px] moving:transform-3d flex-col gap-3">
+    <div className="moving:transform-3d absolute top-[294px] left-[792px] flex w-[304px] flex-col gap-3">
       <CommentCard
         className="landing-lift-[150px]"
         person={zoe}

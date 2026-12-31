@@ -48,7 +48,7 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
               <li key={name}>
                 <StepButton
                   aria-current={index === step ? "step" : undefined}
-                  className="narrow:min-h-11 min-h-14 border-white/32 narrow:text-[15px] text-lg"
+                  className="min-h-14 narrow:min-h-11 border-white/32 narrow:text-[15px] text-lg"
                   current={step}
                   index={index}
                   onClick={() => showStep(index)}
@@ -63,7 +63,7 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
             <TwoColumns className="gap-6 narrow:gap-2.5 min-[941px]:gap-6">
               <Chat step={step} />
               <div
-                className="@container relative narrow:h-[390px] narrow:min-h-0 min-h-[520px] overflow-hidden rounded-3xl bg-landing-violet-deep"
+                className="@container relative narrow:h-[390px] min-h-[520px] narrow:min-h-0 overflow-hidden rounded-3xl bg-landing-violet-deep"
                 data-steps-drawing
               >
                 <RunList step={step} />
@@ -81,7 +81,7 @@ function Chat({ step }: { step: number }) {
   return (
     // In a narrow window it is short and shows only the newest messages, so that
     // the drawing below it is in the window too.
-    <div className="flex narrow:h-[188px] narrow:min-h-0 min-h-[520px] flex-col narrow:justify-end gap-3.5 narrow:overflow-hidden rounded-3xl border bg-card narrow:p-4 p-[26px] narrow:text-[14.5px] leading-normal unready:*:invisible narrow:*:shrink-0">
+    <div className="flex narrow:h-[188px] min-h-[520px] narrow:min-h-0 flex-col narrow:justify-end gap-3.5 narrow:overflow-hidden rounded-3xl border bg-card narrow:p-4 p-[26px] narrow:text-[14.5px] leading-normal unready:*:invisible narrow:*:shrink-0">
       <Question>
         Any runs on the Hina microscope today? Check Data Hub for me.
       </Question>

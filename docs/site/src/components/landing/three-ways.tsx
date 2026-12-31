@@ -20,9 +20,7 @@ export function ThreeWays() {
             to the right. On a phone they fill the column, with no offset.
             From 861 px up, a card in the column has its drawing next to its
             text instead of below it. */}
-        <div
-          className="grid grid-cols-[minmax(0,1fr)] justify-items-center gap-5 [--offset:0px] min-[601px]:[--offset:56px] min-[1064px]:grid-cols-3 min-[1064px]:items-start min-[1064px]:justify-items-stretch"
-        >
+        <div className="grid grid-cols-[minmax(0,1fr)] justify-items-center gap-5 [--offset:0px] min-[1064px]:grid-cols-3 min-[1064px]:items-start min-[1064px]:justify-items-stretch min-[601px]:[--offset:56px]">
           {/* Tab scrolls to the first card before it has risen, so it needs more
               room to end up below the header. */}
           <WayCard
@@ -51,7 +49,7 @@ export function ThreeWays() {
             text="Ask the API for an instrument’s newest run and download it as a zip."
             title="From a script"
           >
-            <div className="absolute top-5 min-[861px]:max-[1064px]:top-1/2 left-2.5 min-[861px]:max-[1064px]:-translate-y-1/2 w-[max(520px,100%_+_40px)] rotate-[5deg] whitespace-nowrap rounded-2xl bg-landing-terminal px-6 py-[22px] font-mono text-[#f5f5f5] text-[14.5px] leading-[2]">
+            <div className="absolute top-5 left-2.5 w-[max(520px,100%_+_40px)] rotate-[5deg] whitespace-nowrap rounded-2xl bg-landing-terminal px-6 py-[22px] font-mono text-[#f5f5f5] text-[14.5px] leading-[2] min-[861px]:max-[1064px]:top-1/2 min-[861px]:max-[1064px]:-translate-y-1/2">
               {/* The main steps of the script in `script-replay.tsx`, for one
                   instrument, and what that script prints. `url` is the
                   instrument's address. */}
@@ -96,7 +94,7 @@ function WayCard({
   return (
     <a
       className={cn(
-        "landing-play-[1000ms] relative flex min-h-[456px] w-[calc(100%_-_2*var(--offset))] flex-col overflow-hidden rounded-[28px] px-[30px] pt-[30px] min-[861px]:max-[1064px]:min-h-[330px] min-[861px]:max-[1064px]:flex-row min-[861px]:max-[1064px]:gap-6 min-[1064px]:w-auto [--play-ease:var(--ease-landing)]",
+        "landing-play-[1000ms] relative flex min-h-[456px] w-[calc(100%_-_2*var(--offset))] flex-col overflow-hidden rounded-[28px] px-[30px] pt-[30px] [--play-ease:var(--ease-landing)] min-[1064px]:w-auto min-[861px]:max-[1064px]:min-h-[330px] min-[861px]:max-[1064px]:flex-row min-[861px]:max-[1064px]:gap-6",
         className
       )}
       data-autoplay
@@ -107,7 +105,7 @@ function WayCard({
     >
       {/* The minimum height starts every drawing at the same place. Larger text
           pushes the drawing down instead of running under it. */}
-      <div className="min-h-[174px] min-[861px]:max-[1064px]:w-[320px] shrink-0 pb-3">
+      <div className="min-h-[174px] shrink-0 pb-3 min-[861px]:max-[1064px]:w-[320px]">
         <h3 className="font-medium text-3xl leading-[1.3] tracking-[-0.035em]">
           {title}
         </h3>

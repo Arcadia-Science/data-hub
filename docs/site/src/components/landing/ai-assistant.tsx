@@ -16,7 +16,7 @@ export function AiAssistant() {
       suppressHydrationWarning
     >
       {/* A link to the section goes to its content, past the room above it. */}
-      <div className="scroll-mt-5 moving:scroll-mt-0 pb-18" id="agents">
+      <div className="moving:scroll-mt-0 scroll-mt-5 pb-18" id="agents">
         <AssistantSteps
           heading={
             <SectionHeading>

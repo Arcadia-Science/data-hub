@@ -11,8 +11,8 @@ export function Opening() {
         </h1>
         <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal">
           Data Hub uploads the files your lab instruments save and groups them
-          into runs. Find any run in the browser, through an AI agent, or
-          from a script.
+          into runs. Find any run in the browser, through an AI agent, or from a
+          script.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <ButtonLink arrow href="/docs/self-hosting" variant="primary">

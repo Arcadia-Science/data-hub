@@ -55,13 +55,16 @@ export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
         let frame = 0;
         let stopWatching: (() => void) | undefined;
 
-        const play = (start: number, now: number) => {
-          const progress = Math.min(1, Math.max(0, (now - start) / PLAY_TIME));
+        const play = (startTime: number, now: number) => {
+          const progress = Math.min(
+            1,
+            Math.max(0, (now - startTime) / PLAY_TIME)
+          );
           show(progress * LAST_READING);
           // The comments drop in along with it.
           scene.style.setProperty("--playback", progress.toFixed(4));
           if (progress < 1) {
-            frame = requestAnimationFrame((next) => play(start, next));
+            frame = requestAnimationFrame((next) => play(startTime, next));
           }
         };
 

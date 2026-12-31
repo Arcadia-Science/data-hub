@@ -14,7 +14,7 @@ export function PageSection({
   return (
     <section
       className={cn(
-        "scroll-mt-[54px] py-14 min-[601px]:scroll-mt-[38px] min-[601px]:py-18 min-[941px]:scroll-mt-5 min-[941px]:py-[90px]",
+        "scroll-mt-[54px] py-14 min-[601px]:scroll-mt-[38px] min-[941px]:scroll-mt-5 min-[601px]:py-18 min-[941px]:py-[90px]",
         className
       )}
       {...props}

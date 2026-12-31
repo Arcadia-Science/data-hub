@@ -109,7 +109,7 @@ export function RunsTable() {
                   its text is a bit smaller, so that no column is cut off. In a much
                   narrower one it scrolls sideways, as it does in the app. Columns
                   that are as wide as their text have their width in `em`. */}
-              <table className="w-full min-w-[63.25rem] table-fixed whitespace-nowrap text-left text-sm @min-[59.625rem]:min-w-0 @min-[59.625rem]:text-[0.8125rem] @min-[63.375rem]:text-sm [&_td]:px-1.5 [&_td]:py-2 [&_th]:px-1.5 [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4">
+              <table className="w-full @min-[59.625rem]:min-w-0 min-w-[63.25rem] table-fixed whitespace-nowrap text-left @min-[59.625rem]:text-[0.8125rem] @min-[63.375rem]:text-sm text-sm [&_td]:px-1.5 [&_td]:py-2 [&_th]:px-1.5 [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4">
                 <thead>
                   <tr className="border-b [&>th]:h-10 [&>th]:font-medium">
                     <td className="w-10">
@@ -304,7 +304,7 @@ function RunRow({
 }) {
   const { Icon, className, describe, label } = STATUSES[run.status];
   return (
-    <tr className="border-b moving:animate-landing-rise last:border-b-0">
+    <tr className="moving:animate-landing-rise border-b last:border-b-0">
       <td>
         <Checkbox
           checked={isSelected}
