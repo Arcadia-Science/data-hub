@@ -24,7 +24,9 @@ export const metadata: Metadata = {
     siteName: appName,
     type: "website",
     locale: "en_US",
-    url: siteUrl,
+    // Next resolves "./" to the current page. Some sites build link previews
+    // from this URL, and the bare domain is the product app, not the docs.
+    url: "./",
   },
   twitter: {
     card: "summary_large_image",
