@@ -41,12 +41,18 @@
 @custom-variant ready ([data-ready] &);
 
 /* The room above and below the content of a bright section. The section is taller
-   than the window by both together, so it stays full for that much scroll. */
+   than the window by both together, so it stays full for that much scroll. An
+   upright window has less, because there the content is small for the window's
+   height and has more of the color around it already. */
 :is([data-motion="waiting"], [data-motion="on"]) {
   --fill-room: 15svh;
 
   @media (width >= 701px) {
     --fill-room: min(25svh, 225px);
+  }
+
+  @media (orientation: portrait) {
+    --fill-room: 8svh;
   }
 }
 
@@ -202,13 +208,17 @@
     flex-direction: column;
     justify-content: center;
     min-height: calc(100svh + 2 * var(--fill-room));
-    padding-block: 60px;
+    padding-block: 32px;
     --unfilled: calc(1 - var(--fill, 1));
     margin-inline: 0;
     border-radius: 0;
     clip-path: inset(
       0 calc(var(--unfilled) * 5%) round calc(var(--unfilled) * 40px)
     );
+
+    @media (width >= 601px) {
+      padding-block: 60px;
+    }
   }
 }
 

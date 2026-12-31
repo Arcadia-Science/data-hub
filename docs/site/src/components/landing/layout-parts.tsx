@@ -3,12 +3,31 @@ import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
+/**
+ * A plain section, with less room above and below it in a narrow window. A link
+ * to it always ends up with 110 px above its content, clear of the header.
+ */
+export function PageSection({
+  className,
+  ...props
+}: ComponentProps<"section">) {
+  return (
+    <section
+      className={cn(
+        "scroll-mt-[54px] py-14 min-[601px]:scroll-mt-[38px] min-[601px]:py-18 min-[941px]:scroll-mt-5 min-[941px]:py-[90px]",
+        className
+      )}
+      {...props}
+    />
+  );
+}
+
 /** Keeps a section's content at the page's width. */
 export function PageWidth({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "mx-auto w-full max-w-[1392px] px-5 min-[941px]:px-8",
+        "mx-auto w-full max-w-[1392px] px-5 min-[601px]:px-8",
         className
       )}
       {...props}

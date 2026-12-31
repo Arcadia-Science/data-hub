@@ -66,7 +66,7 @@ export function SetupSteps({
   const lastStep = steps.length - 1;
 
   return (
-    <StepPlayer className="pt-[70px] pb-20" count={steps.length}>
+    <StepPlayer count={steps.length}>
       {({ showNext, showStep, step }) => (
         <PageWidth>
           <TwoColumns className="items-center narrow:gap-3.5">

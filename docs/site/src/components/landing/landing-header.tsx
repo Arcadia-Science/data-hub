@@ -26,7 +26,7 @@ export function LandingHeader() {
     //
     // In front of a bright section it has that section's color, which
     // `landing-motion.ts` sets.
-    <header className="sticky top-0 z-40 flex items-center justify-between gap-2 bg-(--header-color,var(--color-fd-background)) px-3 py-2.5 shadow-[0_-1px_0_var(--header-color,var(--color-fd-background))] min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
+    <header className="sticky top-0 z-40 flex items-center justify-between gap-2 bg-(--header-color,var(--color-fd-background)) px-5 py-2.5 shadow-[0_-1px_0_var(--header-color,var(--color-fd-background))] max-[360px]:px-3 min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
       <Link
         className={`${GROUP_CLASS} gap-2.5 pr-4 pl-3 text-[17px] tracking-[-0.02em]`}
         href={docsRoute}

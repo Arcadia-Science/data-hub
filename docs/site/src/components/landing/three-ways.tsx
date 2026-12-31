@@ -2,14 +2,14 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { ChatReplay } from "./chat-replay";
 import { KineticPlate } from "./kinetic-plate";
-import { PageWidth, SectionHeading } from "./layout-parts";
+import { PageSection, PageWidth, SectionHeading } from "./layout-parts";
 import { PlateReplay } from "./plate-replay";
 import { kineticRun } from "./runs";
 
 export function ThreeWays() {
   return (
-    <section className="pt-[90px] pb-[100px]">
-      <PageWidth className="flex flex-col gap-16">
+    <PageSection className="min-[941px]:pb-[100px]">
+      <PageWidth className="flex flex-col gap-10 min-[601px]:gap-12 min-[941px]:gap-16">
         <SectionHeading className="text-center">
           Open your runs three ways
         </SectionHeading>
@@ -75,7 +75,7 @@ export function ThreeWays() {
           </WayCard>
         </div>
       </PageWidth>
-    </section>
+    </PageSection>
   );
 }
 

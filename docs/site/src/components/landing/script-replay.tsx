@@ -123,7 +123,10 @@ export function ScriptReplay() {
   }, []);
 
   return (
-    <div className="relative min-h-[620px]" ref={scene}>
+    <div
+      className="relative min-h-[634px] min-[601px]:min-h-[620px]"
+      ref={scene}
+    >
       <CodeWindow isShown={shown >= CODE} />
       <Scene description="The script runs in a terminal and saves the run as 260710_OD595_kinetic_EEE.zip, with one raw file and one processed file.">
         <TerminalWindow hasSaved={shown >= SAVED} isShown={shown >= TERMINAL} />
@@ -200,7 +203,7 @@ function ZipCard({ isShown }: { isShown: boolean }) {
     <div
       className={cn(
         CARD_CLASS,
-        "top-[590px] left-0 flex rotate-[-3deg] items-center gap-3.5 rounded-2xl border bg-card py-4 pr-5 pl-4 min-[601px]:top-[520px] min-[601px]:left-9",
+        "top-[538px] left-0 flex rotate-[-3deg] items-center gap-3.5 rounded-2xl border bg-card py-4 pr-5 pl-4 min-[601px]:top-[520px] min-[601px]:left-9",
         !isShown && "translate-y-12 rotate-[4deg] scale-95 opacity-0"
       )}
     >

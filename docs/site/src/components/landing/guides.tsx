@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { PageWidth, SectionHeading } from "./layout-parts";
+import { PageSection, PageWidth, SectionHeading } from "./layout-parts";
 
 const guides = [
   {
@@ -24,8 +24,8 @@ const guides = [
 
 export function Guides() {
   return (
-    <section className="pt-[90px] pb-14 min-[601px]:pb-22">
-      <PageWidth className="flex flex-col gap-14">
+    <PageSection className="min-[941px]:pb-22">
+      <PageWidth className="flex flex-col gap-10 min-[601px]:gap-12 min-[941px]:gap-14">
         <SectionHeading className="text-center">
           Start with a guide
         </SectionHeading>
@@ -44,6 +44,6 @@ export function Guides() {
           ))}
         </div>
       </PageWidth>
-    </section>
+    </PageSection>
   );
 }

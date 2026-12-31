@@ -39,8 +39,8 @@ export function FileSorting() {
     // Its rounded top corners are drawn over the blue of the opening scene. With
     // motion that blue goes on for 40 px below the scene. Without it, the section
     // moves up over the scene instead, where there is room below the run page.
-    <section className="relative z-2 -mt-10 moving:mt-0 rounded-t-[40px] bg-fd-background pt-[130px] pb-[110px]">
-      <PageWidth className="flex flex-col gap-18">
+    <section className="relative z-2 -mt-10 moving:mt-0 rounded-t-[40px] bg-fd-background pt-20 pb-14 min-[601px]:pt-24 min-[601px]:pb-18 min-[941px]:pt-[130px] min-[941px]:pb-[110px]">
+      <PageWidth className="flex flex-col gap-10 min-[601px]:gap-12 min-[941px]:gap-18">
         <h2
           className="landing-play-[2200ms] max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em] [--play-ease:linear]"
           data-plays="0.8"

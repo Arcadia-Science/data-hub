@@ -5,7 +5,7 @@ import { Scene } from "./scene";
 export function Opening() {
   return (
     <>
-      <section className="flex flex-col items-center gap-6 px-6 pt-16 text-center">
+      <section className="flex flex-col items-center gap-6 px-5 pt-16 text-center min-[601px]:px-8">
         <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,92px)] leading-[0.98] tracking-[-0.055em]">
           Get your data off the instrument PC
         </h1>

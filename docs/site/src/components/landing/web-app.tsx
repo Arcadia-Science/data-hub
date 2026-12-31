@@ -1,9 +1,14 @@
-import { GuideLink, PageWidth, SectionHeading } from "./layout-parts";
+import {
+  GuideLink,
+  PageSection,
+  PageWidth,
+  SectionHeading,
+} from "./layout-parts";
 import { RunsTable } from "./runs-table";
 
 export function WebApp() {
   return (
-    <section className="scroll-mt-5 pt-[90px] pb-20" id="web">
+    <PageSection className="min-[941px]:pb-20" id="web">
       <PageWidth className="flex flex-col gap-6">
         <div className="flex flex-col items-center gap-6 text-center">
           <SectionHeading className="max-w-[820px]">
@@ -22,6 +27,6 @@ export function WebApp() {
         </div>
         <RunsTable />
       </PageWidth>
-    </section>
+    </PageSection>
   );
 }

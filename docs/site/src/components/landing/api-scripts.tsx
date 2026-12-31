@@ -1,5 +1,6 @@
 import {
   GuideLink,
+  PageSection,
   PageWidth,
   SectionHeading,
   TwoColumns,
@@ -14,7 +15,7 @@ const highlights = [
 
 export function ApiScripts() {
   return (
-    <section className="scroll-mt-5 py-[90px]" id="api">
+    <PageSection id="api">
       <PageWidth>
         <TwoColumns className="items-center">
           <div className="flex flex-col gap-8">
@@ -33,6 +34,6 @@ export function ApiScripts() {
           <ScriptReplay />
         </TwoColumns>
       </PageWidth>
-    </section>
+    </PageSection>
   );
 }

@@ -1,4 +1,4 @@
-import { GuideLink, SectionHeading } from "./layout-parts";
+import { GuideLink, PageSection, SectionHeading } from "./layout-parts";
 import { type SetupStep, SetupSteps } from "./setup-steps";
 import {
   ConfirmInstrumentWindow,
@@ -50,7 +50,10 @@ const steps: readonly SetupStep[] = [
 
 export function Setup() {
   return (
-    <section className="scroll-mt-10" id="setup">
+    <PageSection
+      className="min-[941px]:scroll-mt-10 min-[941px]:pt-[70px] min-[941px]:pb-20"
+      id="setup"
+    >
       <SetupSteps
         guide={
           <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>
@@ -60,6 +63,6 @@ export function Setup() {
         newRun={<NewRunCard />}
         steps={steps}
       />
-    </section>
+    </PageSection>
   );
 }
