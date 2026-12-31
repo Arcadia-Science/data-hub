@@ -587,7 +587,7 @@ function PageButton({
       {...props}
       aria-disabled={disabled || undefined}
       className={cn(
-        "inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-transparent font-medium text-sm transition-colors hover:bg-muted aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent dark:hover:bg-muted/50",
+        "inline-flex h-9 cursor-pointer items-center justify-center rounded-md border border-transparent font-medium text-sm transition-colors hover:bg-foreground/6 aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:hover:bg-transparent dark:hover:bg-muted/50",
         className
       )}
       onClick={disabled ? undefined : onClick}

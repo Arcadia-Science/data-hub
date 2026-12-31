@@ -87,7 +87,7 @@ export function RunsToolbar({
     <div className="flex flex-wrap items-center gap-2">
       {hasFilters ? (
         <button
-          className={cn(BUTTON, "gap-1.5")}
+          className={cn(BUTTON, "gap-1.5 hover:bg-foreground/6")}
           onClick={() => onChange(DEFAULT_FILTERS)}
           type="button"
         >

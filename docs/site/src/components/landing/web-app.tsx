@@ -24,7 +24,11 @@ export function WebApp() {
             </GuideLink>
           </div>
         </div>
-        <RunsTable />
+        {/* Up to 1152 px it reaches into the page's margins, so that the table keeps
+            the room it needs to show every column. */}
+        <div className="-mx-2.5 rounded-[28px] bg-fd-muted p-4 min-[1152px]:mx-auto min-[601px]:-mx-5 min-[1152px]:w-full min-[1152px]:max-w-[1120px] min-[1152px]:rounded-[40px] min-[1152px]:p-12 min-[601px]:p-5 dark:bg-fd-card">
+          <RunsTable />
+        </div>
       </PageWidth>
     </PageSection>
   );
