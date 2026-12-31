@@ -69,22 +69,14 @@ export function BrowserFrame({
 // the hidden image, so a reader downloads one of the two. The theme classes sit
 // on a wrapper, because `DocsImage` wraps its image in the zoom's own box, which
 // would otherwise stay on the page for the hidden theme.
-function ThemedImage({
-  alt,
-  entry,
-  sizes,
-}: {
-  alt: string;
-  entry: ScreenshotEntry;
-  sizes?: string;
-}) {
+function ThemedImage({ alt, entry }: { alt: string; entry: ScreenshotEntry }) {
   return (
     <>
       <span className="block dark:hidden">
-        <DocsImage alt={alt} sizes={sizes} src={entry.light} />
+        <DocsImage alt={alt} src={entry.light} />
       </span>
       <span className="hidden dark:block">
-        <DocsImage alt={alt} sizes={sizes} src={entry.dark} />
+        <DocsImage alt={alt} src={entry.dark} />
       </span>
     </>
   );
@@ -94,17 +86,15 @@ export function Screenshot({
   alt,
   className,
   entry,
-  sizes,
 }: {
   alt: string;
   className?: string;
   entry: ScreenshotEntry;
-  sizes?: string;
 }) {
   if (entry.kind === "window") {
     return (
       <BrowserFrame address={entry.address} className={className}>
-        <ThemedImage alt={alt} entry={entry} sizes={sizes} />
+        <ThemedImage alt={alt} entry={entry} />
       </BrowserFrame>
     );
   }
@@ -119,7 +109,7 @@ export function Screenshot({
       )}
       style={{ maxWidth: `${entry.light.width / SCREENSHOT_SCALE}px` }}
     >
-      <ThemedImage alt={alt} entry={entry} sizes={sizes} />
+      <ThemedImage alt={alt} entry={entry} />
     </span>
   );
 }
