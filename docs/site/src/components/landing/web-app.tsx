@@ -8,7 +8,11 @@ import { RunsTable } from "./runs-table";
 
 export function WebApp() {
   return (
-    <PageSection className="min-[941px]:pb-20" id="web">
+    // A link to it ends up with 40 px above its content.
+    <PageSection
+      className="-scroll-mt-4 min-[601px]:-scroll-mt-8 min-[941px]:-scroll-mt-[50px] min-[941px]:pb-20"
+      id="web"
+    >
       <PageWidth className="flex flex-col gap-6">
         <div className="flex flex-col items-center gap-6 text-center">
           <SectionHeading className="max-w-[820px]">

@@ -1,4 +1,9 @@
-import { GuideLink, PageSection, SectionHeading } from "./layout-parts";
+import {
+  CenteredLinkTarget,
+  GuideLink,
+  PageSection,
+  SectionHeading,
+} from "./layout-parts";
 import { type SetupStep, SetupSteps } from "./setup-steps";
 import {
   ConfirmInstrumentWindow,
@@ -50,23 +55,23 @@ const steps: readonly SetupStep[] = [
 
 export function Setup() {
   return (
-    <PageSection
-      className="min-[941px]:-scroll-mt-[30px] min-[941px]:pt-[70px] min-[941px]:pb-20"
-      id="setup"
-    >
-      <SetupSteps
-        guide={
-          <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>
-        }
-        heading={
-          <SectionHeading>
-            Get an instrument online in five steps
-          </SectionHeading>
-        }
-        instrument="SpectraMax iD5 Plate Reader"
-        newRun={<NewRunCard />}
-        steps={steps}
-      />
+    <PageSection className="min-[941px]:pt-[70px] min-[941px]:pb-20">
+      <div className="relative">
+        <CenteredLinkTarget id="setup" />
+        <SetupSteps
+          guide={
+            <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>
+          }
+          heading={
+            <SectionHeading>
+              Get an instrument online in five steps
+            </SectionHeading>
+          }
+          instrument="SpectraMax iD5 Plate Reader"
+          newRun={<NewRunCard />}
+          steps={steps}
+        />
+      </div>
     </PageSection>
   );
 }

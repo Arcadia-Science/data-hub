@@ -3,22 +3,27 @@ import { ArrowRight } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
-/**
- * A plain section, with less room above and below it in a narrow window. A link
- * to it always ends up with 40 px above its content.
- */
+/** A plain section, with less room above and below it in a narrow window. */
 export function PageSection({
   className,
   ...props
 }: ComponentProps<"section">) {
   return (
     <section
-      className={cn(
-        "-scroll-mt-4 py-14 min-[601px]:-scroll-mt-8 min-[941px]:-scroll-mt-[50px] min-[601px]:py-18 min-[941px]:py-[90px]",
-        className
-      )}
+      className={cn("py-14 min-[601px]:py-18 min-[941px]:py-[90px]", className)}
       {...props}
     />
+  );
+}
+
+/**
+ * Where a link to a section ends up, so that the section's content is in the
+ * middle of the window. Content that is too tall for that starts 40 px from the
+ * top. The content's box has to be `relative`.
+ */
+export function CenteredLinkTarget({ id }: { id: string }) {
+  return (
+    <span className="absolute top-[min(50%_-_50svh,-40px)] left-0" id={id} />
   );
 }
 

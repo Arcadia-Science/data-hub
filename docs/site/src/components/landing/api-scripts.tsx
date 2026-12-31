@@ -1,4 +1,5 @@
 import {
+  CenteredLinkTarget,
   GuideLink,
   PageSection,
   PageWidth,
@@ -15,8 +16,9 @@ const highlights = [
 
 export function ApiScripts() {
   return (
-    <PageSection id="api">
-      <PageWidth>
+    <PageSection>
+      <PageWidth className="relative">
+        <CenteredLinkTarget id="api" />
         <TwoColumns className="items-center">
           <div className="flex flex-col gap-8">
             <SectionHeading>
