@@ -1,4 +1,5 @@
 import { alice, bob, carol, emma, grace, type Person, zoe } from "./people";
+import type { RunStatus } from "./run-statuses";
 import { kineticRun } from "./runs";
 
 export interface DashboardRun {
@@ -14,7 +15,7 @@ export interface DashboardRun {
   started: string;
   /** The same as a date and time, for the tooltip. */
   startedAt: string;
-  status: "completed" | "failed" | "notUploaded" | "processing";
+  status: RunStatus;
 }
 
 const HEAT = "Heat stress time course";
@@ -22,9 +23,9 @@ const OSMOTIC = "Osmotic stress panel";
 const GEL = "Gel ladder calibration";
 
 /**
- * Two weeks of runs, the newest first. The run IDs are made up, in the forms
- * that the instruments use. None of them is the ID of a real run. It is a
- * quarter past two on July 21, 2026.
+ * Two weeks of runs, the newest first, and three older ones for the longer date
+ * ranges. The run IDs are made up, in the forms that the instruments use. None
+ * of them is the ID of a real run. It is a quarter past two on July 21, 2026.
  */
 export const dashboardRuns: readonly DashboardRun[] = [
   {
@@ -214,16 +215,6 @@ export const dashboardRuns: readonly DashboardRun[] = [
     startedAt: "Jul 15, 2026 1:37 PM",
   },
   {
-    id: "biotin_droplet_rep1",
-    instrument: "InstantRaman",
-    status: "completed",
-    files: 80,
-    size: "2.9 MB",
-    ranBy: [zoe],
-    started: "6 days ago",
-    startedAt: "Jul 15, 2026 11:19 AM",
-  },
-  {
     id: "260714_GFP_fluo_DDD",
     instrument: "SpectraMax iD5",
     status: "completed",
@@ -289,17 +280,6 @@ export const dashboardRuns: readonly DashboardRun[] = [
     startedAt: "Jul 13, 2026 9:31 AM",
   },
   {
-    id: "culture_dilution_001",
-    instrument: "InstantRaman",
-    status: "completed",
-    files: 400,
-    size: "14.7 MB",
-    ranBy: [zoe],
-    notebook: OSMOTIC,
-    started: "9 days ago",
-    startedAt: "Jul 12, 2026 3:48 PM",
-  },
-  {
     id: "20260710_143651_633",
     instrument: "Hina Microscope",
     status: "completed",
@@ -322,16 +302,6 @@ export const dashboardRuns: readonly DashboardRun[] = [
     startedAt: "Jul 10, 2026 1:20 PM",
   },
   {
-    id: "dmso_control_rep1",
-    instrument: "InstantRaman",
-    status: "completed",
-    files: 60,
-    size: "2.2 MB",
-    ranBy: [zoe],
-    started: "11 days ago",
-    startedAt: "Jul 10, 2026 10:12 AM",
-  },
-  {
     id: "260709_OD595_wellscan_FFF",
     instrument: "SpectraMax iD5",
     status: "completed",
@@ -351,5 +321,36 @@ export const dashboardRuns: readonly DashboardRun[] = [
     ranBy: [bob],
     started: "12 days ago",
     startedAt: "Jul 9, 2026 11:41 AM",
+  },
+  {
+    id: "culture_dilution_001",
+    instrument: "InstantRaman",
+    status: "completed",
+    files: 400,
+    size: "14.7 MB",
+    ranBy: [zoe],
+    notebook: OSMOTIC,
+    started: "18 days ago",
+    startedAt: "Jul 3, 2026 3:48 PM",
+  },
+  {
+    id: "dmso_control_rep1",
+    instrument: "InstantRaman",
+    status: "completed",
+    files: 60,
+    size: "2.2 MB",
+    ranBy: [zoe],
+    started: "25 days ago",
+    startedAt: "Jun 26, 2026 10:12 AM",
+  },
+  {
+    id: "biotin_droplet_rep1",
+    instrument: "InstantRaman",
+    status: "completed",
+    files: 80,
+    size: "2.9 MB",
+    ranBy: [zoe],
+    started: "about 1 month ago",
+    startedAt: "Jun 16, 2026 11:19 AM",
   },
 ];

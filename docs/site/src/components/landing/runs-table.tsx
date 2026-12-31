@@ -5,22 +5,16 @@ import {
   ArrowDown,
   ArrowDownToLine,
   ArrowUpToLine,
-  Calendar,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronsUpDown,
-  CircleCheck,
   CircleHelp,
-  CircleX,
   ExternalLink,
-  HardDrive,
-  ListFilter,
-  LoaderCircle,
   MessageSquare,
   NotebookPen,
   RotateCw,
+  SearchX,
   Trash2,
   UserPlus,
   X,
@@ -36,50 +30,18 @@ import { cn } from "@/lib/cn";
 import { PersonAvatar } from "./app-parts";
 import { type DashboardRun, dashboardRuns } from "./dashboard-runs";
 import { alice } from "./people";
+import { plural, STATUSES } from "./run-statuses";
+import {
+  DEFAULT_FILTERS,
+  filterRuns,
+  type RunFilters,
+  RunsToolbar,
+} from "./runs-toolbar";
 
-const RUNS_PER_PAGE = 10;
-const PAGES = Array.from(
-  { length: Math.ceil(dashboardRuns.length / RUNS_PER_PAGE) },
-  (_, index) => index + 1
-);
+const RUNS_PER_PAGE = 5;
 
 // The table is drawn as this person sees it.
 const VIEWER = alice;
-
-// From `RUN_STATUS_META` in `web/lib/runs/run-status.ts`, with the tooltips of
-// `web/components/instruments/runs-table/run-status-icon.tsx`.
-const STATUSES = {
-  completed: {
-    className: "text-green-600 dark:text-green-500",
-    Icon: CircleCheck,
-    label: "Completed",
-    describe: (files: number) =>
-      `${plural(files, "file")} processed successfully`,
-  },
-  failed: {
-    className: "text-red-600 dark:text-red-400",
-    Icon: CircleX,
-    label: "Failed",
-    describe: (files: number) => `${plural(files, "file")} failed`,
-  },
-  notUploaded: {
-    className: "text-muted-foreground",
-    Icon: HardDrive,
-    label: "Not uploaded",
-    describe: (files: number) =>
-      `${files} of ${plural(files, "file")} only on the instrument PC`,
-  },
-  processing: {
-    className: "text-sky-500 motion-safe:animate-spin",
-    Icon: LoaderCircle,
-    label: "Processing",
-    describe: (files: number) => `${plural(files, "file")} processing`,
-  },
-};
-
-function plural(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? "" : "s"}`;
-}
 
 // All of the table's tooltips are this one, which moves to whatever is pointed
 // at and shows its text.
@@ -90,18 +52,18 @@ const tooltip = Tooltip.createHandle<string>();
  * `web/app/(app)/page.tsx` and `web/components/dashboard/runs-table.tsx`,
  * without the "Last Updated" column.
  *
- * The checkboxes, the page buttons and the tooltips work. The filters and the
- * other controls are drawings, which are hidden from screen readers.
+ * The date range, the status filter, the checkboxes, the page buttons and the
+ * tooltips work. The other controls are drawings, which are hidden from screen
+ * readers.
  */
 export function RunsTable() {
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [page, setPage] = useState(1);
   // The IDs of the selected runs. They stay selected on another page.
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const section = useRef<HTMLDivElement>(null);
-  const runs = dashboardRuns.slice(
-    (page - 1) * RUNS_PER_PAGE,
-    page * RUNS_PER_PAGE
-  );
+  const matches = filterRuns(dashboardRuns, filters);
+  const runs = matches.slice((page - 1) * RUNS_PER_PAGE, page * RUNS_PER_PAGE);
   const isPageSelected = runs.every(({ id }) => selected.has(id));
 
   const select = (ids: readonly string[], isSelected: boolean) => {
@@ -116,83 +78,108 @@ export function RunsTable() {
     setSelected(next);
   };
 
+  const filter = (next: RunFilters) => {
+    setFilters(next);
+    setPage(1);
+    // As in the app, so that no run is selected that isn't listed.
+    setSelected(new Set());
+  };
+
   return (
     // `relative`, because the tooltip is placed in it.
-    <div className="app-theme @container relative" ref={section}>
+    <div
+      className="app-theme @container relative mx-auto w-full max-w-5xl"
+      ref={section}
+    >
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-medium text-lg tracking-tight">
             Instrument runs
           </h3>
-          <Toolbar />
+          <RunsToolbar
+            container={section}
+            filters={filters}
+            onChange={filter}
+          />
         </div>
-        <div className="rounded-lg border bg-background dark:bg-muted">
-          <div className="overflow-x-auto overscroll-x-contain">
-            {/* The table is 63.25rem wide. In a box that is a little narrower
-                its text is a bit smaller, so that no column is cut off. In a much
-                narrower one it scrolls sideways, as it does in the app. Columns
-                that are as wide as their text have their width in `em`. */}
-            <table className="w-full min-w-[63.25rem] table-fixed whitespace-nowrap text-left text-sm @min-[59.625rem]:min-w-0 @min-[59.625rem]:text-[0.8125rem] @min-[63.375rem]:text-sm [&_td]:px-1.5 [&_td]:py-2 [&_th]:px-1.5 [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4">
-              <thead>
-                <tr className="border-b [&>th]:h-10 [&>th]:font-medium">
-                  <td className="w-10">
-                    <Checkbox
-                      checked={isPageSelected}
-                      label="Select all runs on this page"
-                      onChange={(isSelected) =>
-                        select(
-                          runs.map(({ id }) => id),
-                          isSelected
-                        )
-                      }
+        {matches.length > 0 ? (
+          <div className="rounded-lg border bg-background dark:bg-muted">
+            <div className="overflow-x-auto overscroll-x-contain">
+              {/* The table is 63.25rem wide. In a box that is a little narrower
+                  its text is a bit smaller, so that no column is cut off. In a much
+                  narrower one it scrolls sideways, as it does in the app. Columns
+                  that are as wide as their text have their width in `em`. */}
+              <table className="w-full min-w-[63.25rem] table-fixed whitespace-nowrap text-left text-sm @min-[59.625rem]:min-w-0 @min-[59.625rem]:text-[0.8125rem] @min-[63.375rem]:text-sm [&_td]:px-1.5 [&_td]:py-2 [&_th]:px-1.5 [&_tr>*:first-child]:pl-4 [&_tr>*:last-child]:pr-4">
+                <thead>
+                  <tr className="border-b [&>th]:h-10 [&>th]:font-medium">
+                    <td className="w-10">
+                      <Checkbox
+                        checked={isPageSelected}
+                        label="Select all runs on this page"
+                        onChange={(isSelected) =>
+                          select(
+                            runs.map(({ id }) => id),
+                            isSelected
+                          )
+                        }
+                      />
+                    </td>
+                    <th className="w-[9.9em]" scope="col">
+                      <MenuHeader>Instrument</MenuHeader>
+                    </th>
+                    <th className="w-[19.8em]" scope="col">
+                      <MenuHeader>Run ID</MenuHeader>
+                    </th>
+                    <th className="w-15.5" scope="col">
+                      <HelpHeader>Files</HelpHeader>
+                    </th>
+                    <th className="w-[5.3em] text-right" scope="col">
+                      <HelpHeader>Size</HelpHeader>
+                    </th>
+                    <th className="w-21" scope="col">
+                      <MenuHeader>Ran By</MenuHeader>
+                    </th>
+                    <th className="w-[13.9em]" scope="col">
+                      <MenuHeader>Lab Notebook</MenuHeader>
+                    </th>
+                    <th
+                      aria-sort="descending"
+                      className="w-[10em] text-right"
+                      scope="col"
+                    >
+                      <MenuHeader icon={<ArrowDown className="size-3" />}>
+                        Run Started
+                      </MenuHeader>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs.map((run) => (
+                    <RunRow
+                      isSelected={selected.has(run.id)}
+                      key={run.id}
+                      onSelect={(isSelected) => select([run.id], isSelected)}
+                      run={run}
                     />
-                  </td>
-                  <th className="w-[9.9em]" scope="col">
-                    <MenuHeader>Instrument</MenuHeader>
-                  </th>
-                  <th className="w-[19.8em]" scope="col">
-                    <MenuHeader>Run ID</MenuHeader>
-                  </th>
-                  <th className="w-15.5" scope="col">
-                    <HelpHeader>Files</HelpHeader>
-                  </th>
-                  <th className="w-[5.3em] text-right" scope="col">
-                    <HelpHeader>Size</HelpHeader>
-                  </th>
-                  <th className="w-21" scope="col">
-                    <MenuHeader>Ran By</MenuHeader>
-                  </th>
-                  <th className="w-[13.9em]" scope="col">
-                    <MenuHeader>Lab Notebook</MenuHeader>
-                  </th>
-                  <th
-                    aria-sort="descending"
-                    className="w-[10em] text-right"
-                    scope="col"
-                  >
-                    <MenuHeader icon={<ArrowDown className="size-3" />}>
-                      Run Started
-                    </MenuHeader>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <RunRow
-                    isSelected={selected.has(run.id)}
-                    key={run.id}
-                    onSelect={(isSelected) => select([run.id], isSelected)}
-                    run={run}
-                  />
-                ))}
-              </tbody>
-            </table>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="border-t px-4 py-2.5 text-muted-foreground text-xs tabular-nums">
+              Showing {runs.length} of {matches.length}
+            </p>
           </div>
-          <p className="border-t px-4 py-2.5 text-muted-foreground text-xs tabular-nums">
-            Showing {runs.length} of {dashboardRuns.length}
-          </p>
-        </div>
-        <Pages onChange={setPage} page={page} />
+        ) : (
+          <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed bg-background py-16 text-muted-foreground text-sm dark:bg-muted">
+            <SearchX aria-hidden="true" className="size-8" />
+            No runs match your filters.
+          </div>
+        )}
+        <Pages
+          count={Math.ceil(matches.length / RUNS_PER_PAGE)}
+          onChange={setPage}
+          page={page}
+        />
         {selected.size > 0 ? (
           <SelectionToolbar
             onClear={() => setSelected(new Set())}
@@ -212,30 +199,6 @@ export function RunsTable() {
           </Tooltip.Portal>
         )}
       </Tooltip.Root>
-    </div>
-  );
-}
-
-/** Rebuilds `web/components/dashboard/runs-toolbar.tsx`, with a date range set. */
-function Toolbar() {
-  const button = "inline-flex h-9 items-center rounded-md px-2.5 text-sm";
-  const outline =
-    "gap-2 border bg-background shadow-xs dark:border-input dark:bg-input/30";
-  return (
-    <div aria-hidden="true" className="flex flex-wrap items-center gap-2">
-      <span className={cn(button, "gap-1.5")}>
-        <X className="size-3.5" />
-        Clear
-      </span>
-      <span className={cn(button, outline)}>
-        <Calendar className="size-3.5 text-muted-foreground" />
-        Last 2 weeks
-        <ChevronDown className="size-3.5 opacity-50" />
-      </span>
-      <span className={cn(button, outline)}>
-        <ListFilter className="size-3.5 text-muted-foreground" />
-        Add filter
-      </span>
     </div>
   );
 }
@@ -551,12 +514,18 @@ function DrawnAction({ className, ...props }: ComponentProps<"span">) {
 
 /** Rebuilds `web/components/pagination-nav.tsx`, with buttons for its links. */
 function Pages({
+  count,
   onChange,
   page,
 }: {
+  count: number;
   onChange: (page: number) => void;
   page: number;
 }) {
+  if (count <= 1) {
+    return null;
+  }
+  const pages = Array.from({ length: count }, (_, index) => index + 1);
   return (
     <nav aria-label="Pages of instrument runs">
       <ul className="flex items-center justify-center gap-1">
@@ -571,7 +540,7 @@ function Pages({
             <span className="hidden min-[640px]:block">Previous</span>
           </PageButton>
         </li>
-        {PAGES.map((number) => (
+        {pages.map((number) => (
           <li key={number}>
             <PageButton
               aria-current={number === page ? "page" : undefined}
@@ -591,7 +560,7 @@ function Pages({
           <PageButton
             aria-label="Go to next page"
             className="gap-1.5 pr-2 pl-2.5"
-            disabled={page === PAGES.length}
+            disabled={page === count}
             onClick={() => onChange(page + 1)}
           >
             <span className="hidden min-[640px]:block">Next</span>
