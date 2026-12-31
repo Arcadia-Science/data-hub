@@ -1,7 +1,7 @@
-import Link from "next/link";
+import Link from "fumadocs-core/link";
 import { ArcadiaScienceLogo } from "@/components/arcadia-science-logo";
 import { DataHubLogo } from "@/components/data-hub-logo";
-import { appName, docsRoute, gitConfig, githubUrl } from "@/lib/shared";
+import { appName, docsRoute, githubUrl } from "@/lib/shared";
 import { PageWidth } from "./layout-parts";
 
 const groups = [
@@ -54,7 +54,7 @@ export function LandingFooter() {
       <PageWidth>
         <div className="flex flex-col gap-7 border-black/14 border-t pt-7 min-[1201px]:flex-row min-[1201px]:justify-between min-[601px]:gap-8 min-[601px]:pt-12 dark:border-white/14">
           <Link
-            className="flex min-h-11 items-center gap-2.5 self-start font-medium text-[22px] tracking-[-0.03em] min-[601px]:min-h-0"
+            className="flex min-h-11 items-center gap-2.5 self-start font-medium text-2xl tracking-[-0.03em] min-[601px]:min-h-0"
             href={docsRoute}
           >
             <DataHubLogo className="size-7" />
@@ -75,7 +75,7 @@ export function LandingFooter() {
                   {links.map(({ href, label }) => (
                     <li key={href}>
                       <Link
-                        className="flex min-h-11 items-center font-medium text-lg underline-offset-4 hover:underline max-[601px]:tracking-[-0.01em] min-[601px]:min-h-10 min-[601px]:text-base"
+                        className="flex min-h-11 items-center font-medium text-[19px] underline-offset-4 hover:underline max-[601px]:tracking-[-0.01em] min-[601px]:min-h-10 min-[601px]:text-base"
                         href={href}
                       >
                         {label}
@@ -88,19 +88,7 @@ export function LandingFooter() {
           </nav>
         </div>
         <div className="mt-9 flex flex-col-reverse items-start gap-5 min-[601px]:mt-[30px] min-[601px]:flex-row min-[601px]:items-center min-[601px]:justify-between min-[601px]:gap-8">
-          <p className="text-fd-muted-foreground">
-            © 2026 Arcadia Science.{" "}
-            <span className="whitespace-nowrap">
-              Code under the{" "}
-              <Link
-                className="text-fd-foreground underline underline-offset-4"
-                href={`${githubUrl}/blob/${gitConfig.branch}/LICENSE`}
-              >
-                MIT license
-              </Link>
-              .
-            </span>
-          </p>
+          <p className="text-fd-muted-foreground">© 2026 Arcadia Science.</p>
           <Link
             className="flex min-h-12 items-center min-[601px]:min-h-11"
             href="https://www.arcadiascience.com"

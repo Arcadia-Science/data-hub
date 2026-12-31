@@ -22,7 +22,7 @@ export function ApiScripts() {
             <SectionHeading>
               Let your pipeline pick up every new instrument run
             </SectionHeading>
-            <ul className="text-[16.5px] leading-normal">
+            <ul className="leading-normal">
               {highlights.map((highlight) => (
                 <li className="border-t py-4" key={highlight}>
                   {highlight}

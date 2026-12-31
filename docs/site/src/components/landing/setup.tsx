@@ -51,7 +51,7 @@ const steps: readonly SetupStep[] = [
 export function Setup() {
   return (
     <PageSection
-      className="min-[941px]:scroll-mt-10 min-[941px]:pt-[70px] min-[941px]:pb-20"
+      className="min-[941px]:-scroll-mt-[30px] min-[941px]:pt-[70px] min-[941px]:pb-20"
       id="setup"
     >
       <SetupSteps

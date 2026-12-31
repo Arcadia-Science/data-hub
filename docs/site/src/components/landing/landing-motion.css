@@ -93,13 +93,18 @@
 }
 
 /* A scene that plays by itself for the given time. It starts when
-   `landing-motion.ts` adds `data-played`, once the reader has scrolled to it. */
+   `landing-motion.ts` adds `data-played`, once the reader has scrolled to it. It
+   plays backwards when that removes `data-played` again. A scene that has yet to
+   play has no transition, so that it doesn't move when the motion is turned on. */
 @utility landing-play-* {
   @variant moving {
     --played: 0;
 
     &[data-played] {
       --played: 1;
+    }
+
+    &:is([data-played], [data-returning]) {
       transition: --played --value([*])
         var(--play-ease, cubic-bezier(0.65, 0, 0.35, 1));
     }
@@ -195,7 +200,7 @@
 }
 
 /* The run page. It starts tilted, with its layers apart. In a wide window it also
-   gets small enough to fit below the header.
+   gets small enough to fit with some room above and below it.
 
    It is 720 px tall and shrinks towards a point at 40% of its height. So its
    middle is 288 px plus 72 px times its scale below its top. `--top` puts that in

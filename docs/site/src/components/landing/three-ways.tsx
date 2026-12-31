@@ -21,10 +21,10 @@ export function ThreeWays() {
             From 861 px up, a card in the column has its drawing next to its
             text instead of below it. */}
         <div className="grid grid-cols-[minmax(0,1fr)] justify-items-center gap-5 [--offset:0px] min-[1064px]:grid-cols-3 min-[1064px]:items-start min-[1064px]:justify-items-stretch min-[601px]:[--offset:56px]">
-          {/* Tab scrolls to the first card before it has risen, so it needs more
-              room to end up below the header. */}
+          {/* Tab scrolls to the first card before it has risen, so it needs
+              room above it to rise into. */}
           <WayCard
-            className="landing-rise-[140px] scroll-mt-40! bg-landing-indigo text-white min-[1064px]:mt-14"
+            className="landing-rise-[140px] scroll-mt-40 bg-landing-indigo text-white min-[1064px]:mt-14"
             href="#web"
             text="Preview a run’s results, then download the files you need."
             title="In your browser"
@@ -109,9 +109,7 @@ function WayCard({
         <h3 className="font-medium text-3xl leading-[1.3] tracking-[-0.035em]">
           {title}
         </h3>
-        <p className="max-w-[310px] pt-2.5 text-[16.5px] leading-normal">
-          {text}
-        </p>
+        <p className="max-w-[310px] pt-2.5 leading-normal">{text}</p>
       </div>
       <div
         aria-hidden="true"

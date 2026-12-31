@@ -2,7 +2,7 @@ import { ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 import { githubUrl } from "@/lib/shared";
-import { ButtonLink, PageWidth, TwoColumns } from "./layout-parts";
+import { ButtonLink, SectionHeading, TwoColumns } from "./layout-parts";
 import { alice, bob, grace } from "./people";
 
 const layers = [
@@ -38,44 +38,44 @@ const layers = [
 
 export function OpenSource() {
   return (
-    <section className="mx-4 overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]">
-      <PageWidth className="py-18">
-        <TwoColumns className="items-center">
-          <div className="flex flex-col gap-7">
-            <h2 className="text-balance font-medium text-[clamp(40px,5.2vw,76px)] leading-none tracking-[-0.05em]">
-              Data Hub is free and open source
-            </h2>
-            <p className="max-w-[460px] text-pretty text-[19px] leading-normal">
-              You host Data Hub on your own cloud accounts, so your lab’s data
-              stays on systems you control. The code is MIT licensed and free to
-              use. Hosting is the only cost.
-            </p>
-            <div className="flex flex-wrap gap-3">
-              <ButtonLink arrow href="/docs/self-hosting" variant="ink">
-                Deploy Data Hub
-              </ButtonLink>
-              <ButtonLink href={githubUrl} variant="inkOutline">
-                Read the code on GitHub
-              </ButtonLink>
-            </div>
+    <section className="mx-[5%] overflow-hidden rounded-[40px] bg-landing-coral p-6 text-landing-ink [--focus-ring:var(--color-landing-ink)] min-[601px]:p-12">
+      <TwoColumns className="items-center">
+        <div className="flex flex-col gap-7">
+          <SectionHeading>Data Hub is free and open source</SectionHeading>
+          <p className="max-w-[460px] text-pretty text-[19px] leading-normal">
+            You host Data Hub on your own cloud accounts, so your lab’s data
+            stays on systems you control. The code is MIT licensed and free to
+            use. Hosting is the only cost.
+          </p>
+          <div className="flex flex-wrap gap-3">
+            <ButtonLink arrow href="/docs/self-hosting" variant="ink">
+              Deploy Data Hub
+            </ButtonLink>
+            <ButtonLink href={githubUrl} variant="inkOutline">
+              Read the code on GitHub
+            </ButtonLink>
           </div>
-          <div className="@container">
-            <LayerStack />
-          </div>
-        </TwoColumns>
-      </PageWidth>
+        </div>
+        <div className="@container">
+          <LayerStack />
+        </div>
+      </TwoColumns>
     </section>
   );
 }
 
 /**
  * Four layers that are drawn at 300 x 300 px and turned to lie flat. The
- * stack's center, scale, spacing and label size follow the room it has.
+ * stack's center, scale, spacing and label size follow the room it has. The
+ * negative margins take off the empty room above and below the layers.
+ *
+ * It is no wider than the drawing and its longest label, so that beside the text
+ * the labels end at the card's padding.
  */
 function LayerStack() {
   return (
     <div
-      className="landing-play-[1500ms] relative @min-[440px]:h-[540px] @min-[620px]:h-[656px] h-[430px] @min-[440px]:[--center:158px] @min-[440px]:[--gap:104px] @min-[440px]:[--label:322px] @min-[440px]:[--scale:0.7] @min-[620px]:[--center:226px] @min-[620px]:[--gap:122px] @min-[620px]:[--label:462px] @min-[620px]:[--scale:1] [--center:98px] [--gap:92px] [--label:204px] [--open:1] [--scale:0.45] moving:[--open:var(--played)]"
+      className="landing-play-[1500ms] relative -mt-[26px] @min-[440px]:-mt-[35px] @min-[620px]:-mt-8 -mb-[15px] @min-[440px]:-mb-[18px] @min-[620px]:-mb-2 @min-[440px]:h-[540px] @min-[620px]:h-[656px] h-[430px] @min-[440px]:max-w-[534px] @min-[620px]:max-w-[720px] max-w-[416px] @max-[280px]:[--center:74px] @max-[280px]:[--label:154px] @max-[280px]:[--scale:0.34] @min-[440px]:[--center:158px] @min-[440px]:[--gap:104px] @min-[440px]:[--label:322px] @min-[440px]:[--scale:0.7] @min-[620px]:[--center:226px] @min-[620px]:[--gap:122px] @min-[620px]:[--label:452px] @min-[620px]:[--scale:1] [--center:98px] [--gap:92px] [--label:204px] [--open:1] [--scale:0.45] moving:[--open:var(--played)] min-[941px]:ml-auto"
       data-plays="0.7"
       suppressHydrationWarning
     >
@@ -97,7 +97,7 @@ function LayerStack() {
             <span className="font-medium @min-[620px]:text-[19px] text-[15px] leading-[1.2] tracking-[-0.02em]">
               {name}
             </span>
-            <span className="@min-[620px]:text-base text-[13.5px] leading-[1.3]">
+            <span className="@min-[620px]:text-base text-[15px] leading-[1.3]">
               {host}
             </span>
           </li>

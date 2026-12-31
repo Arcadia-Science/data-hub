@@ -21,7 +21,8 @@ const PLAY_TIME = 5000;
  * A plate map with the time slider of `PlateMapWithIndexSlider` in
  * `web/components/runs/plate-map-grid.tsx`. It shows the last reading. With
  * motion it rewinds to the first one while the layers of the opening scene come
- * together. Then it plays to the last one, once the reader has scrolled to it.
+ * together. Then it plays to the last one, once the reader has scrolled to it. When
+ * the layers come apart again, it goes back to how it was before all that.
  */
 export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
   const plate = useRef<HTMLDivElement>(null);
@@ -36,8 +37,11 @@ export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
       return;
     }
     const wells = findWells(plateBox);
+    let reading = LAST_READING;
+    let playback = 0;
 
-    const show = (reading: number) => {
+    const show = (nextReading: number) => {
+      reading = nextReading;
       if (!(fill.current && handle.current && time.current)) {
         return;
       }
@@ -48,6 +52,12 @@ export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
       fill.current.style.transform = left;
       handle.current.style.transform = left;
       time.current.textContent = formatElapsed(seconds);
+    };
+
+    // The comments drop in along with this.
+    const showPlayback = (nextPlayback: number) => {
+      playback = nextPlayback;
+      scene.style.setProperty("--playback", playback.toFixed(4));
     };
 
     return whileMotionAllowed(
@@ -61,43 +71,55 @@ export function PlateTimeline({ plateMap }: { plateMap: ReactNode }) {
             Math.max(0, (now - startTime) / PLAY_TIME)
           );
           show(progress * LAST_READING);
-          // The comments drop in along with it.
-          scene.style.setProperty("--playback", progress.toFixed(4));
+          showPlayback(progress);
           if (progress < 1) {
             frame = requestAnimationFrame((next) => play(startTime, next));
           }
         };
 
-        const rewind = () => {
-          const played = Number(
-            getComputedStyle(scene).getPropertyValue("--played")
-          );
-          show((1 - played) * LAST_READING);
-          if (played < 1) {
-            frame = requestAnimationFrame(rewind);
-            return;
-          }
-          stopWatching = watchInMiddle(plateBox, (isInMiddle) => {
-            if (isInMiddle) {
-              stopWatching?.();
-              frame = requestAnimationFrame((now) => play(now, now));
+        const readPlayed = () =>
+          Number(getComputedStyle(scene).getPropertyValue("--played"));
+
+        // Follows the layers as they come together or apart, from whatever the
+        // plate shows now, because the reader can turn back halfway.
+        const followLayers = () => {
+          stopWatching?.();
+          cancelAnimationFrame(frame);
+          const isPlaying = scene.hasAttribute("data-played");
+          const endPlayed = isPlaying ? 1 : 0;
+          const endReading = isPlaying ? 0 : LAST_READING;
+          const from = { playback, played: readPlayed(), reading };
+
+          const follow = () => {
+            const remaining =
+              from.played === endPlayed
+                ? 0
+                : (endPlayed - readPlayed()) / (endPlayed - from.played);
+            show(endReading + (from.reading - endReading) * remaining);
+            showPlayback(from.playback * remaining);
+            if (remaining > 0) {
+              frame = requestAnimationFrame(follow);
+            } else if (isPlaying) {
+              stopWatching = watchInMiddle(plateBox, (isInMiddle) => {
+                if (isInMiddle) {
+                  stopWatching?.();
+                  frame = requestAnimationFrame((now) => play(now, now));
+                }
+              });
             }
-          });
+          };
+          frame = requestAnimationFrame(follow);
         };
 
+        const layers = new MutationObserver(followLayers);
+        layers.observe(scene, { attributeFilter: ["data-played"] });
         // The scene can have started before React did.
-        const start = () => {
-          if (scene.hasAttribute("data-played")) {
-            starting.disconnect();
-            frame = requestAnimationFrame(rewind);
-          }
-        };
-        const starting = new MutationObserver(start);
-        starting.observe(scene, { attributeFilter: ["data-played"] });
-        start();
+        if (scene.hasAttribute("data-played")) {
+          followLayers();
+        }
 
         return () => {
-          starting.disconnect();
+          layers.disconnect();
           stopWatching?.();
           cancelAnimationFrame(frame);
         };

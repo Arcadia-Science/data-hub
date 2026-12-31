@@ -1,11 +1,11 @@
+import Link from "fumadocs-core/link";
 import { ArrowRight } from "lucide-react";
-import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
 /**
  * A plain section, with less room above and below it in a narrow window. A link
- * to it always ends up with 110 px above its content, clear of the header.
+ * to it always ends up with 40 px above its content.
  */
 export function PageSection({
   className,
@@ -14,7 +14,7 @@ export function PageSection({
   return (
     <section
       className={cn(
-        "scroll-mt-[54px] py-14 min-[601px]:scroll-mt-[38px] min-[941px]:scroll-mt-5 min-[601px]:py-18 min-[941px]:py-[90px]",
+        "-scroll-mt-4 py-14 min-[601px]:-scroll-mt-8 min-[941px]:-scroll-mt-[50px] min-[601px]:py-18 min-[941px]:py-[90px]",
         className
       )}
       {...props}
