@@ -38,22 +38,17 @@ const layers = [
 
 export function OpenSource() {
   return (
-    <section
-      className="landing-fill mx-4 overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]"
-      data-header-color="var(--color-landing-coral)"
-      data-scroll="fill"
-      suppressHydrationWarning
-    >
-      <PageWidth className="landing-fill-content py-18">
+    <section className="mx-4 overflow-hidden rounded-[40px] bg-landing-coral text-landing-ink [--focus-ring:var(--color-landing-ink)]">
+      <PageWidth className="py-18">
         <TwoColumns className="items-center">
           <div className="flex flex-col gap-7">
             <h2 className="text-balance font-medium text-[clamp(40px,5.2vw,76px)] leading-none tracking-[-0.05em]">
               Data Hub is free and open source
             </h2>
             <p className="max-w-[460px] text-pretty text-[19px] leading-normal">
-              Deploy it to your own accounts, and your instrument data stays on
-              systems you control. The code is on GitHub under the MIT license,
-              so you only pay for hosting.
+              You host Data Hub on your own cloud accounts, so your lab’s data
+              stays on systems you control. The code is MIT licensed and free to
+              use. Hosting is the only cost.
             </p>
             <div className="flex flex-wrap gap-3">
               <ButtonLink arrow href="/docs/self-hosting" variant="ink">

@@ -40,9 +40,9 @@
 );
 @custom-variant ready ([data-ready] &);
 
-/* The room above and below the content of a bright section. The section is taller
+/* The room above and below the run page in the opening scene. The scene is taller
    than the window by both together, so it stays full for that much scroll. An
-   upright window has less, because there the content is small for the window's
+   upright window has less, because there the run page is small for the window's
    height and has more of the color around it already. */
 :is([data-motion="waiting"], [data-motion="on"]) {
   --fill-room: 15svh;
@@ -56,9 +56,9 @@
   }
 }
 
-/* A browser can scroll the page to make up for content that moves. Here some
-   sections move because the page scrolls, so that would take the reader to the
-   wrong place. */
+/* A browser can scroll the page to make up for content that moves. Here the
+   opening scene moves because the page scrolls, so that would take the reader to
+   the wrong place. */
 :is([data-motion="waiting"], [data-motion="on"]) {
   overflow-anchor: none;
 }
@@ -191,37 +191,6 @@
   @variant moving {
     transform: scaleX(calc(1 / var(--card-width)));
     perspective: 2200px;
-  }
-}
-
-/* A bright section that fills the window while the reader is in it. It comes in
-   as a card with 5% margins and round corners, and goes out as one. It always
-   has its full width and is only clipped to the card, so nothing in it is laid
-   out again and links to it stay right. */
-@utility landing-fill {
-  @variant moving {
-    --unfilled: calc(1 - var(--fill, 1));
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    min-height: calc(100svh + 2 * var(--fill-room));
-    padding-block: 32px;
-    margin-inline: 0;
-    border-radius: 0;
-    clip-path: inset(
-      0 calc(var(--unfilled) * 5%) round calc(var(--unfilled) * 40px)
-    );
-
-    @media (width >= 601px) {
-      padding-block: 60px;
-    }
-  }
-}
-
-/* What is in such a section. It is as much smaller as the card is narrower. */
-@utility landing-fill-content {
-  @variant moving {
-    scale: calc(0.9 + 0.1 * var(--fill, 1));
   }
 }
 

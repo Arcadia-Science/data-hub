@@ -8,9 +8,9 @@ import {
 import { ScriptReplay } from "./script-replay";
 
 const highlights = [
-  "Get a token from an admin, limited to what your script needs",
-  "List instruments, runs, and files, with the same run filters as the web app",
-  "Run a script on a schedule, and last night’s plates are analyzed before you get in",
+  "Get a token from an admin that allows only what your pipeline needs",
+  "Find runs with the same filters the web app uses",
+  "Run it on a schedule, and last night’s data is analyzed before you get in",
 ];
 
 export function ApiScripts() {
@@ -20,7 +20,7 @@ export function ApiScripts() {
         <TwoColumns className="items-center">
           <div className="flex flex-col gap-8">
             <SectionHeading>
-              Pull runs into your own analysis scripts
+              Let your pipeline pick up every new instrument run
             </SectionHeading>
             <ul className="text-[16.5px] leading-normal">
               {highlights.map((highlight) => (

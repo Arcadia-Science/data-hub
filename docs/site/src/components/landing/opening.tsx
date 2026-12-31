@@ -7,12 +7,11 @@ export function Opening() {
     <>
       <section className="flex flex-col items-center gap-6 px-5 pt-16 text-center min-[601px]:px-8">
         <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,92px)] leading-[0.98] tracking-[-0.055em]">
-          Get your data off the instrument PC
+          An open-source data platform for lab instruments
         </h1>
         <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal">
-          Data Hub uploads the files your lab instruments save and groups them
-          into runs. Find any run in the browser, through an AI agent, or from a
-          script.
+          Data Hub uploads data from lab instrument PCs to your own cloud, so
+          anyone in your lab can get to it from their browser or their agent.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <ButtonLink arrow href="/docs/self-hosting" variant="primary">

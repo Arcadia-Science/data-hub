@@ -24,7 +24,7 @@ export function LandingHeader() {
     // The shadow is a 1px line above the header, in its own color. Firefox can
     // draw a sticky element 1px low, and the page would show through above it.
     //
-    // In front of a bright section it has that section's color, which
+    // In front of the opening scene it has that scene's color, which
     // `landing-motion.ts` sets.
     <header className="sticky top-0 z-40 flex items-center justify-between gap-2 bg-(--header-color,var(--color-fd-background)) px-5 py-2.5 shadow-[0_-1px_0_var(--header-color,var(--color-fd-background))] max-[360px]:px-3 min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
       <Link

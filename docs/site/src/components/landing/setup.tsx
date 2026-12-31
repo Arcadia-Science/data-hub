@@ -19,21 +19,21 @@ const steps: readonly SetupStep[] = [
       "The Create access token window, with the Watcher preset selected. The instrument is not registered yet.",
   },
   {
-    name: "Install the watcher",
+    name: "Install the watcher service",
     window: <InstallWindow />,
     status: <StatusBadge status="notRegistered" />,
     description:
       "A terminal installing data-hub-watcher with uv. The instrument is not registered yet.",
   },
   {
-    name: "Answer the setup questions",
+    name: "Tell it which folder to watch",
     window: <InitWindow />,
     status: <StatusBadge status="pending" />,
     description:
       "A terminal running data-hub-watcher init, which asks for the watch directory, file patterns, and upload mode. The instrument is Pending.",
   },
   {
-    name: "Confirm the instrument",
+    name: "Confirm it in the web app",
     window: <ConfirmInstrumentWindow />,
     status: <StatusBadge status="connecting" />,
     description:
@@ -58,7 +58,11 @@ export function Setup() {
         guide={
           <GuideLink href="/docs/set-up-an-instrument">Setup guide</GuideLink>
         }
-        heading={<SectionHeading>Set up an instrument</SectionHeading>}
+        heading={
+          <SectionHeading>
+            Get an instrument online in five steps
+          </SectionHeading>
+        }
         instrument="SpectraMax iD5 Plate Reader"
         newRun={<NewRunCard />}
         steps={steps}

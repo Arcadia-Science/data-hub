@@ -2,9 +2,9 @@
  * Moves the landing page as the reader scrolls. The page itself always scrolls
  * freely. Most scenes play by themselves, over a fixed time: this adds
  * `data-played` to a scene once the reader has scrolled to it, and the scene's
- * classes do the rest. Only the bright sections follow the scroll position,
- * while they grow to fill the window and shrink again. This also decides what
- * the header looks like in front of them.
+ * classes do the rest. Only the opening scene follows the scroll position,
+ * while it grows to fill the window. This also decides what the header looks
+ * like in front of it.
  *
  * An inline script runs a copy of this function until React has started, so the
  * page is right the first time it is drawn. The copy is the function's own
@@ -22,26 +22,16 @@ export function landingMotion(root: HTMLElement) {
       getComputedStyle(root).getPropertyValue("--landing-height")
     );
 
-  // How far a section has grown, from 0 to 1. It starts when its top is 80% down
+  // How far a scene has grown, from 0 to 1. It starts when its top is 80% down
   // the window, and is done when its top is at the top of the window.
   const grow = (top: number, height: number) =>
     limit((0.8 * height - top) / (0.8 * height));
 
   // Each name in `data-scroll` is also the name of a CSS variable.
-  const followers: Record<
-    string,
-    (top: number, height: number, element: HTMLElement) => number
-  > = {
-    // The opening scene. The next section covers it, so it doesn't shrink. While
-    // its cards grow, the run page moves to its place at a steady pace.
-    approach: (top, height) => grow(top, height),
+  const followers: Record<string, (top: number, height: number) => number> = {
+    // While the cards grow, the run page moves to its place at a steady pace.
+    approach: grow,
     cards: (top, height) => easeInOut(grow(top, height)),
-    // Shrinks over the same distance, once its end has come into the window.
-    fill: (top, height, element) => {
-      const end = top + element.offsetHeight;
-      const left = limit((height - end) / (0.8 * height));
-      return easeInOut(Math.min(grow(top, height), 1 - left));
-    },
   };
 
   const findAll = (selector: string) =>
@@ -72,7 +62,7 @@ export function landingMotion(root: HTMLElement) {
       return {
         element,
         name: `--${name}`,
-        value: followers[name](top, height, element).toFixed(4),
+        value: followers[name](top, height).toFixed(4),
       };
     });
 
@@ -86,14 +76,12 @@ export function landingMotion(root: HTMLElement) {
           )
         : [];
 
-    // The header has the color of the bright section behind it, for as long as
-    // that fills the window. The opening scene does until its end is behind the
-    // header, because it doesn't shrink.
+    // The header has the color of the opening scene from when that fills the
+    // window until its end is behind the header.
     const headerHeight = root.querySelector("header")?.offsetHeight ?? 0;
     const headerColor = findAll("[data-header-color]").find((element) => {
       const { bottom, top } = element.getBoundingClientRect();
-      const shrinks = element.dataset.scroll === "fill";
-      return top <= 1 && bottom > (shrinks ? height - 1 : headerHeight);
+      return top <= 1 && bottom > headerHeight;
     })?.dataset.headerColor;
 
     for (const { element, name, value } of progress) {
