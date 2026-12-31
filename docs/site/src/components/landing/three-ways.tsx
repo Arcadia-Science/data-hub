@@ -44,7 +44,7 @@ export function ThreeWays() {
             <ChatReplay />
           </WayCard>
           <WayCard
-            className="landing-rise-[300px] left-(--offset) bg-landing-magenta text-white min-[1064px]:left-0 min-[1064px]:mt-28"
+            className="landing-rise-[300px] left-(--offset) bg-landing-magenta text-landing-ink min-[1064px]:left-0 min-[1064px]:mt-28"
             href="#api"
             text="Pull each new run into your analysis pipeline through the API."
             title="From your pipeline"

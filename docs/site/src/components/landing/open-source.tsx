@@ -24,8 +24,9 @@ const layers = [
     name: "Database",
     host: "Any PostgreSQL host",
     drawing: <DatabaseLayer />,
-    face: "var(--color-landing-indigo)",
-    edge: "#07044d",
+    // Darker than the page's indigo.
+    face: "#33328f",
+    edge: "#181554",
   },
   {
     name: "Storage and processing",
