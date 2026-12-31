@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { PageWidth, TwoColumns } from "./layout-parts";
+import { TwoColumns } from "./layout-parts";
 import { Cells, CHANNELS, TILTED } from "./microscope-channels";
 import { assistantRuns, microscopeRun } from "./runs";
 import { Scene } from "./scene";
@@ -39,16 +39,16 @@ const ANALYZE = 3;
 
 export function AssistantSteps({ heading }: { heading: ReactNode }) {
   return (
-    <StepPlayer className="pt-24" count={steps.length}>
+    <StepPlayer count={steps.length}>
       {({ showNext, showStep, step }) => (
-        <PageWidth className="flex flex-col gap-8 narrow:gap-3.5">
+        <div className="flex flex-col gap-8 narrow:gap-3.5">
           {heading}
           <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] narrow:grid-cols-2 gap-5 narrow:gap-x-4 narrow:gap-y-0">
             {steps.map(({ name }, index) => (
               <li key={name}>
                 <StepButton
                   aria-current={index === step ? "step" : undefined}
-                  className="min-h-14 narrow:min-h-11 border-white/32 narrow:text-[15px] text-lg"
+                  className="min-h-14 narrow:min-h-11 border-white/32 narrow:text-[15px] text-[19px]"
                   current={step}
                   index={index}
                   onClick={() => showStep(index)}
@@ -71,7 +71,7 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
               </div>
             </TwoColumns>
           </Scene>
-        </PageWidth>
+        </div>
       )}
     </StepPlayer>
   );

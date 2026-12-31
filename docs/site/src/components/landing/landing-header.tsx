@@ -1,8 +1,8 @@
 "use client";
 
+import Link from "fumadocs-core/link";
 import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { Search } from "lucide-react";
-import Link from "next/link";
 import { DataHubLogo } from "@/components/data-hub-logo";
 import { GitHubLogo } from "@/components/github-logo";
 import { appName, docsRoute, githubUrl } from "@/lib/shared";
@@ -14,21 +14,28 @@ const sections = [
   { href: "#api", label: "API" },
 ] as const;
 
-const GROUP_CLASS =
-  "flex h-12 items-center whitespace-nowrap rounded-xl bg-fd-background dark:bg-fd-card";
+const GROUP_CLASS = "flex h-12 items-center whitespace-nowrap";
+
+/**
+ * Lets the browser scroll to a clicked section instead of jumping there. It is on
+ * only around the click, so that opening another page still starts at its top. A
+ * scroll that has started keeps going after this is off again.
+ */
+function scrollSmoothly() {
+  if (window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+    const { style } = document.documentElement;
+    style.scrollBehavior = "smooth";
+    setTimeout(() => style.removeProperty("scroll-behavior"), 1000);
+  }
+}
 
 export function LandingHeader() {
   const { setOpenSearch } = useSearchContext();
 
   return (
-    // The shadow is a 1px line above the header, in its own color. Firefox can
-    // draw a sticky element 1px low, and the page would show through above it.
-    //
-    // In front of the opening scene it has that scene's color, which
-    // `landing-motion.ts` sets.
-    <header className="sticky top-0 z-40 flex items-center justify-between gap-2 bg-(--header-color,var(--color-fd-background)) px-5 py-2.5 shadow-[0_-1px_0_var(--header-color,var(--color-fd-background))] max-[360px]:px-3 min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
+    <header className="flex items-center justify-between gap-2 px-5 py-2.5 max-[360px]:px-3 min-[601px]:gap-4 min-[601px]:px-8 min-[601px]:py-3.5">
       <Link
-        className={`${GROUP_CLASS} gap-2.5 pr-4 pl-3 text-[17px] tracking-[-0.02em]`}
+        className={`${GROUP_CLASS} gap-2.5 pr-4 pl-3 font-medium tracking-[-0.02em]`}
         href={docsRoute}
       >
         <DataHubLogo className="size-6" />
@@ -39,7 +46,12 @@ export function LandingHeader() {
         className={`${GROUP_CLASS} px-2 text-[15px] max-[941px]:hidden`}
       >
         {sections.map((section) => (
-          <a className="px-4 py-3" href={section.href} key={section.href}>
+          <a
+            className="px-4 py-3"
+            href={section.href}
+            key={section.href}
+            onClick={scrollSmoothly}
+          >
             {section.label}
           </a>
         ))}

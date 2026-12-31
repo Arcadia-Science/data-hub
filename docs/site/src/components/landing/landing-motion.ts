@@ -3,8 +3,9 @@
  * freely. Most scenes play by themselves, over a fixed time: this adds
  * `data-played` to a scene once the reader has scrolled to it, and the scene's
  * classes do the rest. Only the opening scene follows the scroll position,
- * while it grows to fill the window. This also decides what the header looks
- * like in front of it.
+ * while it grows to fill the window. A scene with `data-replays` goes back to its
+ * start once the reader has scrolled back up past it, and plays again on the way
+ * down.
  *
  * An inline script runs a copy of this function until React has started, so the
  * page is right the first time it is drawn. The copy is the function's own
@@ -76,13 +77,12 @@ export function landingMotion(root: HTMLElement) {
           )
         : [];
 
-    // The header has the color of the opening scene from when that fills the
-    // window until its end is behind the header.
-    const headerHeight = root.querySelector("header")?.offsetHeight ?? 0;
-    const headerColor = findAll("[data-header-color]").find((element) => {
-      const { bottom, top } = element.getBoundingClientRect();
-      return top <= 1 && bottom > headerHeight;
-    })?.dataset.headerColor;
+    // A scene with `data-replays` returns to its start when it is below the
+    // window again. At the top of the page it does so in view, because the opening
+    // scene never gets below the window.
+    const returned = findAll("[data-replays][data-played]").filter(
+      (element) => window.scrollY <= 0 || layoutTop(element) >= height
+    );
 
     for (const { element, name, value } of progress) {
       if (element.style.getPropertyValue(name) !== value) {
@@ -92,10 +92,9 @@ export function landingMotion(root: HTMLElement) {
     for (const element of reached) {
       element.toggleAttribute("data-played", true);
     }
-    if (headerColor) {
-      root.style.setProperty("--header-color", headerColor);
-    } else {
-      root.style.removeProperty("--header-color");
+    for (const element of returned) {
+      element.toggleAttribute("data-returning", true);
+      element.removeAttribute("data-played");
     }
   };
 
@@ -131,7 +130,6 @@ export function landingMotion(root: HTMLElement) {
   const turnOff = () => {
     keepPlace(() => {
       root.dataset.motion = "off";
-      root.style.removeProperty("--header-color");
       for (const element of findAll("[data-scroll]")) {
         element.style.removeProperty(`--${element.dataset.scroll}`);
       }

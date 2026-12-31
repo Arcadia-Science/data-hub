@@ -42,7 +42,7 @@ export function FileSorting() {
     <section className="relative z-2 -mt-10 moving:mt-0 rounded-t-[40px] bg-fd-background pt-20 pb-14 min-[601px]:pt-24 min-[941px]:pt-[130px] min-[601px]:pb-18 min-[941px]:pb-[110px]">
       <PageWidth className="flex flex-col gap-10 min-[601px]:gap-12 min-[941px]:gap-18">
         <h2
-          className="landing-play-[2200ms] max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em] [--play-ease:linear]"
+          className="landing-play-[2200ms] max-w-[1160px] font-medium text-[clamp(34px,4.2vw,60px)] leading-[1.1] tracking-[-0.045em] [--play-ease:linear]"
           data-plays="0.8"
           suppressHydrationWarning
         >
@@ -55,6 +55,7 @@ export function FileSorting() {
         <Scene
           className="landing-play-[1800ms] grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-5"
           data-plays="0.8"
+          data-replays
           description="Nine files sorted into the runs RUN001, RUN002, and RUN003. Each run has a quant.csv, a melt.csv, and a report.pdf file."
         >
           {RUNS.map(({ files, id }, run) => (

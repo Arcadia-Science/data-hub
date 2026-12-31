@@ -22,11 +22,9 @@ export interface StepControls {
  */
 export function StepPlayer({
   children,
-  className,
   count,
 }: {
   children: (controls: StepControls) => ReactNode;
-  className?: string;
   /** The number of steps. */
   count: number;
 }) {
@@ -67,12 +65,7 @@ export function StepPlayer({
   }, [count]);
 
   return (
-    <div
-      className={className}
-      data-autoplay={isPlaying || undefined}
-      data-steps
-      ref={section}
-    >
+    <div data-autoplay={isPlaying || undefined} data-steps ref={section}>
       {children({
         showNext: () => {
           if (step < count - 1) {

@@ -1,5 +1,5 @@
 import { AssistantSteps } from "./assistant-steps";
-import { GuideLink, PageWidth, SectionHeading } from "./layout-parts";
+import { GuideLink, SectionHeading } from "./layout-parts";
 
 const highlights = [
   "Connect Claude, Gemini, ChatGPT, or any other MCP client with one URL",
@@ -10,7 +10,7 @@ const highlights = [
 export function AiAssistant() {
   return (
     <section
-      className="mx-4 scroll-mt-5 rounded-[40px] bg-landing-violet pb-18 text-white [--focus-ring:#fff]"
+      className="mx-[5%] scroll-mt-5 rounded-[40px] bg-landing-violet p-6 text-white [--focus-ring:#fff] min-[601px]:p-12"
       id="agents"
     >
       <AssistantSteps
@@ -20,14 +20,18 @@ export function AiAssistant() {
           </SectionHeading>
         }
       />
-      <PageWidth className="flex flex-col gap-12 pt-12">
+      <div className="flex flex-col gap-6 pt-12">
         <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(280px,100%),1fr))] gap-8 leading-normal">
           {highlights.map((highlight) => (
             <li key={highlight}>{highlight}</li>
           ))}
         </ul>
-        <GuideLink href="/docs/mcp">Connect your agent</GuideLink>
-      </PageWidth>
+        {/* Its tap area is 10 px taller than its text on each side, which would
+            add to the card's padding. */}
+        <GuideLink className="-mb-2.5" href="/docs/mcp">
+          Connect your agent
+        </GuideLink>
+      </div>
     </section>
   );
 }

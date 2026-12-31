@@ -8,7 +8,11 @@ import { RunsTable } from "./runs-table";
 
 export function WebApp() {
   return (
-    <PageSection className="min-[941px]:pb-20" id="web">
+    // A link to it ends up with 40 px above its content.
+    <PageSection
+      className="-scroll-mt-4 min-[601px]:-scroll-mt-8 min-[941px]:-scroll-mt-[50px] min-[941px]:pb-20"
+      id="web"
+    >
       <PageWidth className="flex flex-col gap-6">
         <div className="flex flex-col items-center gap-6 text-center">
           <SectionHeading className="max-w-[820px]">
@@ -24,7 +28,11 @@ export function WebApp() {
             </GuideLink>
           </div>
         </div>
-        <RunsTable />
+        {/* Up to 1152 px it reaches into the page's margins, so that the table keeps
+            the room it needs to show every column. */}
+        <div className="-mx-2.5 rounded-[28px] bg-fd-muted p-4 min-[1152px]:mx-auto min-[601px]:-mx-5 min-[1152px]:w-full min-[1152px]:max-w-[1120px] min-[1152px]:rounded-[40px] min-[1152px]:p-12 min-[601px]:p-5 dark:bg-fd-card">
+          <RunsTable />
+        </div>
       </PageWidth>
     </PageSection>
   );

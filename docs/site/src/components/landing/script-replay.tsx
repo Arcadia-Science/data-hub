@@ -207,7 +207,7 @@ function ZipCard({ isShown }: { isShown: boolean }) {
         !isShown && "translate-y-12 rotate-[4deg] scale-95 opacity-0"
       )}
     >
-      <span className="flex h-[54px] w-11 items-center justify-center rounded-lg bg-landing-magenta font-semibold text-[13px] text-white">
+      <span className="flex h-[54px] w-11 items-center justify-center rounded-lg bg-landing-magenta font-semibold text-[13px] text-landing-ink">
         ZIP
       </span>
       <span className="flex flex-col gap-0.5">

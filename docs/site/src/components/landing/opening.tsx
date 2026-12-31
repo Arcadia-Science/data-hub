@@ -6,10 +6,10 @@ export function Opening() {
   return (
     <>
       <section className="flex flex-col items-center gap-6 px-5 pt-16 text-center min-[601px]:px-8">
-        <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,92px)] leading-[0.98] tracking-[-0.055em]">
+        <h1 className="max-w-[1000px] text-balance font-medium text-[clamp(44px,6.4vw,76px)] leading-[0.98] tracking-[-0.055em]">
           An open-source data platform for lab instruments
         </h1>
-        <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal">
+        <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal min-[941px]:max-w-[820px] min-[941px]:text-2xl">
           Data Hub uploads data from lab instrument PCs to your own cloud, so
           anyone in your lab can get to it from their browser or their agent.
         </p>
@@ -25,8 +25,8 @@ export function Opening() {
       {/* With motion, the blue card grows to fill the window. */}
       <Scene
         className="landing-play-[2000ms] relative mt-10 h-[940px] moving:h-[calc(100svh+2*var(--fill-room))] overflow-clip moving:overflow-visible [--play-ease:cubic-bezier(0.35,0,0.15,1)]"
-        data-header-color="var(--color-landing-indigo)"
         data-plays="0.7"
+        data-replays
         data-scroll="approach"
         description="A run page in Data Hub: who ran the plate, how it was measured, its two files, a plate map colored by absorbance, and three comments from the team."
       >

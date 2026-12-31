@@ -1,4 +1,5 @@
 import {
+  CenteredLinkTarget,
   GuideLink,
   PageSection,
   PageWidth,
@@ -15,14 +16,15 @@ const highlights = [
 
 export function ApiScripts() {
   return (
-    <PageSection id="api">
-      <PageWidth>
+    <PageSection>
+      <PageWidth className="relative">
+        <CenteredLinkTarget id="api" />
         <TwoColumns className="items-center">
           <div className="flex flex-col gap-8">
             <SectionHeading>
               Let your pipeline pick up every new instrument run
             </SectionHeading>
-            <ul className="text-[16.5px] leading-normal">
+            <ul className="leading-normal">
               {highlights.map((highlight) => (
                 <li className="border-t py-4" key={highlight}>
                   {highlight}
