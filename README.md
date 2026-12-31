@@ -12,6 +12,10 @@ You host Data Hub on your own cloud accounts, so your lab's data stays on system
 
 ## How it works
 
+1. A small service called the watcher runs on each instrument PC. It waits for the instrument to finish writing each new file, groups the files from one acquisition into a run, and uploads them to S3.
+2. Each upload starts an AWS Lambda. For a supported instrument, the Lambda reads settings such as the wavelength and builds previews such as a contrast-enhanced gel image. The Lambda never changes the raw file.
+3. The run appears in the [web app](https://datahub.arcadiascience.com/docs/browse-runs), the [REST API](https://datahub.arcadiascience.com/docs/api), and the [MCP server](https://datahub.arcadiascience.com/docs/mcp), so people, scripts, and agents all work from the same data.
+
 ```mermaid
 flowchart TB
     W[Watcher on each<br/>instrument PC]
@@ -27,10 +31,6 @@ flowchart TB
     cloud --> P[Scripts]
     style cloud fill:transparent,stroke:#8b949e
 ```
-
-1. A small service called the watcher runs on each instrument PC. It waits for the instrument to finish writing each new file, groups the files from one acquisition into a run, and uploads them to S3.
-2. Each upload starts an AWS Lambda. For a supported instrument, the Lambda reads settings such as the wavelength and builds previews such as a contrast-enhanced gel image. The Lambda never changes the raw file.
-3. The run appears in the [web app](https://datahub.arcadiascience.com/docs/browse-runs), the [REST API](https://datahub.arcadiascience.com/docs/api), and the [MCP server](https://datahub.arcadiascience.com/docs/mcp), so people, scripts, and agents all work from the same data.
 
 Data Hub processes files from [these instruments](https://datahub.arcadiascience.com/docs/instrument-preprocessing#supported-instruments-at-a-glance):
 
