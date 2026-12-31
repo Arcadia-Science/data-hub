@@ -23,7 +23,7 @@ export function LandingContainer({
         // Sections with a bright background set their own `--focus-ring`.
         "[--focus-ring:#5088c5] [&_:focus-visible]:outline-(--focus-ring) [&_:focus-visible]:outline-3 [&_:focus-visible]:outline-offset-3",
         // Keeps a button or link that Tab scrolls to clear of the header.
-        "[&_main_:is(a,button)]:scroll-mt-24",
+        "[&_:is(main,footer)_:is(a,button)]:scroll-mt-24",
         className
       )}
       // The inline script sets attributes on it before React starts.

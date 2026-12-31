@@ -66,7 +66,7 @@ To run it, open **Actions > Reseed staging > Run workflow** and type `staging`. 
 
 What stays and what goes:
 
-- **Stays:** accounts, sessions, connected AI assistants, access tokens, Slack and Linear settings, notification preferences, and the watcher version setting. People also keep their alert choices for instruments that the seed has.
+- **Stays:** accounts, sessions, connected AI agents, access tokens, Slack and Linear settings, notification preferences, and the watcher version setting. People also keep their alert choices for instruments that the seed has.
 - **Goes:** every run, file, comment, watcher and lab notebook, everyone's in-app notifications, and any instrument that the seed doesn't have. The seed's own instruments go back to how a new one starts, so a retirement or a setting for deleting uploaded files is undone.
 
 A real watcher that reports to staging has to be registered again afterwards. Its access token stays, but until then the token isn't limited to its own instrument, because that limit comes from the deleted registration.
@@ -78,7 +78,7 @@ Nothing runs the seeded watchers, so within minutes their instruments read as of
 How the data differs from local:
 
 - The real admins on staging share what belongs to Alice locally: some runs, comments and lab notebooks, and a set of notifications each. With no real admin the reseed refuses to run, so sign in as one first.
-- The made-up teammates (`@example.com`) are there, but nobody can sign in as one. They have no password and no token, and none is an admin. If an earlier seed left anyone made up with admin rights, a sign-in or a connected AI assistant, Alice included, the reseed takes those away. An access token that an earlier seed made stays, like every other access token, and works until an admin revokes it under **Settings → Access tokens**.
+- The made-up teammates (`@example.com`) are there, but nobody can sign in as one. They have no password and no token, and none is an admin. If an earlier seed left anyone made up with admin rights, a sign-in or a connected AI agent, Alice included, the reseed takes those away. An access token that an earlier seed made stays, like every other access token, and works until an admin revokes it under **Settings → Access tokens**.
 - Each instrument with example files keeps one failed run and one unprocessed run, as it does locally. The files that make them so are never uploaded to staging, so previewing, downloading or reprocessing one of those files fails.
 - Nobody gets a new alert subscription. The pending instrument's watcher has no token.
 - There is one more instrument, Windows Test PC, with no watcher and no runs.
@@ -202,7 +202,7 @@ The project's settings:
 
 Production deploys when `staging` is promoted to `production`, at the same moment as the web app changes the docs describe. Every other branch and pull request gets a preview deployment. `docs/site/vercel.json` sets `ignoreCommand` to `docs/site/scripts/vercel-ignore-build.sh`, which skips the build when nothing under `docs/site/`, `web/components/display/` or `web/microfrontends.json` changed since the last successful deployment. Changes to `docs/developer/` never rebuild the site, because the site does not render them.
 
-The folder `web/components/display/` holds the parts of the web app that the docs site can draw too, such as the plate map. `docs/site/package.json` links to it as `@data-hub/display`, so both sites run the same code. It also holds `step-logic.ts`, which picks the step that the docs landing page shows while a reader scrolls. Its tests are in `web/tests/unit/`, because the docs site has no test runner.
+The folder `web/components/display/` holds the parts of the web app that the docs site can draw too, such as the plate map. `docs/site/package.json` links to it as `@data-hub/display`, so both sites run the same code.
 
 - Files there may import only React and each other, because `@/` points to a different folder in each app. `web/tests/unit/display-imports.test.ts` checks this.
 - The docs site can import every `.tsx` file in the folder. A plain `.ts` file also needs its own line under `exports` in the folder's `package.json`.

@@ -1,6 +1,6 @@
 export const appName = "Data Hub";
 export const appDescription =
-  "Data Hub automatically ingests, processes, and visualizes data from laboratory instruments. Learn how to install the watcher, manage API tokens, and onboard new instruments.";
+  "Data Hub uploads files from lab instrument PCs and groups them into runs you can find in a browser, through an AI agent, or from a script. Free and open source.";
 export const docsRoute = "/docs";
 export const docsImageRoute = "/docs/og/docs";
 export const docsContentRoute = "/docs/llms.mdx/docs";

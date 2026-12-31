@@ -82,7 +82,7 @@ Each instrument has its own setting, with one of three modes:
 
 Only admins can change the mode or the number of days, and they can switch from any mode to any other. Members see the setting on the watcher’s page but can’t change it.
 
-**Dry run** and **Delete** need watcher 1.6.0 or later. Until the instrument’s watcher is on that version, neither can be saved from the app, the [API, or an AI assistant](#api-and-assistants). **Off** can always be saved.
+**Dry run** and **Delete** need watcher 1.6.0 or later. Until the instrument’s watcher is on that version, neither can be saved from the app, the [API, or an AI agent](#api-and-assistants). **Off** can always be saved.
 
 ## Turn it on [#turn-it-on]
 
@@ -301,7 +301,7 @@ Choose **Edit** on the **Delete from the instrument PC** card, then **Off**, and
 
 Files that were already deleted stay deleted from the PC. They’re still in Data Hub.
 
-## Change the setting with the API or an AI assistant [#api-and-assistants]
+## Change the setting with the API or an AI agent [#api-and-assistants]
 
 - **API**: `PUT /api/v1/instruments/:instrumentId/local-retention` with a `mode` (`off`, `dry_run`, or `delete`) and `days`, which you can leave out for `off`. `GET /api/v1/instruments/:instrumentId/local-retention/preview?days=30` returns the preview’s counts. Signed-in callers must be admins, and tokens must list `watchers:admin` explicitly. A watcher’s own token is refused. See the [generated API docs](/docs/api).
 - **MCP**: the `set_local_retention` tool, for admins. It takes a mode and a number of days, and returns the saved setting and the preview’s counts. See [Files deleted from the instrument PC](/docs/mcp#instrument-pc-files).

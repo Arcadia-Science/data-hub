@@ -1,4 +1,4 @@
-import { GuideLink, SectionHeading } from "./layout-parts";
+import { GuideLink, PageSection, SectionHeading } from "./layout-parts";
 import { type SetupStep, SetupSteps } from "./setup-steps";
 import {
   ConfirmInstrumentWindow,
@@ -10,13 +10,9 @@ import {
   StatusBadge,
 } from "./setup-windows";
 
-const IN_DATA_HUB = "In Data Hub";
-const ON_THE_PC = "On the instrument PC";
-
 const steps: readonly SetupStep[] = [
   {
     name: "Create an access token",
-    where: IN_DATA_HUB,
     window: <CreateTokenWindow />,
     status: <StatusBadge status="notRegistered" />,
     description:
@@ -24,7 +20,6 @@ const steps: readonly SetupStep[] = [
   },
   {
     name: "Install the watcher",
-    where: ON_THE_PC,
     window: <InstallWindow />,
     status: <StatusBadge status="notRegistered" />,
     description:
@@ -32,7 +27,6 @@ const steps: readonly SetupStep[] = [
   },
   {
     name: "Answer the setup questions",
-    where: ON_THE_PC,
     window: <InitWindow />,
     status: <StatusBadge status="pending" />,
     description:
@@ -40,7 +34,6 @@ const steps: readonly SetupStep[] = [
   },
   {
     name: "Confirm the instrument",
-    where: IN_DATA_HUB,
     window: <ConfirmInstrumentWindow />,
     status: <StatusBadge status="connecting" />,
     description:
@@ -48,7 +41,6 @@ const steps: readonly SetupStep[] = [
   },
   {
     name: "Start the watcher",
-    where: ON_THE_PC,
     window: <StartWindow />,
     status: <StatusBadge status="online" />,
     description:
@@ -58,8 +50,8 @@ const steps: readonly SetupStep[] = [
 
 export function Setup() {
   return (
-    <section
-      className="scroll-mt-10 moving:has-data-held:scroll-mt-0"
+    <PageSection
+      className="min-[941px]:scroll-mt-10 min-[941px]:pt-[70px] min-[941px]:pb-20"
       id="setup"
     >
       <SetupSteps
@@ -71,6 +63,6 @@ export function Setup() {
         newRun={<NewRunCard />}
         steps={steps}
       />
-    </section>
+    </PageSection>
   );
 }

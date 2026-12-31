@@ -1,6 +1,6 @@
 # Docs and changelog over MCP
 
-An assistant connected to Data Hub's MCP server can answer questions about Data Hub itself. Two tools, `search_docs` and `read_doc`, and a `datahub://docs/{page}` resource template serve the docs pages. A third tool, `search_changelog`, serves the changelog. This page explains how they get their content, how search works, and what to update when you change them.
+An agent connected to Data Hub's MCP server can answer questions about Data Hub itself. Two tools, `search_docs` and `read_doc`, and a `datahub://docs/{page}` resource template serve the docs pages. A third tool, `search_changelog`, serves the changelog. This page explains how they get their content, how search works, and what to update when you change them.
 
 ## Where the content comes from
 

@@ -1,6 +1,6 @@
 ---
 title: Lab notebooks
-description: Gather the runs behind one notebook page from every instrument, find runs that aren’t in a lab notebook yet, and manage lab notebooks from the web app, scripts, and AI assistants.
+description: Gather the runs behind one notebook page from every instrument, find runs that aren’t in a lab notebook yet, and manage lab notebooks from the web app, scripts, and AI agents.
 contentType: How-to
 ---
 
@@ -60,7 +60,7 @@ The **⋯** menu on the page has three actions:
 - **Copy page link**: copy the address of the Data Hub page. Paste it into the notebook page, so each page links to the other
 - **Delete**: take the lab notebook off its runs and out of lists and search. The page stays, with **Restore**, which brings the lab notebook back with all of its runs
 
-## From scripts and AI assistants [#lab-notebook-api]
+## From scripts and AI agents [#lab-notebook-api]
 
 Scripts manage lab notebooks through the [REST API](/docs/api)’s `/lab-notebooks` endpoints:
 
@@ -70,4 +70,4 @@ Scripts manage lab notebooks through the [REST API](/docs/api)’s `/lab-noteboo
 
 The run lists take `has_lab_notebook` to list runs in any lab notebook or in none, and `lab_notebook_id` to list one lab notebook’s runs. Each run in a response lists its `lab_notebooks`.
 
-An AI assistant connected to the [MCP server](/docs/mcp) can do the same with the lab notebook tools in the [tools catalog](/docs/mcp/tools). Its `search_runs` tool filters by lab notebook with `hasLabNotebook` and `labNotebookId`.
+An AI agent connected to the [MCP server](/docs/mcp) can do the same with the lab notebook tools in the [tools catalog](/docs/mcp/tools). Its `search_runs` tool filters by lab notebook with `hasLabNotebook` and `labNotebookId`.

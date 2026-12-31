@@ -1,9 +1,10 @@
+import { FileSpreadsheet, FileText } from "lucide-react";
 import { type CSSProperties, Fragment } from "react";
 import { PageWidth } from "./layout-parts";
 import { Scene } from "./scene";
 
 const STATEMENT =
-  "A small program on each instrument PC uploads new files as they appear and groups them into runs.";
+  "The watcher, a small program on each instrument PC, puts each new file with the others from the same run.";
 
 // `x`, `y` and `turn` are where a file starts, away from its place in the run.
 const RUNS = [
@@ -35,12 +36,14 @@ const RUNS = [
 
 export function FileSorting() {
   return (
-    // Overlaps the end of the opening scene with its rounded top corners.
-    <section className="relative z-2 -mt-10 rounded-t-[40px] bg-fd-background pt-[130px] pb-[110px]">
-      <PageWidth className="flex flex-col gap-18">
+    // Its rounded top corners are drawn over the blue of the opening scene. With
+    // motion that blue goes on for 40 px below the scene. Without it, the section
+    // moves up over the scene instead, where there is room below the run page.
+    <section className="relative z-2 -mt-10 moving:mt-0 rounded-t-[40px] bg-fd-background pt-20 pb-14 min-[601px]:pt-24 min-[941px]:pt-[130px] min-[601px]:pb-18 min-[941px]:pb-[110px]">
+      <PageWidth className="flex flex-col gap-10 min-[601px]:gap-12 min-[941px]:gap-18">
         <h2
-          className="max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em]"
-          data-scroll="statement"
+          className="landing-play-[2200ms] max-w-[1160px] font-medium text-[clamp(32px,4.6vw,66px)] leading-[1.1] tracking-[-0.045em] [--play-ease:linear]"
+          data-plays="0.8"
           suppressHydrationWarning
         >
           {/* With motion, the text is drawn word by word instead. */}
@@ -50,14 +53,14 @@ export function FileSorting() {
           </span>
         </h2>
         <Scene
-          className="grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-5"
-          data-scroll="files"
+          className="landing-play-[1800ms] grid grid-cols-[repeat(auto-fit,minmax(min(300px,100%),1fr))] gap-5"
+          data-plays="0.8"
           description="Nine files sorted into the runs RUN001, RUN002, and RUN003. Each run has a quant.csv, a melt.csv, and a report.pdf file."
         >
           {RUNS.map(({ files, id }, run) => (
             <div className="relative flex flex-col gap-2.5 p-[22px]" key={id}>
-              <div className="absolute inset-0 rounded-[18px] bg-fd-muted moving:opacity-[var(--files,1)] dark:bg-fd-card" />
-              <div className="relative flex items-center justify-between pb-2 moving:opacity-[var(--files,1)]">
+              <div className="absolute inset-0 rounded-[18px] bg-fd-muted moving:opacity-(--played) dark:bg-fd-card" />
+              <div className="relative flex items-center justify-between pb-2 moving:opacity-(--played)">
                 <span className="font-medium font-mono text-xl leading-[1.3]">
                   {id}
                 </span>
@@ -65,7 +68,7 @@ export function FileSorting() {
               </div>
               {files.map(({ name, turn, x, y }, index) => (
                 <div
-                  className="landing-shadow landing-file relative rounded-xl border bg-card px-4 py-[13px] font-mono text-[14.5px] leading-[1.3]"
+                  className="landing-shadow landing-file relative flex items-center gap-2.5 rounded-xl border bg-card px-4 py-[13px] font-mono text-[14.5px] leading-[1.3]"
                   key={name}
                   style={
                     {
@@ -76,6 +79,7 @@ export function FileSorting() {
                     } as CSSProperties
                   }
                 >
+                  <FileTypeIcon name={name} />
                   {id}_{name}
                 </div>
               ))}
@@ -85,6 +89,15 @@ export function FileSorting() {
       </PageWidth>
     </section>
   );
+}
+
+/**
+ * A spreadsheet for a CSV file, as in the web app's search results, and a page
+ * of text for a PDF.
+ */
+function FileTypeIcon({ name }: { name: string }) {
+  const Icon = name.endsWith(".csv") ? FileSpreadsheet : FileText;
+  return <Icon className="size-[18px] shrink-0 text-muted-foreground" />;
 }
 
 /** Text whose words turn from gray to full color in reading order. */

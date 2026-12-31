@@ -2,12 +2,12 @@
 
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { HeldSteps } from "./held-steps";
 import { PageWidth, TwoColumns } from "./layout-parts";
 import { Cells, CHANNELS, TILTED } from "./microscope-channels";
 import { assistantRuns, microscopeRun } from "./runs";
 import { Scene } from "./scene";
 import { StepButton } from "./step-button";
+import { StepPlayer } from "./step-player";
 
 const steps = [
   {
@@ -18,17 +18,17 @@ const steps = [
   {
     name: "Find the run",
     description:
-      "The assistant finds run 20260315_091522_101, which stands out in the list of runs.",
+      "The agent finds run 20260315_091522_101, which stands out in the list of runs.",
   },
   {
     name: "Download the files",
     description:
-      "The assistant downloads the run. Its Brightfield, FITC, and TRITC images sit one above the other.",
+      "The agent downloads the run. Its Brightfield, FITC, and TRITC images sit one above the other.",
   },
   {
     name: "Run your analysis",
     description:
-      "The assistant runs segment_cells.py. The three channels are combined, with an outline around each cell.",
+      "The agent runs segment_cells.py. The three channels are combined, with an outline around each cell.",
   },
 ] as const;
 
@@ -39,24 +39,16 @@ const ANALYZE = 3;
 
 export function AssistantSteps({ heading }: { heading: ReactNode }) {
   return (
-    <HeldSteps
-      className="pt-24 moving:data-held:pt-0"
-      clearsHeader
-      count={steps.length}
-      minTime={600}
-    >
+    <StepPlayer className="pt-24" count={steps.length}>
       {({ showNext, showStep, step }) => (
-        <PageWidth
-          className="flex flex-col gap-12 held-narrow:gap-2.5 held:gap-8 held-wide:[zoom:var(--fit)]"
-          data-held-content
-        >
+        <PageWidth className="landing-fill-content flex flex-col gap-8 narrow:gap-3.5">
           {heading}
-          <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] held-narrow:grid-cols-2 gap-5 held-narrow:gap-x-4 held-narrow:gap-y-0">
+          <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(200px,100%),1fr))] narrow:grid-cols-2 gap-5 narrow:gap-x-4 narrow:gap-y-0">
             {steps.map(({ name }, index) => (
               <li key={name}>
                 <StepButton
                   aria-current={index === step ? "step" : undefined}
-                  className="held-narrow:min-h-11 min-h-14 border-white/32 held-narrow:text-[15px] text-lg"
+                  className="min-h-14 narrow:min-h-11 border-white/32 narrow:text-[15px] text-lg"
                   current={step}
                   index={index}
                   onClick={() => showStep(index)}
@@ -68,11 +60,11 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
             ))}
           </ol>
           <Scene className="text-base" description={steps[step].description}>
-            <TwoColumns className="gap-6 held-narrow:gap-2.5 min-[941px]:gap-6">
+            <TwoColumns className="gap-6 narrow:gap-2.5 min-[941px]:gap-6">
               <Chat step={step} />
               <div
-                className="@container relative held-narrow:h-[390px] held-narrow:min-h-0 min-h-[520px] overflow-hidden rounded-3xl bg-landing-violet-deep held-narrow:[zoom:var(--fit)]"
-                data-held-scene
+                className="@container relative narrow:h-[390px] min-h-[520px] narrow:min-h-0 overflow-hidden rounded-3xl bg-landing-violet-deep"
+                data-steps-drawing
               >
                 <RunList step={step} />
                 <ChannelImages step={step} />
@@ -81,14 +73,15 @@ export function AssistantSteps({ heading }: { heading: ReactNode }) {
           </Scene>
         </PageWidth>
       )}
-    </HeldSteps>
+    </StepPlayer>
   );
 }
 
 function Chat({ step }: { step: number }) {
   return (
-    // In a narrow held section it is short, and only the newest messages show.
-    <div className="flex held-narrow:h-[188px] held-narrow:min-h-0 min-h-[520px] flex-col held-narrow:justify-end gap-3.5 held-narrow:overflow-hidden rounded-3xl border bg-card held-narrow:p-4 p-[26px] held-narrow:text-[14.5px] leading-normal unready:*:invisible held-narrow:*:shrink-0">
+    // In a narrow window it is short and shows only the newest messages, so that
+    // the drawing below it is in the window too.
+    <div className="flex narrow:h-[188px] min-h-[520px] narrow:min-h-0 flex-col narrow:justify-end gap-3.5 narrow:overflow-hidden rounded-3xl border bg-card narrow:p-4 p-[26px] narrow:text-[14.5px] leading-normal unready:*:invisible narrow:*:shrink-0">
       <Question>
         Any runs on the Hina microscope today? Check Data Hub for me.
       </Question>
@@ -116,7 +109,7 @@ function Message({ children, shown }: { children: ReactNode; shown: boolean }) {
     <div
       className={cn(
         "ready:landing-move flex flex-col gap-3",
-        !shown && "held-narrow:hidden translate-y-4 opacity-0"
+        !shown && "narrow:hidden translate-y-4 opacity-0"
       )}
     >
       {children}
@@ -145,7 +138,7 @@ function RunList({ step }: { step: number }) {
   const shown = step < DOWNLOAD;
   return (
     <div
-      className="ready:landing-move unready:invisible absolute top-1/2 left-1/2 -mt-[190px] held-narrow:-mt-[160px] held-narrow:@max-[400px]:-mt-[180px] w-[min(520px,88%)] -translate-x-1/2 rounded-xl border bg-card py-2 text-[14.5px]"
+      className="ready:landing-move unready:invisible absolute top-1/2 left-1/2 -mt-[190px] narrow:-mt-[160px] narrow:@max-[400px]:-mt-[180px] w-[min(520px,88%)] -translate-x-1/2 rounded-xl border bg-card py-2 text-[14.5px]"
       style={{
         opacity: shown ? 1 : 0,
         transform: shown ? undefined : "translateY(-120px) scale(.8)",
@@ -157,7 +150,7 @@ function RunList({ step }: { step: number }) {
         return (
           <div
             className={cn(
-              "ready:landing-move flex @min-[400px]:flex-row flex-col @min-[400px]:items-center @min-[400px]:justify-between gap-x-4 border-t px-5 held-narrow:@max-[400px]:py-2 py-[15px]",
+              "ready:landing-move flex @min-[400px]:flex-row flex-col @min-[400px]:items-center @min-[400px]:justify-between gap-x-4 border-t px-5 narrow:@max-[400px]:py-2 py-[15px]",
               highlighted &&
                 "scale-107 rounded-xl border-transparent bg-landing-amber text-landing-ink",
               found && !highlighted && "opacity-45"
@@ -195,7 +188,7 @@ function ChannelImages({ step }: { step: number }) {
   const stacked = step === DOWNLOAD;
   const outlined = step === ANALYZE;
   return (
-    <div className="unready:invisible absolute inset-0 @min-[460px]:scale-100 held-narrow:@min-[460px]:scale-80 held-narrow:scale-74 scale-68 @min-[580px]:[--stack-scale:1] @min-[580px]:[--stack-x:-40px] [--stack-scale:0.68] [--stack-x:-65px]">
+    <div className="unready:invisible absolute inset-0 @min-[460px]:scale-100 narrow:@min-[460px]:scale-80 narrow:scale-74 scale-68 @min-[580px]:[--stack-scale:1] @min-[580px]:[--stack-x:-40px] [--stack-scale:0.68] [--stack-x:-65px]">
       {CHANNELS.map(({ background, layer, name }, index) => (
         <div
           className={cn(

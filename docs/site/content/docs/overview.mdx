@@ -8,7 +8,7 @@ contentType: Conceptual
 
 Instrument data tends to stay where it was made. Files sit on the PC wired to the plate reader, named by whoever was at the bench, backed up if someone remembers. Finding a result from three months ago means knowing which machine made it and who was running it.
 
-Data Hub moves that data off the instrument PC automatically. A small program called a watcher runs on each instrument PC, watches the folder the instrument saves to, uploads new files as they appear, and groups them into runs. From then on the data is searchable in a browser and reachable from a script or an AI assistant, without anyone copying files to a shared drive. Whoever ran a run can claim it, so their name stays on it.
+Data Hub moves that data off the instrument PC automatically. A small program called a watcher runs on each instrument PC, watches the folder the instrument saves to, uploads new files as they appear, and groups them into runs. From then on the data is searchable in a browser and reachable from a script or an AI agent, without anyone copying files to a shared drive. Whoever ran a run can claim it, so their name stays on it.
 
 ## What Data Hub isn’t [#what-data-hub-isnt]
 
@@ -46,14 +46,14 @@ If a term on those pages is unfamiliar, [Concepts](/docs/concepts) defines it. S
 The runs, files, and comments you see in the web app are also available from a REST API that you can call yourself, and from an MCP endpoint that AI clients call on your behalf. Both read the same records as the web app, so a script sees the same runs you do.
 
 - **REST**: at `/api/v1/` on your deployment’s host. Each deployment publishes an OpenAPI 3.1 document at `/api/v1/openapi.json`, so you can generate a client instead of writing one. See the [API overview](/docs/api)
-- **MCP**: at `/mcp/v1`. Add it to Claude Code, Claude Desktop, or Cursor by pasting the URL, and the assistant can search runs, read metadata, and fetch files during a conversation. Clients that support MCP Apps also show the same interactive run reports as the web app. See the [MCP overview](/docs/mcp)
+- **MCP**: at `/mcp/v1`. Add it to Claude Code, Claude Desktop, or Cursor by pasting the URL, and the agent can search runs, read metadata, and fetch files during a conversation. Clients that support MCP Apps also show the same interactive run reports as the web app. See the [MCP overview](/docs/mcp)
 
 The two sign in differently:
 
 - **REST**: a script sends a [personal access token](/docs/concepts#personal-access-token) that an admin creates in the web app, limited to the scopes it needs. The token acts under its own name, so anything the script does is labeled with the token, not a person
 - **MCP**: the AI client opens a browser sign-in and a consent screen, then acts as you with your own permissions. Nobody pastes a credential into the AI client
 
-For example, you can pull every run from an instrument for a batch reanalysis, save the latest run’s archive to disk from a script, or ask an assistant which plates from last week failed processing.
+For example, you can pull every run from an instrument for a batch reanalysis, save the latest run’s archive to disk from a script, or ask an agent which plates from last week failed processing.
 
 ## What’s supported today [#whats-supported-today]
 
@@ -97,5 +97,5 @@ Sign in with a Google account that your deployment allows. Everyone who signs in
 
 Every page has a **Copy Markdown** button and a **View Options** menu. Use them to do either of these:
 
-- Copy a page as Markdown into an assistant
+- Copy a page as Markdown into an AI agent
 - Open a page’s raw Markdown at `/docs/<path>.md`, the list of every page at [`/docs/llms.txt`](/docs/llms.txt), or every page in one file at [`/docs/llms-full.txt`](/docs/llms-full.txt)

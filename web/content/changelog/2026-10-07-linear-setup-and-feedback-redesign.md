@@ -8,7 +8,7 @@ Setting up Linear is four steps: connect the app, choose where reports go, turn 
 
 The send form, the report panel, and the Linear issue now use the same field names: **Type**, **Trying to do**, **Error message**, **Tool**, and **Page**. Issues already in Linear keep their old wording.
 
-For API users and AI assistants:
+For API users and AI agents:
 
 - `list_feedback` and `GET /api/v1/feedback` return reports in the same order as the Feedback page: by Linear status, then newest first. They used to return newest first.
 - The `status` filter accepts `open`, `closed`, `resolved`, and `declined`. `counts` has a new `closed` number, and `groups` lists each Linear status with its report count.

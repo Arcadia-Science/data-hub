@@ -7,4 +7,4 @@ Global search has a **Lab Notebooks** group and tab. A lab notebook matches on i
 
 Runs no longer match through their lab notebooks, so a lab notebook's name no longer fills the **Runs** group with its runs.
 
-For scripts, `GET /search` takes `scope=lab_notebooks` and returns a `lab_notebooks` group, and run results no longer have `matchedNotebook` or the `notebook_link` match reason. The `global_search` tool for AI assistants changes the same way.
+For scripts, `GET /search` takes `scope=lab_notebooks` and returns a `lab_notebooks` group, and run results no longer have `matchedNotebook` or the `notebook_link` match reason. The `global_search` tool for AI agents changes the same way.

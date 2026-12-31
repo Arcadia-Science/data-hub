@@ -1,8 +1,8 @@
 # Data Hub
 
-Data Hub collects the files that lab instruments write and makes them searchable in one place. A small program called the watcher runs on each instrument PC, uploads new files to S3 as they appear, and groups them into runs. An AWS Lambda reads each supported file format, and a Next.js web app, REST API, and MCP server let people and scripts find, view, and download the results.
+Data Hub collects the files that lab instruments write and makes them searchable in one place. A small program called the watcher runs on each instrument PC, uploads new files to S3 as they appear, and groups them into runs. An AWS Lambda reads each supported file format, and a Next.js web app, REST API, and MCP server let people, scripts, and AI agents find, view, and download the results.
 
-Nobody signs up for Data Hub. Your team deploys it, so raw instrument data and everything derived from it stay on infrastructure you control. The source is MIT licensed.
+Data Hub is self-hosted. Your team deploys it, so raw instrument data and everything derived from it stay on infrastructure you control. The source is MIT licensed.
 
 [Documentation](https://datahub.arcadiascience.com/docs) · [Set up an instrument](https://datahub.arcadiascience.com/docs/set-up-an-instrument) · [Deploy it yourself](docs/developer/first-time-deployment.md) · [Architecture](docs/developer/architecture.md)
 
@@ -34,9 +34,9 @@ People sign in to the web app with Google. Scripts call the REST API with a pers
 
 ## Supported instruments
 
-Nine instrument types have a processor. After upload, it reads the vendor's format and writes metadata and viewable files next to the untouched original:
+Nine instrument types have a processor, which runs after upload. Most read the vendor's format and add metadata or viewable files. None of them changes the original.
 
-| Instrument | What processing adds |
+| Instrument | What the run page shows |
 | --- | --- |
 | SpectraMax iD3 and iD5 plate readers | Well-data CSV and interactive plate maps |
 | Azure 600 gel doc | Contrast-enhanced PNG preview and imaging settings |
@@ -64,19 +64,20 @@ flowchart LR
     AI[AI clients] --> API
 ```
 
-Four components coordinate through S3 and the API. The watcher and the Lambda never talk to each other: the watcher writes files to S3, and each upload starts the Lambda. File contents move directly between S3 and the client over short-lived presigned URLs, without passing through the web app.
+The watcher, the Lambda, and the web app coordinate through S3 and the API. The watcher and the Lambda never talk to each other: the watcher writes files to S3, and each upload starts the Lambda. File contents move directly between S3 and the client over short-lived presigned URLs, without passing through the web app.
 
 | Directory | Package | Role |
 | --- | --- | --- |
 | `web/` | `data-hub-web` | Next.js dashboard, REST API, and MCP server, backed by PostgreSQL. Runs on Vercel. |
 | `lambda/` | `data-hub-lambda` | AWS Lambda triggered by S3 uploads. Runs the per-instrument processors and builds run archives. |
 | `watcher/` | `data-hub-watcher` | Command-line program that runs on instrument PCs, published to PyPI. Detects runs, uploads files, reports health. |
-| `packages/shared/` | `data-hub-shared` | S3 utilities, instrument enums, and test infrastructure shared by the two Python packages. |
+| `packages/shared/` | `data-hub-shared` | S3 utilities, instrument enums, and test infrastructure shared by the Lambda and the watcher. |
+| `packages/test-watchers/` | `data-hub-test-watchers` | Developer command that runs real watchers on pretend instrument PCs, for trying out changes. Never published. |
 | `infra/` | | AWS SAM templates for the S3 buckets, the Lambda, and the IAM roles. |
 | `docs/site/` | | The public documentation site at `/docs`, built with Fumadocs. |
 | `docs/developer/` | | Contributor and self-hosting documentation, plain Markdown that the site does not render. |
 
-[Architecture](docs/developer/architecture.md) covers the full data flow, both upload modes, and the reasoning behind each design decision.
+[Architecture](docs/developer/architecture.md) covers the full data flow, both upload modes, and the key design decisions.
 
 ## Documentation
 
@@ -99,7 +100,7 @@ make dev
 
 Open `http://localhost:3000/login` and use the **Sign in (dev)** button with `alice@example.com`. `make db-reseed` seeds instruments, runs, and files, and prints a personal access token for API calls.
 
-Changing the watcher or the Lambda needs Python 3.13 and [uv](https://docs.astral.sh/uv/) as well, then `uv sync --all-packages`. [Getting started](docs/developer/getting-started.md) lists the full prerequisites; [Local development](docs/developer/local-development.md) explains the zero-credential path, including how to render real file bytes from a local S3 mirror.
+Changing the watcher or the Lambda needs Python 3.13 and [uv](https://docs.astral.sh/uv/) as well, then `uv sync --all-packages`. [Getting started](docs/developer/getting-started.md) lists the full prerequisites; [Local development](docs/developer/local-development.md) explains how to run Data Hub without credentials, including how to render real file bytes from a local S3 mirror.
 
 ## Deploy your own
 

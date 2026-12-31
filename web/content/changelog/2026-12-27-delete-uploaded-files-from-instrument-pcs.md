@@ -9,6 +9,6 @@ To set it up, open the watcher's page, choose **Settings**, and then **Edit** on
 
 The run page shows when a run's files leave the PC, and when they were deleted or found to be gone already. A file that was kept shows the reason. The watcher's **Activity** tab lists what was deleted and who changed the setting. When a new watcher registers for an instrument set to **Delete**, for example on a replaced PC, the instrument goes back to **Dry run** until an admin switches it back.
 
-Admins can also change the setting through the API, with `PUT /instruments/{instrumentId}/local-retention`, or through an AI assistant, with the `set_local_retention` tool.
+Admins can also change the setting through the API, with `PUT /instruments/{instrumentId}/local-retention`, or through an AI agent, with the `set_local_retention` tool.
 
 This needs watcher 1.6.0. **Dry run** and **Delete** can't be saved for an instrument until its watcher is on that version. An admin rolls out the new watcher by setting **Latest version** to 1.6.0 in **Settings → Watchers**. Watchers then upgrade themselves.

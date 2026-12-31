@@ -42,7 +42,7 @@ export const TABLE_ROLES: Readonly<Record<string, "lab" | "kept">> = {
   session: "kept",
   user: "kept",
   verification: "kept",
-  // AI assistants that connected over MCP.
+  // AI agents that connected over MCP.
   oauth_access_token: "kept",
   oauth_client: "kept",
   oauth_client_assertion: "kept",
