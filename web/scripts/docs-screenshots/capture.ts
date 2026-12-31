@@ -58,8 +58,10 @@ const CLOSEUP_MARGIN = 32;
 // The first visit to a route makes the dev server compile it.
 const NAVIGATION_TIMEOUT_MS = 180_000;
 
+// Headless Chromium on Linux, which the workflow runs on, snaps letters to whole
+// pixels by default. That leaves uneven gaps between them, so turn it off.
 export async function launchBrowser(): Promise<Browser> {
-  return await chromium.launch();
+  return await chromium.launch({ args: ["--font-render-hinting=none"] });
 }
 
 // Waits for fonts, images, and the network to go quiet. The app polls, so a

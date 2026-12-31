@@ -4,9 +4,6 @@ import { cn } from "@/lib/cn";
 import { DocsImage, toPixel } from "./docs-image";
 import { findScreenshot, Screenshot } from "./screenshot";
 
-const mdxSizes =
-  "(max-width: 768px) 100vw, (max-width: 1200px) 70vw, 900px" as const;
-
 function resolveMdxSrc(src: unknown): ImageProps["src"] | undefined {
   if (typeof src === "string" && src.length > 0) {
     return src;
@@ -24,13 +21,12 @@ type MdxImageProps = ImgHTMLAttributes<HTMLImageElement> &
 
 // A page references the light file. If it is a generated screenshot, this
 // shows the light and dark pair, inside a browser frame for full windows.
-// Any other image renders as it always has.
+// Any other image shows on its own, with no frame or dark version.
 export function MdxImage({
   alt = "",
   className,
   height,
   placeholder,
-  sizes,
   src,
   style: _style,
   title,
@@ -48,7 +44,6 @@ export function MdxImage({
         alt={alt}
         className={cn("my-6", className)}
         entry={screenshot}
-        sizes={sizes ?? mdxSizes}
       />
     );
   }
@@ -59,7 +54,6 @@ export function MdxImage({
       className={cn("rounded-lg", className)}
       height={toPixel(height)}
       placeholder={placeholder}
-      sizes={sizes ?? mdxSizes}
       src={imageSrc}
       title={title}
       width={toPixel(width)}
