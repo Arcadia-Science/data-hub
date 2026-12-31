@@ -1,1 +1,1 @@
-Data Hub: Capture every instrument run.
+Data Hub: An open-source data platform for lab instruments
