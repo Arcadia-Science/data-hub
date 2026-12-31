@@ -24,7 +24,7 @@ const guides = [
 
 export function Guides() {
   return (
-    <section className="pt-[90px] pb-[100px]">
+    <section className="pt-[90px] pb-14 min-[601px]:pb-22">
       <PageWidth className="flex flex-col gap-14">
         <SectionHeading className="text-center">
           Start with a guide

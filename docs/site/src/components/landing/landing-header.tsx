@@ -4,6 +4,7 @@ import { useSearchContext } from "fumadocs-ui/contexts/search";
 import { Search } from "lucide-react";
 import Link from "next/link";
 import { DataHubLogo } from "@/components/data-hub-logo";
+import { GitHubLogo } from "@/components/github-logo";
 import { appName, docsRoute, githubUrl } from "@/lib/shared";
 
 const sections = [
@@ -52,8 +53,13 @@ export function LandingHeader() {
           <Search aria-hidden="true" className="size-[17px]" />
           Search
         </button>
-        <Link className="p-3" href={githubUrl}>
-          GitHub
+        <Link
+          className="flex min-h-11 min-w-11 items-center justify-center gap-2 px-3"
+          href={githubUrl}
+        >
+          <GitHubLogo className="size-[17px]" />
+          {/* On a phone the header has room for the logo only. */}
+          <span className="max-[601px]:sr-only">GitHub</span>
         </Link>
       </div>
     </header>
