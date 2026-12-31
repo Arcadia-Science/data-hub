@@ -36,7 +36,7 @@ export const microscopeRun: Run = {
   instrument: "Hina Microscope",
 };
 
-/** The list that the assistant finds the microscope run in. */
+/** The list that the agent finds the microscope run in. */
 export const assistantRuns: readonly Run[] = [
   kineticRun,
   endpointRun,

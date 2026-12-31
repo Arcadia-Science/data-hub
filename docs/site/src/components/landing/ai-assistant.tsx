@@ -2,9 +2,9 @@ import { AssistantSteps } from "./assistant-steps";
 import { GuideLink, PageWidth, SectionHeading } from "./layout-parts";
 
 const highlights = [
-  "Connect Claude Code, Claude Desktop, or Cursor by pasting one URL",
+  "Connect Claude Code, Claude Desktop, or Cursor with one URL",
   "Ask which runs failed last week, then pull the files you need",
-  "Sign in from the client, so the assistant acts with your own permissions",
+  "Sign in from the client, so the agent acts with your own permissions",
 ];
 
 export function AiAssistant() {
@@ -18,7 +18,7 @@ export function AiAssistant() {
       <AssistantSteps
         heading={
           <SectionHeading className="held:max-w-none max-w-[800px]">
-            Ask an AI assistant about your runs
+            Let your agent fetch and analyze any run
           </SectionHeading>
         }
       />
@@ -28,7 +28,7 @@ export function AiAssistant() {
             <li key={highlight}>{highlight}</li>
           ))}
         </ul>
-        <GuideLink href="/docs/mcp">MCP setup</GuideLink>
+        <GuideLink href="/docs/mcp">Connect your agent</GuideLink>
       </PageWidth>
     </section>
   );

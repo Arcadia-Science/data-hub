@@ -127,7 +127,7 @@ export function landingMotion(root: HTMLElement) {
       };
     });
 
-    // The header is see-through while the opening scene or the AI assistant
+    // The header is see-through while the opening scene or the AI agent
     // section is held, until its box starts to move.
     const isHeldBelow = findAll(
       "[data-scroll=layers], [data-clears-header][data-held]"

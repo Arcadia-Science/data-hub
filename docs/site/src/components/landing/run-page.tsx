@@ -264,7 +264,7 @@ function FileRow({
 
 function PlateLayer() {
   return (
-    <div className="landing-lift-[70px] absolute top-[288px] left-[236px] flex h-[416px] w-[540px] flex-col justify-between rounded-[14px] border bg-card pt-3 pr-4 pb-4 pl-2 dark:bg-muted">
+    <div className="landing-lift-[70px] absolute top-[294px] left-[236px] flex h-[410px] w-[540px] flex-col justify-between rounded-[14px] border bg-card pt-3 pr-4 pb-4 pl-2 dark:bg-muted">
       <PlateTimeline plateMap={<KineticPlate colorBar />} />
     </div>
   );
@@ -279,7 +279,7 @@ function PlateLayer() {
 function CommentsLayer() {
   return (
     <div
-      className="absolute top-[288px] left-[792px] flex w-[304px] moving:transform-3d flex-col gap-3"
+      className="absolute top-[294px] left-[792px] flex w-[304px] moving:transform-3d flex-col gap-3"
       data-scroll="playback"
       suppressHydrationWarning
     >

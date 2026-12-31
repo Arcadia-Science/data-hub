@@ -10,13 +10,13 @@ export function Opening() {
           Get your data off the instrument PC
         </h1>
         <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal">
-          Data Hub uploads each file your lab instruments save and groups them
-          into runs. Find any run in the browser, from a script, or through an
-          AI assistant.
+          Data Hub uploads the files your lab instruments save and groups them
+          into runs. Find any run in the browser, through an AI agent, or
+          from a script.
         </p>
         <div className="flex flex-wrap justify-center gap-3">
-          <ButtonLink arrow href="/docs/set-up-an-instrument" variant="primary">
-            Set up an instrument
+          <ButtonLink arrow href="/docs/self-hosting" variant="primary">
+            Deploy Data Hub
           </ButtonLink>
           <ButtonLink href="/docs/overview" variant="outline">
             Browse the docs

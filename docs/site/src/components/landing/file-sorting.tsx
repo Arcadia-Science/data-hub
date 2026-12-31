@@ -4,7 +4,7 @@ import { PageWidth } from "./layout-parts";
 import { Scene } from "./scene";
 
 const STATEMENT =
-  "A small program on each instrument PC uploads new files as they appear and groups them into runs.";
+  "The watcher, a small program on each instrument PC, puts each new file with the others from the same run.";
 
 // `x`, `y` and `turn` are where a file starts, away from its place in the run.
 const RUNS = [

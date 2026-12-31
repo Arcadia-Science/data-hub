@@ -17,11 +17,11 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
   title: {
     template: `%s | ${appName}`,
-    default: `${appName} Documentation`,
+    default: appName,
   },
   description: appDescription,
   openGraph: {
-    siteName: `${appName} Documentation`,
+    siteName: appName,
     type: "website",
     locale: "en_US",
     url: siteUrl,

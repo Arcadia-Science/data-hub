@@ -54,7 +54,7 @@ function timeBefore(part: number) {
 }
 
 /**
- * A short chat with an assistant, whose reply streams in each time the chat
+ * A short chat with an agent, whose reply streams in each time the chat
  * comes on screen. Without motion the whole chat is there from the start.
  */
 export function ChatReplay() {

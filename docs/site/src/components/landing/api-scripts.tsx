@@ -7,9 +7,9 @@ import {
 import { ScriptReplay } from "./script-replay";
 
 const highlights = [
-  "Authenticate with a token an admin creates in the app, limited to the scopes it needs",
-  "List instruments, runs, and files, and filter runs the way the app does",
-  "Put a script on a schedule and last night’s plates are counted before you get in",
+  "Get a token from an admin, limited to what your script needs",
+  "List instruments, runs, and files, with the same run filters as the web app",
+  "Run a script on a schedule, and last night’s plates are analyzed before you get in",
 ];
 
 export function ApiScripts() {

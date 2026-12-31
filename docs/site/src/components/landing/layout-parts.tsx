@@ -51,14 +51,19 @@ export function SectionHeading({
 /** The link to a section's docs page. */
 export function GuideLink({
   children,
+  className,
   href,
 }: {
   children: ReactNode;
+  className?: string;
   href: string;
 }) {
   return (
     <Link
-      className="flex min-h-11 items-center gap-1 self-start font-medium"
+      className={cn(
+        "flex min-h-11 items-center gap-1 self-start font-medium",
+        className
+      )}
       href={href}
     >
       {children}

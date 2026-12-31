@@ -11,7 +11,7 @@ export function ThreeWays() {
     <section className="pt-[90px] pb-[100px]">
       <PageWidth className="flex flex-col gap-16">
         <SectionHeading className="text-center">
-          Open the same run three ways
+          Open your runs three ways
         </SectionHeading>
         {/* From 1064 px up the cards are in a row and start at different
             heights: the second is 56 px above the first, and the third 56 px
@@ -42,8 +42,8 @@ export function ThreeWays() {
           <WayCard
             className="landing-rise-[220px] -left-(--offset) bg-landing-amber text-landing-ink min-[1064px]:left-0"
             href="#agents"
-            text="Ask for a run in a sentence and have the assistant fetch the files."
-            title="Through an AI assistant"
+            text="Ask how yesterday’s runs went, or have the agent download one for you."
+            title="Through an AI agent"
           >
             <ChatReplay />
           </WayCard>

@@ -1,27 +1,22 @@
 import { GuideLink, PageWidth, SectionHeading } from "./layout-parts";
 import { RunsTable } from "./runs-table";
 
-const highlights = [
-  "Filter by instrument, measurement type, date, or who ran it",
-  "Read plate maps, melting curves, and images without downloading anything",
-  "Claim a run to put your name on it, and leave notes in its comment thread",
-  "Download one file, or the whole run as a zip",
-];
-
 export function WebApp() {
   return (
     <section className="scroll-mt-5 pt-[90px] pb-20" id="web">
       <PageWidth className="flex flex-col gap-14">
         <SectionHeading className="max-w-[820px] self-center text-center">
-          Download instrument runs from your browser
+          Find a run and read its results in your browser
         </SectionHeading>
-        <div className="flex flex-col gap-8">
-          <ul className="grid gap-x-8 gap-y-5 text-pretty leading-normal min-[601px]:grid-cols-2 min-[1200px]:grid-cols-4">
-            {highlights.map((highlight) => (
-              <li key={highlight}>{highlight}</li>
-            ))}
-          </ul>
-          <GuideLink href="/docs/browse-runs">Web app guide</GuideLink>
+        <div className="flex flex-col items-center gap-3 text-center">
+          <p className="max-w-[700px] text-balance text-[19px] text-fd-muted-foreground leading-normal">
+            Filter by instrument, date, or who ran it. Plate maps, melting
+            curves, and microscope images open right in the page, and files from
+            any other instrument are there to download.
+          </p>
+          <GuideLink className="self-center" href="/docs/browse-runs">
+            Web app guide
+          </GuideLink>
         </div>
         <RunsTable />
       </PageWidth>

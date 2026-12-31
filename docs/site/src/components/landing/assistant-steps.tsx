@@ -18,17 +18,17 @@ const steps = [
   {
     name: "Find the run",
     description:
-      "The assistant finds run 20260315_091522_101, which stands out in the list of runs.",
+      "The agent finds run 20260315_091522_101, which stands out in the list of runs.",
   },
   {
     name: "Download the files",
     description:
-      "The assistant downloads the run. Its Brightfield, FITC, and TRITC images sit one above the other.",
+      "The agent downloads the run. Its Brightfield, FITC, and TRITC images sit one above the other.",
   },
   {
     name: "Run your analysis",
     description:
-      "The assistant runs segment_cells.py. The three channels are combined, with an outline around each cell.",
+      "The agent runs segment_cells.py. The three channels are combined, with an outline around each cell.",
   },
 ] as const;
 

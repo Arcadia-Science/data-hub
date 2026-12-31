@@ -5,20 +5,20 @@ const guides = [
   {
     title: "Set up an instrument",
     description:
-      "Take a new instrument PC from a fresh install to uploading runs.",
+      "Install the watcher on an instrument PC and start uploading its runs.",
     href: "/docs/set-up-an-instrument",
   },
   {
     title: "Browse runs",
     description:
-      "Find runs, check processed results, claim your work, download files, and leave lab notes.",
+      "Filter the runs table, read results, and see what each status means.",
     href: "/docs/browse-runs",
   },
   {
-    title: "Instrument data preprocessing",
+    title: "Supported instruments",
     description:
-      "What each supported instrument’s processor extracts and shows on the run page.",
-    href: "/docs/instrument-preprocessing",
+      "Which instruments Data Hub can read, and what it shows for each one.",
+    href: "/docs/instrument-preprocessing#supported-instruments-at-a-glance",
   },
 ];
 

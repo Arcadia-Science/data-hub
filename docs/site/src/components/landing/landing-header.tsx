@@ -7,9 +7,9 @@ import { DataHubLogo } from "@/components/data-hub-logo";
 import { appName, docsRoute, githubUrl } from "@/lib/shared";
 
 const sections = [
-  { href: "#setup", label: "Set up" },
-  { href: "#web", label: "Web app" },
-  { href: "#agents", label: "AI assistants" },
+  { href: "#setup", label: "Setup" },
+  { href: "#web", label: "Web" },
+  { href: "#agents", label: "MCP" },
   { href: "#api", label: "API" },
 ] as const;
 
