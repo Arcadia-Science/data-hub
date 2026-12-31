@@ -4,8 +4,6 @@ Data Hub is an open-source data platform for lab instruments. It uploads data fr
 
 You host Data Hub on your own cloud accounts, so your lab's data stays on systems you control. The code is MIT licensed and free to use.
 
-[Documentation](https://datahub.arcadiascience.com/docs) · [Deploy Data Hub](https://datahub.arcadiascience.com/docs/self-hosting) · [Publication](https://doi.org/10.57844/arcadia-kdw3-emfz) · [Report an issue](https://github.com/Arcadia-Science/data-hub/issues)
-
 <!-- This is one of the docs site's screenshots, retaken by `make docs-screenshots`. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/site/public/images/home.dark.webp">
@@ -34,7 +32,19 @@ flowchart TB
 2. Each upload starts an AWS Lambda. For a supported instrument, the Lambda reads settings such as the wavelength and builds previews such as a contrast-enhanced gel image. The Lambda never changes the raw file.
 3. The run appears in the [web app](https://datahub.arcadiascience.com/docs/browse-runs), the [REST API](https://datahub.arcadiascience.com/docs/api), and the [MCP server](https://datahub.arcadiascience.com/docs/mcp), so people, scripts, and agents all work from the same data.
 
-Data Hub processes files from [these instruments](https://datahub.arcadiascience.com/docs/instrument-preprocessing#supported-instruments-at-a-glance): SpectraMax iD3 and iD5 plate readers, the Azure 600 gel doc, the Azure Cielo qPCR, the Agilent 4150 TapeStation, the Cytiva ÄKTA FPLC, the Epson V700 scanner, the Hina microscope (Nikon ND2 files), the DishCam time-lapse camera, and the Unchained Labs Aunty. Files from any other instrument still upload, and you can search and download them, but they get no extracted metadata or previews.
+Data Hub processes files from [these instruments](https://datahub.arcadiascience.com/docs/instrument-preprocessing#supported-instruments-at-a-glance):
+
+1. SpectraMax iD3 and iD5 plate readers
+2. Azure 600 gel doc
+3. Azure Cielo qPCR
+4. Agilent 4150 TapeStation
+5. Cytiva ÄKTA FPLC
+6. Epson V700 scanner
+7. Hina microscope (Nikon ND2 files)
+8. DishCam time-lapse camera
+9. Unchained Labs Aunty
+
+Files from any other instrument still upload, and you can search and download them, but they get no extracted metadata or previews.
 
 [Architecture](docs/developer/architecture.md) explains the full data flow and the main design decisions.
 
